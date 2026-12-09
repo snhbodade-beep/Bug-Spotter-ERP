@@ -17,6 +17,7 @@ import {
   saveFormDraft,
   setDemoSwitcherVisibilityPref
 } from "../utils/authSecurity";
+import { formatTimestampReadable } from "../utils/rbac";
 
 interface SettingsAuditModuleProps {
   settings: InstituteSettings;
@@ -205,11 +206,13 @@ export default function SettingsAuditModule({
   };
 
   const filteredLogs = logs.filter((log) => {
-    const matchesSearch =
-      log.description.toLowerCase().includes(auditSearch.toLowerCase()) ||
-      log.userEmail.toLowerCase().includes(auditSearch.toLowerCase());
+    const desc = (log.description || log.action || "").toLowerCase();
+    const email = (log.userEmail || log.userId || "").toLowerCase();
+    const q = auditSearch.toLowerCase();
+    const matchesSearch = desc.includes(q) || email.includes(q);
 
-    const matchesCategory = selectedCategoryFilter === "all" || log.category === selectedCategoryFilter;
+    const matchesCategory =
+      selectedCategoryFilter === "all" || (log.category || "Auth") === selectedCategoryFilter;
 
     return matchesSearch && matchesCategory;
   });
@@ -390,11 +393,10 @@ export default function SettingsAuditModule({
                       onChange={(e) => setShowDemoSwitcherFlag(e.target.checked)}
                       className="rounded border-erp-border accent-[var(--erp-primary)]"
                     />
-                    <span>Show Demo Login Switcher</span>
+                    <span>Show Role Preview Switcher</span>
                   </label>
                   <span className="text-[10px] text-erp-muted">
-                    Uncheck to hide the 4-role Demo Switcher on login &amp; header for non-demo production use (or set
-                    VITE_SHOW_DEMO_SWITCHER=false).
+                    Allows Super Admin to preview UI permissions across roles in the header (or set VITE_SHOW_DEMO_SWITCHER=false).
                   </span>
                 </div>
               </div>
@@ -440,11 +442,11 @@ export default function SettingsAuditModule({
                 </li>
                 <li className="flex items-center gap-2">
                   <span className="w-2 h-2 bg-[var(--erp-success)] rounded-full inline-block shrink-0"></span>
-                  <span>Database link: versioned JSON active</span>
+                  <span>Database link: Cloud Firestore active</span>
                 </li>
                 <li className="flex items-center gap-2">
                   <span className="w-2 h-2 bg-[var(--erp-success)] rounded-full inline-block shrink-0"></span>
-                  <span>Auth Guard: 5-attempt lockout &amp; RBAC</span>
+                  <span>Auth Guard: Email/Password, Google &amp; Firestore RBAC</span>
                 </li>
               </ul>
             </div>
@@ -560,18 +562,20 @@ export default function SettingsAuditModule({
                   filteredLogs.map((log) => (
                     <tr key={log.id} className="erp-table-row">
                       <td className="p-3.5 text-erp-muted whitespace-nowrap tabular-nums">
-                        {new Date(log.timestamp).toLocaleString()}
+                        {formatTimestampReadable(log.timestamp)}
                       </td>
                       <td className="p-3.5 text-center">
                         <span className="px-2 py-0.5 rounded-md text-[9px] font-bold uppercase bg-[var(--erp-primary-soft)] text-erp-primary border border-[var(--erp-primary-soft-border)]">
-                          {log.category}
+                          {log.category || "Auth"}
                         </span>
                         <span className="block text-[9px] text-erp-muted uppercase mt-1 font-sans">{log.action}</span>
                       </td>
-                      <td className="p-3.5 text-erp-ink font-sans break-words max-w-sm">{log.description}</td>
+                      <td className="p-3.5 text-erp-ink font-sans break-words max-w-sm">
+                        {log.description || log.action}
+                      </td>
                       <td className="p-3.5 text-right text-erp-muted whitespace-nowrap">
-                        <div className="font-semibold text-erp-ink">{log.userEmail}</div>
-                        <div className="text-[10px] text-erp-primary font-sans">{log.userRole}</div>
+                        <div className="font-semibold text-erp-ink">{log.userEmail || log.userId}</div>
+                        <div className="text-[10px] text-erp-primary font-sans">{log.userRole || "User"}</div>
                       </td>
                     </tr>
                   ))

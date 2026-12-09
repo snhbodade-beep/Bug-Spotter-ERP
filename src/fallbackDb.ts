@@ -242,20 +242,21 @@ export const defaultSettings: InstituteSettings = {
 export const defaultLogs: AuditLog[] = [
   {
     id: "log-1",
+    userId: "user-sa",
     timestamp: "2026-05-01T10:00:00Z",
     category: "Settings",
     action: "Update",
     description: "Corporate database setup initial setup parameters configured",
     userEmail: "superadmin@bugspotter.in",
-    userRole: "Super Admin"
+    userRole: "SUPER_ADMIN"
   }
 ];
 
 export const defaultNotifications: Notification[] = [
   {
     id: "notif-1",
-    title: "Offline Mock Database Enforce",
-    message: "Bug Spotter ERP running inside Offline Sandbox (local client) Mode without backends database.",
+    title: "Workspace Ready",
+    message: "Bug Spotter ERP workspace initialized with Cloud Firestore synchronization.",
     type: "info",
     timestamp: "2026-06-02T09:00:00Z",
     read: false
@@ -267,61 +268,69 @@ const DEMO_PASSWORD_HASH = hashPassword("password123");
 export const defaultUsers: User[] = [
   {
     id: "user-sa",
+    uid: "user-sa",
     name: "Master Super Admin",
     email: "superadmin@bugspotter.in",
     mobile: "+91 99999 88888",
-    role: "Super Admin",
-    status: "Active",
+    role: "SUPER_ADMIN",
+    status: "active",
+    authProvider: "password",
     passwordHash: DEMO_PASSWORD_HASH,
     createdDate: "2026-05-01",
     twoFactorEnabled: false,
     failedAttempts: 0,
     lockedUntil: null
-  },
+  } as any,
   {
     id: "user-ad",
+    uid: "user-ad",
     name: "Admin Officer",
     email: "admin@bugspotter.in",
     mobile: "+91 99999 77777",
-    role: "Admin",
-    status: "Active",
+    role: "ADMIN",
+    status: "active",
+    authProvider: "password",
     passwordHash: DEMO_PASSWORD_HASH,
     createdDate: "2026-05-02",
     twoFactorEnabled: false,
     failedAttempts: 0,
     lockedUntil: null
-  },
+  } as any,
   {
     id: "user-co",
-    name: "Fee Collector Contributor",
+    uid: "user-co",
+    name: "Staff Contributor",
     email: "contributor@bugspotter.in",
     mobile: "+91 99999 66666",
-    role: "Contributor",
-    status: "Active",
+    role: "CONTRIBUTOR",
+    status: "active",
+    authProvider: "password",
     passwordHash: DEMO_PASSWORD_HASH,
     createdDate: "2026-05-03",
     twoFactorEnabled: false,
     failedAttempts: 0,
     lockedUntil: null
-  },
+  } as any,
   {
     id: "user-ro",
-    name: "Executive Director (Read-Only)",
+    uid: "user-ro",
+    name: "Executive Management",
     email: "management@bugspotter.in",
     mobile: "+91 99999 55555",
-    role: "Read-Only Management",
-    status: "Active",
+    role: "READ_ONLY_MANAGEMENT",
+    status: "active",
+    authProvider: "password",
     passwordHash: DEMO_PASSWORD_HASH,
     createdDate: "2026-05-04",
     twoFactorEnabled: false,
     failedAttempts: 0,
     lockedUntil: null
-  }
+  } as any
 ];
 
 export const defaultPermissions: RolePermissions[] = [
   {
-    role: "Super Admin",
+    role: "SUPER_ADMIN",
     userManagement: true,
     globalSettings: true,
     fullFinancials: true,
@@ -333,31 +342,31 @@ export const defaultPermissions: RolePermissions[] = [
     auditLogs: true
   },
   {
-    role: "Admin",
+    role: "ADMIN",
     userManagement: false,
     globalSettings: false,
     fullFinancials: true,
     studentWrite: true,
-    studentDelete: false,
+    studentDelete: true,
     expenseWrite: true,
     courseWrite: true,
     collectFees: true,
     auditLogs: true
   },
   {
-    role: "Contributor",
+    role: "CONTRIBUTOR",
     userManagement: false,
     globalSettings: false,
     fullFinancials: false,
-    studentWrite: false,
-    studentDelete: false,
+    studentWrite: true,
+    studentDelete: true,
     expenseWrite: true,
-    courseWrite: false,
+    courseWrite: true,
     collectFees: true,
     auditLogs: false
   },
   {
-    role: "Read-Only Management",
+    role: "READ_ONLY_MANAGEMENT",
     userManagement: false,
     globalSettings: false,
     fullFinancials: true,
@@ -366,6 +375,6 @@ export const defaultPermissions: RolePermissions[] = [
     expenseWrite: false,
     courseWrite: false,
     collectFees: false,
-    auditLogs: true
+    auditLogs: false
   }
 ];

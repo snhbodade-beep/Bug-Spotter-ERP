@@ -61,7 +61,8 @@ before(async () => {
     getRequestUser: (req, db) => {
       const roleHeader = req.headers["x-test-role"];
       if (!roleHeader) return null;
-      return db.users.find((u: any) => u.role === roleHeader) || null;
+      const norm = String(roleHeader).trim().toUpperCase().replace(/[\s-]+/g, "_");
+      return db.users.find((u: any) => u.role === roleHeader || u.role === norm) || null;
     },
     appendAuditLog: (db, category, action, description, userEmail, userRole) => {
       db.logs.unshift({

@@ -27,6 +27,7 @@ interface ExportCenterModuleProps {
   localDataSnapshot?: any;
   exportHistory: ExportHistoryRecord[];
   isOfflineMode: boolean;
+  useClientExport?: boolean;
   authFetch: (url: string, options?: RequestInit) => Promise<Response>;
   getOfflineDB: () => any;
   saveOfflineDB: (db: any) => void;
@@ -42,6 +43,7 @@ export default function ExportCenterModule({
   localDataSnapshot,
   exportHistory,
   isOfflineMode,
+  useClientExport = false,
   authFetch,
   getOfflineDB,
   saveOfflineDB,
@@ -108,6 +110,7 @@ export default function ExportCenterModule({
           batches={batches}
           localDataSnapshot={localDataSnapshot}
           isOfflineMode={isOfflineMode}
+          useClientExport={useClientExport}
           authFetch={authFetch}
           getOfflineDB={getOfflineDB}
           saveOfflineDB={saveOfflineDB}
@@ -197,7 +200,7 @@ export default function ExportCenterModule({
                         )}
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
-                        {item.status === "completed" && !isOfflineMode && canUserExport(currentUser?.role) ? (
+                        {item.status === "completed" && !isOfflineMode && !useClientExport && canUserExport(currentUser?.role) ? (
                           <button
                             type="button"
                             disabled={downloadingId === item.id}
@@ -212,7 +215,7 @@ export default function ExportCenterModule({
                             <span>Download</span>
                           </button>
                         ) : (
-                          <span className="text-[11px] text-erp-muted">-</span>
+                          <span className="text-[11px] text-erp-muted">Logged</span>
                         )}
                       </td>
                     </tr>

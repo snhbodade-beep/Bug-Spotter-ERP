@@ -1,0 +1,606 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Safety Net (Default Deny Catch-All)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Global Hardened Helpers
+    // ---------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isBootstrappedOwner() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'snhbodade@gmail.com';
+    }
+
+    function hasUserDoc() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveAccount() {
+      return hasUserDoc() && userDoc().status == 'active';
+    }
+
+    function isSuperAdmin() {
+      return isBootstrappedOwner() || (
+        isSignedIn() &&
+        isActiveAccount() &&
+        userDoc().role == 'SUPER_ADMIN'
+      );
+    }
+
+    function isAdmin() {
+      return isSuperAdmin() || (
+        isSignedIn() &&
+        isActiveAccount() &&
+        userDoc().role == 'ADMIN'
+      );
+    }
+
+    function isContributor() {
+      return isSignedIn() && isActiveAccount() && userDoc().role == 'CONTRIBUTOR';
+    }
+
+    function isReadOnlyManagement() {
+      return isSignedIn() && isActiveAccount() && userDoc().role == 'READ_ONLY_MANAGEMENT';
+    }
+
+    function isActiveUser() {
+      return isSuperAdmin() || isAdmin() || isContributor() || isReadOnlyManagement();
+    }
+
+    function canCreateContent() {
+      return isSuperAdmin() || isAdmin() || isContributor();
+    }
+
+    function isNonNegNumber(val) {
+      return (val is int || val is float) && val >= 0;
+    }
+
+    // ---------------------------------------------------------
+    // Entity Validation Blueprints
+    // ---------------------------------------------------------
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'role', 'status', 'authProvider', 'createdAt', 'lastLoginAt'])
+        && data.keys().hasOnly(['uid', 'name', 'email', 'mobile', 'role', 'status', 'authProvider', 'createdAt', 'lastLoginAt'])
+        && isValidId(data.uid)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && (!data.keys().hasAny(['mobile']) || (data.mobile is string && data.mobile.size() <= 40))
+        && data.role in ['SUPER_ADMIN', 'ADMIN', 'CONTRIBUTOR', 'READ_ONLY_MANAGEMENT']
+        && data.status in ['active', 'disabled']
+        && data.authProvider in ['password', 'google']
+        && data.createdAt is timestamp
+        && data.lastLoginAt is timestamp;
+    }
+
+    function isValidCourse(data) {
+      return data.keys().hasAll(['id', 'name', 'code', 'duration', 'totalFee', 'syllabus', 'active', 'status', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'code', 'duration', 'totalFee', 'syllabus', 'active', 'status', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 32
+        && data.duration is string && data.duration.size() >= 1 && data.duration.size() <= 60
+        && isNonNegNumber(data.totalFee)
+        && data.syllabus is list && data.syllabus.size() <= 30 && (data.syllabus.size() == 0 || (data.syllabus[0] is string && data.syllabus[0].size() <= 200))
+        && data.active is bool
+        && data.status in ['Active', 'Inactive']
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBatch(data) {
+      return data.keys().hasAll(['id', 'name', 'courseId', 'trainer', 'startDate', 'timings', 'status', 'maxSeats', 'filledSeats', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'courseId', 'trainer', 'startDate', 'timings', 'status', 'maxSeats', 'filledSeats', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && isValidId(data.courseId)
+        && data.trainer is string && data.trainer.size() >= 1 && data.trainer.size() <= 120
+        && data.startDate is string && data.startDate.size() <= 40
+        && data.timings is string && data.timings.size() <= 80
+        && data.status in ['Active', 'Upcoming', 'Completed']
+        && isNonNegNumber(data.maxSeats)
+        && isNonNegNumber(data.filledSeats)
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudent(data) {
+      return data.keys().hasAll(['id', 'studentIdAuto', 'name', 'email', 'phone', 'courseId', 'batchId', 'registrationDate', 'status', 'paymentScheme', 'totalFee', 'discount', 'netPayable', 'installments', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'studentIdAuto', 'name', 'email', 'phone', 'alternateNumber', 'address', 'city', 'dob',
+          'gender', 'qualification', 'college', 'academicStatus', 'joiningDate', 'trainer', 'courseId',
+          'batchId', 'registrationDate', 'status', 'notes', 'paymentScheme', 'totalFee', 'discount',
+          'discountType', 'netPayable', 'documentPhotoStatus', 'documentIdProofStatus',
+          'documentAdmissionFormStatus', 'installments', 'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.studentIdAuto is string && data.studentIdAuto.size() >= 1 && data.studentIdAuto.size() <= 64
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.phone is string && data.phone.size() >= 3 && data.phone.size() <= 40
+        && (!data.keys().hasAny(['alternateNumber']) || (data.alternateNumber is string && data.alternateNumber.size() <= 40))
+        && (!data.keys().hasAny(['address']) || (data.address is string && data.address.size() <= 300))
+        && (!data.keys().hasAny(['city']) || (data.city is string && data.city.size() <= 80))
+        && (!data.keys().hasAny(['dob']) || (data.dob is string && data.dob.size() <= 40))
+        && (!data.keys().hasAny(['gender']) || (data.gender is string && data.gender.size() <= 24))
+        && (!data.keys().hasAny(['qualification']) || (data.qualification is string && data.qualification.size() <= 120))
+        && (!data.keys().hasAny(['college']) || (data.college is string && data.college.size() <= 160))
+        && (!data.keys().hasAny(['academicStatus']) || (data.academicStatus is string && data.academicStatus.size() <= 60))
+        && (!data.keys().hasAny(['joiningDate']) || (data.joiningDate is string && data.joiningDate.size() <= 40))
+        && (!data.keys().hasAny(['trainer']) || (data.trainer is string && data.trainer.size() <= 120))
+        && isValidId(data.courseId)
+        && isValidId(data.batchId)
+        && data.registrationDate is string && data.registrationDate.size() <= 40
+        && data.status in ['Active', 'Completed', 'Dropped', 'DropOut', 'Hold']
+        && (!data.keys().hasAny(['notes']) || (data.notes is string && data.notes.size() <= 1000))
+        && data.paymentScheme in ['One-Time', 'Installments']
+        && isNonNegNumber(data.totalFee)
+        && isNonNegNumber(data.discount)
+        && data.discount <= data.totalFee
+        && isNonNegNumber(data.netPayable)
+        && (!data.keys().hasAny(['discountType']) || data.discountType in ['Manual', 'Scholarship', 'Referral'])
+        && (!data.keys().hasAny(['documentPhotoStatus']) || data.documentPhotoStatus in ['Pending', 'Uploaded'])
+        && (!data.keys().hasAny(['documentIdProofStatus']) || data.documentIdProofStatus in ['Pending', 'Uploaded'])
+        && (!data.keys().hasAny(['documentAdmissionFormStatus']) || data.documentAdmissionFormStatus in ['Pending', 'Uploaded'])
+        && data.installments is list && data.installments.size() <= 24
+        && (data.installments.size() == 0 || (
+          data.installments[0] is map
+          && data.installments[0].id is string && data.installments[0].id.size() <= 128
+          && isNonNegNumber(data.installments[0].amount)
+          && data.installments[0].status in ['Pending', 'Paid', 'Overdue', 'Partial']
+        ))
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll(['id', 'studentId', 'studentName', 'courseName', 'amountPaid', 'paymentDate', 'paymentMethod', 'receiptNumber', 'collectedByUid', 'createdAt'])
+        && data.keys().hasOnly(['id', 'studentId', 'studentName', 'courseName', 'amountPaid', 'paymentDate', 'paymentMethod', 'receiptNumber', 'transactionId', 'notes', 'collectedByUid', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.studentId)
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && data.courseName is string && data.courseName.size() >= 1 && data.courseName.size() <= 160
+        && isNonNegNumber(data.amountPaid)
+        && data.paymentDate is string && data.paymentDate.size() <= 40
+        && data.paymentMethod in ['UPI', 'Cash', 'Bank Transfer', 'Card']
+        && data.receiptNumber is string && data.receiptNumber.size() >= 1 && data.receiptNumber.size() <= 64
+        && (!data.keys().hasAny(['transactionId']) || (data.transactionId is string && data.transactionId.size() <= 120))
+        && (!data.keys().hasAny(['notes']) || (data.notes is string && data.notes.size() <= 500))
+        && isValidId(data.collectedByUid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidExpense(data) {
+      return data.keys().hasAll(['id', 'date', 'category', 'amount', 'vendor', 'paidTo', 'description', 'paymentMethod', 'status', 'addedBy', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'date', 'category', 'amount', 'vendor', 'paidTo', 'description', 'paymentMethod', 'referenceNumber', 'status', 'uploadedBill', 'addedBy', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.date is string && data.date.size() <= 40
+        && data.category in ['Rent', 'Office Rent', 'Salaries', 'Marketing', 'Utilities', 'Electricity', 'Internet', 'Cloud & Software', 'Software Subscription', 'Office Supplies', 'Travel', 'Miscellaneous']
+        && isNonNegNumber(data.amount)
+        && data.vendor is string && data.vendor.size() >= 1 && data.vendor.size() <= 160
+        && data.paidTo is string && data.paidTo.size() >= 1 && data.paidTo.size() <= 160
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 500
+        && data.paymentMethod in ['UPI', 'Cash', 'Bank Transfer', 'Card', 'Cheque']
+        && (!data.keys().hasAny(['referenceNumber']) || (data.referenceNumber is string && data.referenceNumber.size() <= 120))
+        && data.status in ['Paid', 'Pending']
+        && (!data.keys().hasAny(['uploadedBill']) || (data.uploadedBill is string && data.uploadedBill.size() <= 200))
+        && data.addedBy is string && data.addedBy.size() <= 160
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['id', 'title', 'message', 'type', 'timestamp', 'read', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'message', 'type', 'timestamp', 'read', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 600
+        && data.type in ['warning', 'info', 'success']
+        && data.timestamp is string && data.timestamp.size() <= 64
+        && data.read is bool
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'userId', 'action', 'timestamp'])
+        && data.keys().hasOnly(['id', 'userId', 'action', 'timestamp', 'category', 'description', 'userEmail', 'userRole', 'targetUserId'])
+        && isValidId(data.id)
+        && isValidId(data.userId)
+        && data.action in ['login', 'logout', 'register', 'role change', 'status change', 'Create', 'Update', 'Delete', 'Payment', 'Restore', 'Export']
+        && data.timestamp is timestamp
+        && (!data.keys().hasAny(['category']) || data.category in ['Auth', 'Student', 'Course', 'Batch', 'Fees', 'Expense', 'Settings', 'Export'])
+        && (!data.keys().hasAny(['description']) || (data.description is string && data.description.size() >= 1 && data.description.size() <= 600))
+        && (!data.keys().hasAny(['userEmail']) || (data.userEmail is string && data.userEmail.size() <= 160))
+        && (!data.keys().hasAny(['userRole']) || (data.userRole is string && data.userRole.size() <= 60))
+        && (!data.keys().hasAny(['targetUserId']) || isValidId(data.targetUserId));
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll(['instituteName', 'address', 'phone', 'email', 'gstNumber', 'discountPolicy', 'gracePeriodDays', 'taxRate', 'showDemoSwitcher', 'updatedByUid', 'updatedAt'])
+        && data.keys().hasOnly(['instituteName', 'logoPlaceholder', 'address', 'phone', 'email', 'gstNumber', 'discountPolicy', 'gracePeriodDays', 'taxRate', 'showDemoSwitcher', 'updatedByUid', 'updatedAt'])
+        && data.instituteName is string && data.instituteName.size() >= 1 && data.instituteName.size() <= 200
+        && (!data.keys().hasAny(['logoPlaceholder']) || (data.logoPlaceholder is string && data.logoPlaceholder.size() <= 100))
+        && data.address is string && data.address.size() >= 1 && data.address.size() <= 400
+        && data.phone is string && data.phone.size() >= 3 && data.phone.size() <= 40
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.gstNumber is string && data.gstNumber.size() <= 40
+        && data.discountPolicy is string && data.discountPolicy.size() <= 500
+        && isNonNegNumber(data.gracePeriodDays)
+        && isNonNegNumber(data.taxRate)
+        && data.showDemoSwitcher is bool
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRolePermissions(data) {
+      return data.keys().hasAll(['role', 'userManagement', 'globalSettings', 'fullFinancials', 'studentWrite', 'studentDelete', 'expenseWrite', 'courseWrite', 'collectFees', 'auditLogs', 'updatedAt'])
+        && data.keys().hasOnly(['role', 'userManagement', 'globalSettings', 'fullFinancials', 'studentWrite', 'studentDelete', 'expenseWrite', 'courseWrite', 'collectFees', 'auditLogs', 'updatedAt'])
+        && data.role in ['SUPER_ADMIN', 'ADMIN', 'CONTRIBUTOR', 'READ_ONLY_MANAGEMENT']
+        && data.userManagement is bool
+        && data.globalSettings is bool
+        && data.fullFinancials is bool
+        && data.studentWrite is bool
+        && data.studentDelete is bool
+        && data.expenseWrite is bool
+        && data.courseWrite is bool
+        && data.collectFees is bool
+        && data.auditLogs is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidExportHistory(data) {
+      return data.keys().hasAll(['id', 'createdAt', 'requestedBy', 'requestedByRole', 'requestedByUid', 'modules', 'format', 'scope', 'rowCount', 'status', 'fileName', 'mimeType', 'includeSensitive', 'maskedFields', 'mode', 'serverCreatedAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'createdAt', 'requestedBy', 'requestedByRole', 'requestedByUid', 'modules', 'format', 'scope', 'rowCount', 'status', 'fileName', 'mimeType', 'includeSensitive', 'maskedFields', 'mode', 'serverCreatedAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.requestedBy is string && data.requestedBy.size() <= 160
+        && data.requestedByRole is string && data.requestedByRole.size() <= 60
+        && isValidId(data.requestedByUid)
+        && data.modules is list && data.modules.size() >= 1 && data.modules.size() <= 10 && data.modules[0] is string && data.modules[0].size() <= 40
+        && data.format in ['xlsx', 'pdf', 'csv']
+        && data.scope in ['all', 'filtered', 'selected']
+        && isNonNegNumber(data.rowCount)
+        && data.status in ['queued', 'processing', 'completed', 'failed', 'expired']
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 240
+        && data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 120
+        && data.includeSensitive is bool
+        && data.maskedFields is list && data.maskedFields.size() <= 30 && (data.maskedFields.size() == 0 || (data.maskedFields[0] is string && data.maskedFields[0].size() <= 80))
+        && data.mode in ['sync', 'async']
+        && data.serverCreatedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceMeta(data) {
+      return data.keys().hasAll(['seeded', 'version', 'seededByUid', 'seededAt', 'updatedAt'])
+        && data.keys().hasOnly(['seeded', 'version', 'seededByUid', 'seededAt', 'updatedAt'])
+        && data.seeded is bool
+        && isNonNegNumber(data.version)
+        && isValidId(data.seededByUid)
+        && data.seededAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---------------------------------------------------------
+    // Collection Rules
+    // ---------------------------------------------------------
+
+    match /users/{userId} {
+      // Users can read their own profile; SUPER_ADMIN and ADMIN can view users.
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isSignedIn() && (isAdmin() || existing().uid == request.auth.uid);
+
+      // Users can create only their own profile doc, and CANNOT self-promote:
+      // all normal registrations must have role == 'CONTRIBUTOR'.
+      allow create: if isValidId(userId)
+        && isSignedIn()
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && incoming().uid == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().lastLoginAt == request.time
+        && (
+          incoming().role == 'CONTRIBUTOR'
+          || (isBootstrappedOwner() && incoming().role == 'SUPER_ADMIN')
+          // [DEMO SEEDING ONLY — REMOVE BEFORE GOING LIVE]
+          // Allows the 4 predefined @bugspotter.in demo accounts to be seeded on first run
+          // with their assigned roles. Remove this block before production deployment.
+          || (
+            request.auth.token.email == incoming().email
+            && (
+              (incoming().email == 'superadmin@bugspotter.in' && incoming().role == 'SUPER_ADMIN')
+              || (incoming().email == 'admin@bugspotter.in' && incoming().role == 'ADMIN')
+              || (incoming().email == 'contributor@bugspotter.in' && incoming().role == 'CONTRIBUTOR')
+              || (incoming().email == 'management@bugspotter.in' && incoming().role == 'READ_ONLY_MANAGEMENT')
+            )
+          )
+        );
+
+      // Self-updates are strictly limited to lastLoginAt/name/authProvider/mobile (no role/status change).
+      // Only SUPER_ADMIN can change another user's role or status (active/disabled).
+      allow update: if isValidId(userId)
+        && isSignedIn()
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && (
+          (
+            request.auth.uid == userId
+            && incoming().role == existing().role
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['lastLoginAt', 'name', 'authProvider', 'mobile'])
+          )
+          || (
+            isSuperAdmin()
+            && request.auth.uid != userId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'name', 'mobile'])
+          )
+        );
+
+      // Preserve user audit integrity via active/disabled status rather than deletion.
+      allow delete: if false;
+    }
+
+    match /auditLogs/{logId} {
+      // Only SUPER_ADMIN / ADMIN read all logs; users can read their own log entries.
+      allow get: if isValidId(logId) && isSignedIn() && (isAdmin() || existing().userId == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || existing().userId == request.auth.uid);
+
+      // Strict CREATE-ONLY: users can log their own events; nobody can update or delete.
+      allow create: if isValidId(logId)
+        && isSignedIn()
+        && isValidAuditLog(incoming())
+        && incoming().id == logId
+        && incoming().userId == request.auth.uid
+        && incoming().timestamp == request.time;
+
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /courses/{courseId} {
+      allow get: if isValidId(courseId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(courseId)
+        && canCreateContent()
+        && isValidCourse(incoming())
+        && incoming().id == courseId
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(courseId)
+        && isValidCourse(incoming())
+        && incoming().id == existing().id
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || (isContributor() && existing().createdByUid == request.auth.uid))
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'duration', 'totalFee', 'syllabus', 'active', 'status', 'updatedAt']);
+      allow delete: if isValidId(courseId)
+        && (isAdmin() || (isContributor() && existing().createdByUid == request.auth.uid));
+    }
+
+    match /batches/{batchId} {
+      allow get: if isValidId(batchId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(batchId)
+        && canCreateContent()
+        && isValidBatch(incoming())
+        && incoming().id == batchId
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/courses/$(incoming().courseId));
+      allow update: if isValidId(batchId)
+        && isValidBatch(incoming())
+        && incoming().id == existing().id
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || (isContributor() && existing().createdByUid == request.auth.uid))
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'trainer', 'startDate', 'timings', 'status', 'maxSeats', 'filledSeats', 'updatedAt']);
+      allow delete: if isValidId(batchId)
+        && (isAdmin() || (isContributor() && existing().createdByUid == request.auth.uid));
+    }
+
+    match /students/{studentId} {
+      allow get: if isValidId(studentId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(studentId)
+        && canCreateContent()
+        && isValidStudent(incoming())
+        && incoming().id == studentId
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/courses/$(incoming().courseId))
+        && exists(/databases/$(database)/documents/batches/$(incoming().batchId));
+      allow update: if isValidId(studentId)
+        && isValidStudent(incoming())
+        && incoming().id == existing().id
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || (isContributor() && existing().createdByUid == request.auth.uid))
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'email', 'phone', 'alternateNumber', 'address', 'city', 'dob',
+          'gender', 'qualification', 'college', 'academicStatus', 'joiningDate', 'trainer',
+          'batchId', 'status', 'notes', 'installments', 'documentPhotoStatus',
+          'documentIdProofStatus', 'documentAdmissionFormStatus', 'updatedAt'
+        ]);
+      allow delete: if isValidId(studentId)
+        && (isAdmin() || (isContributor() && existing().createdByUid == request.auth.uid));
+    }
+
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(paymentId)
+        && canCreateContent()
+        && isValidPayment(incoming())
+        && incoming().id == paymentId
+        && incoming().collectedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/students/$(incoming().studentId));
+      allow update: if false;
+      allow delete: if isValidId(paymentId) && isSuperAdmin();
+    }
+
+    match /expenses/{expenseId} {
+      allow get: if isValidId(expenseId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(expenseId)
+        && canCreateContent()
+        && isValidExpense(incoming())
+        && incoming().id == expenseId
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(expenseId)
+        && isValidExpense(incoming())
+        && incoming().id == existing().id
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || (isContributor() && existing().createdByUid == request.auth.uid))
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'referenceNumber', 'paymentMethod', 'paidTo', 'description', 'amount', 'date', 'category', 'updatedAt']);
+      allow delete: if isValidId(expenseId)
+        && (isAdmin() || (isContributor() && existing().createdByUid == request.auth.uid));
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(notificationId)
+        && canCreateContent()
+        && isValidNotification(incoming())
+        && incoming().id == notificationId
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(notificationId)
+        && canCreateContent()
+        && isValidNotification(incoming())
+        && incoming().id == existing().id
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || existing().createdByUid == request.auth.uid)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt']);
+      allow delete: if isValidId(notificationId) && isSuperAdmin();
+    }
+
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(settingId)
+        && isSuperAdmin()
+        && isValidSettings(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(settingId)
+        && isSuperAdmin()
+        && isValidSettings(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'instituteName', 'logoPlaceholder', 'address', 'phone', 'email',
+          'gstNumber', 'discountPolicy', 'gracePeriodDays', 'taxRate',
+          'showDemoSwitcher', 'updatedByUid', 'updatedAt'
+        ]);
+      allow delete: if isValidId(settingId) && isSuperAdmin();
+    }
+
+    match /rolePermissions/{roleId} {
+      allow get: if isValidId(roleId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(roleId)
+        && isSuperAdmin()
+        && isValidRolePermissions(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(roleId)
+        && isSuperAdmin()
+        && isValidRolePermissions(incoming())
+        && incoming().role == existing().role
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'userManagement', 'globalSettings', 'fullFinancials', 'studentWrite',
+          'studentDelete', 'expenseWrite', 'courseWrite', 'collectFees',
+          'auditLogs', 'updatedAt'
+        ]);
+      allow delete: if isValidId(roleId) && isSuperAdmin();
+    }
+
+    match /exportHistory/{exportId} {
+      allow get: if isValidId(exportId) && isActiveUser() && (isAdmin() || existing().requestedByUid == request.auth.uid);
+      allow list: if isActiveUser() && (isAdmin() || existing().requestedByUid == request.auth.uid);
+      allow create: if isValidId(exportId)
+        && canCreateContent()
+        && isValidExportHistory(incoming())
+        && incoming().id == exportId
+        && incoming().requestedByUid == request.auth.uid
+        && incoming().serverCreatedAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(exportId)
+        && isSuperAdmin()
+        && isValidExportHistory(incoming())
+        && incoming().id == existing().id
+        && incoming().requestedByUid == existing().requestedByUid
+        && incoming().serverCreatedAt == existing().serverCreatedAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rowCount', 'fileName', 'updatedAt']);
+      allow delete: if isValidId(exportId) && isSuperAdmin();
+    }
+
+    match /meta/{metaId} {
+      allow get: if isValidId(metaId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(metaId)
+        && isSuperAdmin()
+        && isValidWorkspaceMeta(incoming())
+        && incoming().seededByUid == request.auth.uid
+        && incoming().seededAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(metaId)
+        && isSuperAdmin()
+        && isValidWorkspaceMeta(incoming())
+        && incoming().seededByUid == existing().seededByUid
+        && incoming().seededAt == existing().seededAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['seeded', 'version', 'updatedAt']);
+      allow delete: if isValidId(metaId) && isSuperAdmin();
+    }
+  }
+}

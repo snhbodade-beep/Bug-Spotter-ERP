@@ -787,6 +787,9 @@ export function registerExportRoutes(app: Express, deps: ExportRouterDeps) {
   const cleanupTimer = setInterval(cleanupOldArtifacts, 5 * 60 * 1000);
   if (typeof cleanupTimer.unref === "function") cleanupTimer.unref();
 
+  const normalizeServerRole = (role?: string | null) =>
+    String(role || "").trim().toUpperCase().replace(/[\s-]+/g, "_");
+
   // Helper to authenticate & check rate limit
   const authenticateAndGuard = (req: Request, res: Response, checkRate = false) => {
     const db = deps.readDB();
@@ -795,7 +798,7 @@ export function registerExportRoutes(app: Express, deps: ExportRouterDeps) {
       res.status(401).json({ error: "Authentication required." });
       return null;
     }
-    if (user.role === "Read-Only Management") {
+    if (normalizeServerRole(user.role) === "READ_ONLY_MANAGEMENT") {
       res.status(403).json({ error: "Access denied: Read-Only Management accounts cannot export data." });
       return null;
     }
@@ -849,8 +852,9 @@ export function registerExportRoutes(app: Express, deps: ExportRouterDeps) {
       const ctx = authenticateAndGuard(req, res, false);
       if (!ctx) return;
       const history: ExportHistoryRecord[] = Array.isArray(ctx.db.exportHistory) ? ctx.db.exportHistory : [];
+      const normRole = normalizeServerRole(ctx.user.role);
       const visible =
-        ctx.user.role === "Super Admin" || ctx.user.role === "Admin"
+        normRole === "SUPER_ADMIN" || normRole === "ADMIN"
           ? history
           : history.filter((h) => h.requestedByEmail === ctx.user.email);
       return res.json({ exports: visible.slice(0, 100) });
@@ -1009,7 +1013,9 @@ export function registerExportRoutes(app: Express, deps: ExportRouterDeps) {
       if (!job) {
         return res.status(404).json({ error: "Export job not found." });
       }
-      const isAdmin = ctx.user.role === "Super Admin" || ctx.user.role === "Admin";
+      const isAdmin =
+        normalizeServerRole(ctx.user.role) === "SUPER_ADMIN" ||
+        normalizeServerRole(ctx.user.role) === "ADMIN";
       if (!isAdmin && job.requestedByEmail !== ctx.user.email) {
         return res.status(403).json({ error: "Access denied for this export job." });
       }
@@ -1034,7 +1040,9 @@ export function registerExportRoutes(app: Express, deps: ExportRouterDeps) {
         return res.status(404).json({ error: "Export job not found." });
       }
 
-      const isAdmin = ctx.user.role === "Super Admin" || ctx.user.role === "Admin";
+      const isAdmin =
+        normalizeServerRole(ctx.user.role) === "SUPER_ADMIN" ||
+        normalizeServerRole(ctx.user.role) === "ADMIN";
       if (!isAdmin && job.requestedByEmail !== ctx.user.email) {
         return res.status(403).json({ error: "Access denied for this export file." });
       }

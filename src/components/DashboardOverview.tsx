@@ -9,7 +9,10 @@ import {
   ArrowUpRight,
   Activity,
   FileCheck,
-  Clock
+  Clock,
+  ShieldCheck,
+  Eye,
+  FolderCheck
 } from "lucide-react";
 import {
   BarChart,
@@ -25,7 +28,7 @@ import {
   Cell
 } from "recharts";
 import SafeChartContainer from "./SafeChartContainer";
-import { Course, Batch, Student, Expense, FeePayment } from "../types";
+import { Course, Batch, Student, Expense, FeePayment, User } from "../types";
 import {
   addPaise,
   formatINRFromPaise,
@@ -35,8 +38,10 @@ import {
   toPaise
 } from "../utils/money";
 import { useIsDarkMode } from "../utils/useIsDarkMode";
+import { canCreateRecords, ROLE_META } from "../utils/rbac";
 
 interface DashboardOverviewProps {
+  currentUser?: User | null;
   courses: Course[];
   batches: Batch[];
   students: Student[];
@@ -47,7 +52,9 @@ interface DashboardOverviewProps {
 }
 
 export default function DashboardOverview({
+  currentUser,
   courses,
+  batches,
   students,
   expenses,
   payments,
@@ -55,6 +62,18 @@ export default function DashboardOverview({
   reminderStatus
 }: DashboardOverviewProps) {
   const isDark = useIsDarkMode();
+  const canScanOverdues = canCreateRecords(currentUser?.role);
+  const currentUid = currentUser?.uid || currentUser?.id || "";
+  const ownCounts = React.useMemo(
+    () => ({
+      students: students.filter((s) => s.createdByUid === currentUid).length,
+      expenses: expenses.filter((e) => e.createdByUid === currentUid).length,
+      courses: courses.filter((c) => c.createdByUid === currentUid).length,
+      batches: batches.filter((b) => b.createdByUid === currentUid).length
+    }),
+    [students, expenses, courses, batches, currentUid]
+  );
+  const roleMeta = currentUser ? ROLE_META[currentUser.role] : null;
   const CURRENT_DATE_STR = "2026-06-02";
   const currentDate = new Date(CURRENT_DATE_STR);
 
@@ -439,19 +458,67 @@ export default function DashboardOverview({
             ))}
           </div>
 
-          <button
-            onClick={onTriggerReminders}
-            className="erp-btn inline-flex items-center gap-1.5 px-3.5 py-2 border border-[var(--erp-warning-border)] bg-[var(--erp-warning-soft)] hover:brightness-95 text-[var(--erp-warning-ink)] text-xs font-semibold whitespace-nowrap shrink-0"
-          >
-            <AlertTriangle className="w-3.5 h-3.5 text-[var(--erp-warning)] shrink-0" />
-            <span>Scan Overdues</span>
-          </button>
+          {canScanOverdues && (
+            <button
+              onClick={onTriggerReminders}
+              className="erp-btn inline-flex items-center gap-1.5 px-3.5 py-2 border border-[var(--erp-warning-border)] bg-[var(--erp-warning-soft)] hover:brightness-95 text-[var(--erp-warning-ink)] text-xs font-semibold whitespace-nowrap shrink-0"
+            >
+              <AlertTriangle className="w-3.5 h-3.5 text-[var(--erp-warning)] shrink-0" />
+              <span>Scan Overdues</span>
+            </button>
+          )}
           <div className="erp-subcard text-erp-muted px-3 py-2 text-xs font-mono flex items-center gap-2 whitespace-nowrap shrink-0">
             <span className="w-2 h-2 rounded-full bg-erp-accent shrink-0"></span>
             ACTIVE CONSOLIDATION • {CURRENT_DATE_STR}
           </div>
         </div>
       </div>
+
+      {/* Role-Specific Dashboard Banner */}
+      {currentUser && roleMeta && (
+        <div className="erp-card p-5 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 border-l-4 border-l-[var(--erp-primary)]">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold uppercase tracking-wider ${roleMeta.badgeClasses}`}
+              >
+                <ShieldCheck className="w-3 h-3" />
+                {roleMeta.label}
+              </span>
+              <h3 className="text-sm font-bold text-erp-ink">
+                {currentUser.role === "SUPER_ADMIN" && "System Governance & Full Institute Oversight"}
+                {currentUser.role === "ADMIN" && "Campus Operations & Student Directory Oversight"}
+                {currentUser.role === "CONTRIBUTOR" && "Contributor Workspace — My Submitted Records"}
+                {currentUser.role === "READ_ONLY_MANAGEMENT" && "Executive Management Read-Only Briefing"}
+              </h3>
+            </div>
+            <p className="text-xs text-erp-muted">{roleMeta.summary}</p>
+          </div>
+
+          {currentUser.role === "CONTRIBUTOR" && (
+            <div className="flex flex-wrap gap-2 text-[11px] font-semibold">
+              <span className="erp-subcard px-3 py-1.5 inline-flex items-center gap-1.5 text-erp-ink tabular-nums">
+                <FolderCheck className="w-3.5 h-3.5 text-[var(--erp-success)]" />
+                My Students: {ownCounts.students}
+              </span>
+              <span className="erp-subcard px-3 py-1.5 inline-flex items-center gap-1.5 text-erp-ink tabular-nums">
+                <FolderCheck className="w-3.5 h-3.5 text-erp-primary" />
+                My Expenses: {ownCounts.expenses}
+              </span>
+              <span className="erp-subcard px-3 py-1.5 inline-flex items-center gap-1.5 text-erp-ink tabular-nums">
+                My Courses/Batches: {ownCounts.courses + ownCounts.batches}
+              </span>
+            </div>
+          )}
+
+          {currentUser.role === "READ_ONLY_MANAGEMENT" && (
+            <div className="erp-subcard px-3.5 py-2 text-xs text-erp-muted inline-flex items-center gap-2 shrink-0">
+              <Eye className="w-4 h-4 text-erp-accent" />
+              <span>View-only executive mode (create, edit &amp; delete actions disabled)</span>
+            </div>
+          )}
+        </div>
+      )}
 
       {reminderStatus && (
         <div className="bg-[var(--erp-success-soft)] border border-[var(--erp-success-border)] text-[var(--erp-success-ink)] p-3.5 rounded-[12px] text-sm flex items-center gap-2 font-medium">

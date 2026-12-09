@@ -10,11 +10,13 @@ import {
   DollarSign,
   Download
 } from "lucide-react";
-import { Expense, ExportFilters, ExportScope } from "../types";
+import { Expense, ExportFilters, ExportScope, User } from "../types";
 import { addPaise, formatINRFromPaise, toPaise } from "../utils/money";
 import { clearFormDraft, loadFormDraft, saveFormDraft } from "../utils/authSecurity";
+import { canDeleteRecord, canEditRecord } from "../utils/rbac";
 
 interface ExpenseModuleProps {
+  currentUser?: User | null;
   expenses: Expense[];
   onAddExpense: (payload: any) => void;
   onUpdateExpense: (id: string, payload: any) => void;
@@ -43,6 +45,7 @@ const CATEGORIES = [
 const DRAFT_KEY = "expense-form";
 
 export default function ExpenseModule({
+  currentUser,
   expenses,
   onAddExpense,
   onUpdateExpense,
@@ -567,7 +570,10 @@ export default function ExpenseModule({
           </thead>
           <tbody>
             {filteredExpenses.length > 0 ? (
-              filteredExpenses.map((exp) => (
+              filteredExpenses.map((exp) => {
+                const canEditRow = currentUser ? canEditRecord(currentUser, exp) : canWrite;
+                const canDeleteRow = currentUser ? canDeleteRecord(currentUser, exp) : canWrite;
+                return (
                 <tr key={exp.id} className="erp-table-row text-erp-ink text-xs">
                   {onOpenExport && (
                     <td className="p-3.5">
@@ -647,9 +653,9 @@ export default function ExpenseModule({
                   </td>
 
                   <td className="p-3.5 text-right whitespace-nowrap">
-                    {canWrite ? (
+                    {canEditRow || canDeleteRow ? (
                       <>
-                        {exp.status === "Pending" && (
+                        {canEditRow && exp.status === "Pending" && (
                           <button
                             onClick={() => onUpdateExpense(exp.id, { status: "Paid" })}
                             className="px-2 py-1 text-[10px] font-semibold bg-[var(--erp-success-soft)] text-[var(--erp-success-ink)] border border-[var(--erp-success-border)] rounded-md hover:opacity-85 mr-2"
@@ -657,7 +663,7 @@ export default function ExpenseModule({
                             Clear pay
                           </button>
                         )}
-                        {confirmDeleteId === exp.id ? (
+                        {canDeleteRow && (confirmDeleteId === exp.id ? (
                           <span className="inline-flex items-center gap-1.5 text-[10px] bg-[var(--erp-danger-soft)] border border-[var(--erp-danger-border)] px-2 py-0.5 rounded-md">
                             <button
                               type="button"
@@ -685,14 +691,17 @@ export default function ExpenseModule({
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
-                        )}
+                        ))}
                       </>
                     ) : (
-                      <span className="text-[10px] text-erp-muted">Read-only</span>
+                      <span className="text-[10px] text-erp-muted">
+                        {canWrite ? "Own edits only" : "Read-only"}
+                      </span>
                     )}
                   </td>
                 </tr>
-              ))
+                );
+              })
             ) : (
               <tr>
                 <td colSpan={onOpenExport ? 8 : 7} className="text-center p-12 text-erp-muted">

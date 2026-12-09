@@ -64,18 +64,30 @@ export const ALL_EXPORT_SCOPES: ExportScope[] = ["all", "filtered", "selected"];
 // Role-Based Access Control (RBAC)
 // ------------------------------
 
+function normalizeExportRole(role?: UserRole | string | null): UserRole | null {
+  if (!role) return null;
+  const val = String(role).trim().toUpperCase().replace(/[\s-]+/g, "_");
+  if (val === "SUPER_ADMIN") return "SUPER_ADMIN";
+  if (val === "ADMIN") return "ADMIN";
+  if (val === "CONTRIBUTOR") return "CONTRIBUTOR";
+  if (val === "READ_ONLY_MANAGEMENT") return "READ_ONLY_MANAGEMENT";
+  return null;
+}
+
 export function canUserExport(role?: UserRole | string | null): boolean {
-  if (!role) return false;
-  return role === "Super Admin" || role === "Admin" || role === "Contributor";
+  const norm = normalizeExportRole(role);
+  return norm === "SUPER_ADMIN" || norm === "ADMIN" || norm === "CONTRIBUTOR";
 }
 
 export function canUserUnmaskSensitive(role?: UserRole | string | null): boolean {
-  return role === "Super Admin" || role === "Admin";
+  const norm = normalizeExportRole(role);
+  return norm === "SUPER_ADMIN" || norm === "ADMIN";
 }
 
 export function getAllowedModulesForRole(role?: UserRole | string | null): ExportModuleId[] {
-  if (!canUserExport(role)) return [];
-  if (role === "Super Admin" || role === "Admin") {
+  const norm = normalizeExportRole(role);
+  if (!canUserExport(norm)) return [];
+  if (norm === "SUPER_ADMIN" || norm === "ADMIN") {
     return [...ALL_EXPORT_MODULES];
   }
   // Contributor: operational data only (no Users List or Audit Records)
@@ -575,17 +587,21 @@ export function extractModuleDataset(
     case "audit_records": {
       rows = logs
         .filter((l) => {
+          const cat = l.category || "Auth";
+          const email = l.userEmail || l.userId || "";
+          const roleLabel = l.userRole || "";
+          const desc = l.description || l.action;
           if (selectedIdSet && !selectedIdSet.has(l.id)) return false;
           if (!matchesDateRange(l.timestamp, filters)) return false;
           if (filters.status && filters.status !== "all") {
             if (
               l.action.toLowerCase() !== filters.status.toLowerCase() &&
-              l.category.toLowerCase() !== filters.status.toLowerCase()
+              cat.toLowerCase() !== filters.status.toLowerCase()
             ) {
               return false;
             }
           }
-          if (!matchesQuery([l.id, l.category, l.action, l.userEmail, l.userRole, l.description], filters.studentQuery)) {
+          if (!matchesQuery([l.id, cat, l.action, email, roleLabel, desc], filters.studentQuery)) {
             return false;
           }
           return true;
@@ -594,11 +610,11 @@ export function extractModuleDataset(
           __rowId: l.id,
           id: l.id,
           timestamp: l.timestamp,
-          category: l.category,
+          category: l.category || "Auth",
           action: l.action,
-          userEmail: showSensitive ? l.userEmail : maskEmail(l.userEmail),
-          userRole: l.userRole,
-          description: l.description
+          userEmail: showSensitive ? l.userEmail || l.userId : maskEmail(l.userEmail || l.userId),
+          userRole: l.userRole || "-",
+          description: l.description || l.action
         }));
       break;
     }
@@ -773,8 +789,9 @@ export function extractModuleDataset(
     case "users": {
       rows = users
         .filter((u) => {
+          const created = u.createdDate || (typeof u.createdAt === "string" ? u.createdAt.slice(0, 10) : "");
           if (selectedIdSet && !selectedIdSet.has(u.id)) return false;
-          if (!matchesDateRange(u.createdDate, filters)) return false;
+          if (!matchesDateRange(created, filters)) return false;
           if (filters.status && filters.status !== "all") {
             if (
               u.status.toLowerCase() !== filters.status.toLowerCase() &&
@@ -795,7 +812,7 @@ export function extractModuleDataset(
           role: u.role,
           status: u.status,
           twoFactor: u.twoFactorEnabled ? "Enabled" : "Disabled",
-          createdDate: u.createdDate
+          createdDate: u.createdDate || (typeof u.createdAt === "string" ? u.createdAt.slice(0, 10) : "")
         }));
       break;
     }

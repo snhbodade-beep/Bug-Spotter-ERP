@@ -11,7 +11,7 @@ import {
   ChevronDown,
   Download
 } from "lucide-react";
-import { Course, Batch, ExportFilters, ExportScope, Student } from "../types";
+import { Course, Batch, ExportFilters, ExportScope, Student, User } from "../types";
 import {
   addPaise,
   formatINRFromPaise,
@@ -22,8 +22,10 @@ import {
   toPaise
 } from "../utils/money";
 import { clearFormDraft, loadFormDraft, saveFormDraft } from "../utils/authSecurity";
+import { canDeleteRecord, canEditRecord } from "../utils/rbac";
 
 interface StudentModuleProps {
+  currentUser?: User | null;
   students: Student[];
   courses: Course[];
   batches: Batch[];
@@ -45,6 +47,7 @@ interface DraftInstallmentRow {
 }
 
 export default function StudentModule({
+  currentUser,
   students,
   courses,
   batches,
@@ -586,6 +589,9 @@ export default function StudentModule({
                         ?.filter((i) => i.status === "Overdue")
                         ?.reduce((acc, current) => addPaise(acc, current.amount), 0) || 0;
 
+                    const canEditRow = currentUser ? canEditRecord(currentUser, student) : canWrite;
+                    const canDeleteRow = currentUser ? canDeleteRecord(currentUser, student) : canDelete;
+
                     return (
                       <tr key={student.id} className="erp-table-row">
                         {onOpenExport && (
@@ -679,7 +685,13 @@ export default function StudentModule({
                             <Eye className="w-4 h-4" /> Dues
                           </button>
 
-                          {canWrite && student.status === "Active" && (
+                          {canWrite && !canEditRow && (
+                            <span className="text-[10px] text-erp-muted px-1.5 py-0.5 rounded border border-erp-border bg-[var(--erp-bg-subtle)]">
+                              Own edits only
+                            </span>
+                          )}
+
+                          {canEditRow && student.status === "Active" && (
                             confirmGraduateId === student.id ? (
                               <span className="inline-flex items-center gap-1 text-[10px] bg-[var(--erp-success-soft)] border border-[var(--erp-success-border)] px-2 py-0.5 rounded-md">
                                 <button
@@ -711,7 +723,7 @@ export default function StudentModule({
                             )
                           )}
 
-                          {canDelete && (
+                          {canDeleteRow && (
                             confirmDeleteId === student.id ? (
                               <span className="inline-flex items-center gap-1 text-[10px] bg-[var(--erp-danger-soft)] border border-[var(--erp-danger-border)] px-2 py-0.5 rounded-md">
                                 <button

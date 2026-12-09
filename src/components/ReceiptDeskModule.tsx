@@ -5,7 +5,7 @@ import {
   FileCheck,
   Download
 } from "lucide-react";
-import { Course, Batch, Student, FeePayment, ExportFilters, ExportScope } from "../types";
+import { Course, Batch, Student, FeePayment, ExportFilters, ExportScope, User } from "../types";
 import {
   addPaise,
   calcTaxBreakdownPaise,
@@ -16,8 +16,10 @@ import {
   toPaise
 } from "../utils/money";
 import { clearFormDraft, loadFormDraft, saveFormDraft } from "../utils/authSecurity";
+import { canEditRecord } from "../utils/rbac";
 
 interface ReceiptDeskModuleProps {
+  currentUser?: User | null;
   students: Student[];
   courses: Course[];
   batches: Batch[];
@@ -36,6 +38,7 @@ interface ReceiptDeskModuleProps {
 const DRAFT_KEY = "receipt-payment";
 
 export default function ReceiptDeskModule({
+  currentUser,
   students,
   courses,
   batches,
@@ -120,6 +123,7 @@ export default function ReceiptDeskModule({
   });
 
   const student = students.find((s) => s.id === selectedStudentId);
+  const canCollectForStudent = canCollect && (!currentUser || !student || canEditRecord(currentUser, student));
   const course = student ? courses.find((c) => c.id === student.courseId) : null;
   const batch = student ? batches.find((b) => b.id === student.batchId) : null;
 
@@ -131,7 +135,7 @@ export default function ReceiptDeskModule({
     : 0;
 
   const handleLaunchPayment = (inst: any) => {
-    if (!canCollect) return;
+    if (!canCollectForStudent) return;
     setPaymentError("");
     setTargetInstallment(inst);
     setPayAmountInput(paiseToInputRupees(inst.amount));
@@ -293,7 +297,7 @@ export default function ReceiptDeskModule({
                               {formatINRFromPaise(inst.amount)}
                             </span>
                             {inst.status !== "Paid" ? (
-                              canCollect ? (
+                              canCollectForStudent ? (
                                 <button
                                   onClick={() => handleLaunchPayment(inst)}
                                   className="erp-btn-primary px-3 py-1.5 text-[11px] font-bold whitespace-nowrap"
@@ -301,7 +305,9 @@ export default function ReceiptDeskModule({
                                   Record Pay
                                 </button>
                               ) : (
-                                <span className="text-[10px] text-erp-muted font-semibold">View Only</span>
+                                <span className="text-[10px] text-erp-muted font-semibold">
+                                  {canCollect ? "Own records only" : "View Only"}
+                                </span>
                               )
                             ) : (
                               <span className="text-[var(--erp-success-ink)] font-bold text-xs">✓ Clear</span>

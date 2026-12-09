@@ -1,0 +1,319 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated BugSpotter user account with RBAC role, status, authProvider, and login timestamps.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "mobile": { "type": "string", "maxLength": 40 },
+        "role": {
+          "type": "string",
+          "enum": ["SUPER_ADMIN", "ADMIN", "CONTRIBUTOR", "READ_ONLY_MANAGEMENT"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "disabled"]
+        },
+        "authProvider": {
+          "type": "string",
+          "enum": ["password", "google"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "lastLoginAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "email", "role", "status", "authProvider", "createdAt", "lastLoginAt"]
+    },
+    "Course": {
+      "title": "Course",
+      "description": "Training course catalog entry with fee in integer paise and syllabus modules.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "code": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "duration": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "totalFee": { "type": "number" },
+        "syllabus": { "type": "array" },
+        "active": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["Active", "Inactive"] },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "code", "duration", "totalFee", "syllabus", "active", "status", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Batch": {
+      "title": "Batch",
+      "description": "Scheduled training cohort linked to a course with seat capacity tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "trainer": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "startDate": { "type": "string", "maxLength": 40 },
+        "timings": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["Active", "Upcoming", "Completed"] },
+        "maxSeats": { "type": "number" },
+        "filledSeats": { "type": "number" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "courseId", "trainer", "startDate", "timings", "status", "maxSeats", "filledSeats", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Enrolled student record with course/batch linkage, integer-paise fees, and installment schedule.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentIdAuto": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "phone": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "alternateNumber": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 300 },
+        "city": { "type": "string", "maxLength": 80 },
+        "dob": { "type": "string", "maxLength": 40 },
+        "gender": { "type": "string", "maxLength": 24 },
+        "qualification": { "type": "string", "maxLength": 120 },
+        "college": { "type": "string", "maxLength": 160 },
+        "academicStatus": { "type": "string", "maxLength": 60 },
+        "joiningDate": { "type": "string", "maxLength": 40 },
+        "trainer": { "type": "string", "maxLength": 120 },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "batchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "registrationDate": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["Active", "Completed", "Dropped", "DropOut", "Hold"] },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "paymentScheme": { "type": "string", "enum": ["One-Time", "Installments"] },
+        "totalFee": { "type": "number" },
+        "discount": { "type": "number" },
+        "discountType": { "type": "string", "enum": ["Manual", "Scholarship", "Referral"] },
+        "netPayable": { "type": "number" },
+        "documentPhotoStatus": { "type": "string", "enum": ["Pending", "Uploaded"] },
+        "documentIdProofStatus": { "type": "string", "enum": ["Pending", "Uploaded"] },
+        "documentAdmissionFormStatus": { "type": "string", "enum": ["Pending", "Uploaded"] },
+        "installments": { "type": "array" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentIdAuto", "name", "email", "phone", "courseId", "batchId", "registrationDate", "status", "paymentScheme", "totalFee", "discount", "netPayable", "installments", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "FeePayment": {
+      "title": "FeePayment",
+      "description": "Immutable student fee collection receipt record in integer paise.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "courseName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "amountPaid": { "type": "number" },
+        "paymentDate": { "type": "string", "maxLength": 40 },
+        "paymentMethod": { "type": "string", "enum": ["UPI", "Cash", "Bank Transfer", "Card"] },
+        "receiptNumber": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "transactionId": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "collectedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentId", "studentName", "courseName", "amountPaid", "paymentDate", "paymentMethod", "receiptNumber", "collectedByUid", "createdAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Institute operational expense voucher record in integer paise.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 40 },
+        "category": {
+          "type": "string",
+          "enum": ["Rent", "Office Rent", "Salaries", "Marketing", "Utilities", "Electricity", "Internet", "Cloud & Software", "Software Subscription", "Office Supplies", "Travel", "Miscellaneous"]
+        },
+        "amount": { "type": "number" },
+        "vendor": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "paidTo": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "paymentMethod": { "type": "string", "enum": ["UPI", "Cash", "Bank Transfer", "Card", "Cheque"] },
+        "referenceNumber": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["Paid", "Pending"] },
+        "uploadedBill": { "type": "string", "maxLength": 200 },
+        "addedBy": { "type": "string", "maxLength": 160 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "date", "category", "amount", "vendor", "paidTo", "description", "paymentMethod", "status", "addedBy", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Operational alert or overdue reminder notification.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "type": { "type": "string", "enum": ["warning", "info", "success"] },
+        "timestamp": { "type": "string", "maxLength": 64 },
+        "read": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "message", "type", "timestamp", "read", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Strict create-only security and activity audit log entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "action": {
+          "type": "string",
+          "enum": ["login", "logout", "register", "role change", "status change", "Create", "Update", "Delete", "Payment", "Restore", "Export"]
+        },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "category": { "type": "string", "enum": ["Auth", "Student", "Course", "Batch", "Fees", "Expense", "Settings", "Export"] },
+        "description": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "userEmail": { "type": "string", "maxLength": 160 },
+        "userRole": { "type": "string", "maxLength": 60 },
+        "targetUserId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "userId", "action", "timestamp"]
+    },
+    "InstituteSettings": {
+      "title": "InstituteSettings",
+      "description": "Global institute corporate, billing, GST, and UI preference settings.",
+      "type": "object",
+      "properties": {
+        "instituteName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "logoPlaceholder": { "type": "string", "maxLength": 100 },
+        "address": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "phone": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "gstNumber": { "type": "string", "maxLength": 40 },
+        "discountPolicy": { "type": "string", "maxLength": 500 },
+        "gracePeriodDays": { "type": "number" },
+        "taxRate": { "type": "number" },
+        "showDemoSwitcher": { "type": "boolean" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["instituteName", "address", "phone", "email", "gstNumber", "discountPolicy", "gracePeriodDays", "taxRate", "showDemoSwitcher", "updatedByUid", "updatedAt"]
+    },
+    "RolePermissions": {
+      "title": "RolePermissions",
+      "description": "Role-based micro-permission configuration record.",
+      "type": "object",
+      "properties": {
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "ADMIN", "CONTRIBUTOR", "READ_ONLY_MANAGEMENT"] },
+        "userManagement": { "type": "boolean" },
+        "globalSettings": { "type": "boolean" },
+        "fullFinancials": { "type": "boolean" },
+        "studentWrite": { "type": "boolean" },
+        "studentDelete": { "type": "boolean" },
+        "expenseWrite": { "type": "boolean" },
+        "courseWrite": { "type": "boolean" },
+        "collectFees": { "type": "boolean" },
+        "auditLogs": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["role", "userManagement", "globalSettings", "fullFinancials", "studentWrite", "studentDelete", "expenseWrite", "courseWrite", "collectFees", "auditLogs", "updatedAt"]
+    },
+    "ExportHistoryRecord": {
+      "title": "ExportHistoryRecord",
+      "description": "Export job metadata and download audit history.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "requestedBy": { "type": "string", "maxLength": 160 },
+        "requestedByRole": { "type": "string", "maxLength": 60 },
+        "requestedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "modules": { "type": "array" },
+        "format": { "type": "string", "enum": ["xlsx", "pdf", "csv"] },
+        "scope": { "type": "string", "enum": ["all", "filtered", "selected"] },
+        "rowCount": { "type": "number" },
+        "status": { "type": "string", "enum": ["queued", "processing", "completed", "failed", "expired"] },
+        "fileName": { "type": "string", "maxLength": 240 },
+        "mimeType": { "type": "string", "maxLength": 120 },
+        "includeSensitive": { "type": "boolean" },
+        "maskedFields": { "type": "array" },
+        "mode": { "type": "string", "enum": ["sync", "async"] },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "createdAt", "requestedBy", "requestedByRole", "requestedByUid", "modules", "format", "scope", "rowCount", "status", "fileName", "mimeType", "includeSensitive", "maskedFields", "mode", "serverCreatedAt", "updatedAt"]
+    },
+    "WorkspaceMeta": {
+      "title": "WorkspaceMeta",
+      "description": "Workspace initialization and seed state sentinel.",
+      "type": "object",
+      "properties": {
+        "seeded": { "type": "boolean" },
+        "version": { "type": "number" },
+        "seededByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "seededAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["seeded", "version", "seededByUid", "seededAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles keyed by Firebase Auth UID."
+    },
+    "/courses/{courseId}": {
+      "schema": { "$ref": "#/entities/Course" },
+      "description": "Academic training courses and syllabus definitions."
+    },
+    "/batches/{batchId}": {
+      "schema": { "$ref": "#/entities/Batch" },
+      "description": "Scheduled cohorts linked to courses with seat counters."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/Student" },
+      "description": "Enrolled student records containing fee structure and bounded installment schedules."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/FeePayment" },
+      "description": "Fee payment receipts linked to existing student profiles."
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Campus operational expense vouchers."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "System alerts and installment overdue reminders."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Strict create-only chronological audit trail."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/InstituteSettings" },
+      "description": "Global institute configuration document (/settings/default)."
+    },
+    "/rolePermissions/{roleId}": {
+      "schema": { "$ref": "#/entities/RolePermissions" },
+      "description": "Micro-permissions matrix entries per canonical BugSpotter role."
+    },
+    "/exportHistory/{exportId}": {
+      "schema": { "$ref": "#/entities/ExportHistoryRecord" },
+      "description": "Export job history records scoped to requester or Admin."
+    },
+    "/meta/{metaId}": {
+      "schema": { "$ref": "#/entities/WorkspaceMeta" },
+      "description": "Workspace seed sentinel document (/meta/seed)."
+    }
+  }
+}

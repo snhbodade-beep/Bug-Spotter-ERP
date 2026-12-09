@@ -7,6 +7,7 @@ import {
   Download
 } from "lucide-react";
 import { AuditLog, ExportFilters, ExportScope } from "../types";
+import { formatTimestampReadable } from "../utils/rbac";
 
 interface AuditLogsModuleProps {
   logs: AuditLog[];
@@ -23,29 +24,33 @@ export default function AuditLogsModule({ logs, onOpenExport }: AuditLogsModuleP
   const [actionFilter, setActionFilter] = useState("all");
   const [selectedLogIds, setSelectedLogIds] = useState<string[]>([]);
 
-  const categories = ["Student", "Course", "Batch", "Fees", "Expense", "Settings", "Auth", "Export"];
+  const categories = ["Auth", "Student", "Course", "Batch", "Fees", "Expense", "Settings", "Export"];
   const actions = [
+    "login",
+    "logout",
+    "register",
+    "role change",
+    "status change",
     "Create",
     "Update",
     "Delete",
     "Payment",
     "Restore",
-    "Login",
-    "Failed Login",
-    "Lockout",
-    "Logout",
-    "Password Reset",
     "Export"
   ];
 
   const filteredLogs = useMemo(() => {
+    const q = searchTerm.toLowerCase();
     return logs.filter((log) => {
+      const email = (log.userEmail || "").toLowerCase();
+      const desc = (log.description || "").toLowerCase();
+      const uid = (log.userId || "").toLowerCase();
+      const act = (log.action || "").toLowerCase();
       const matchesSearch =
-        log.userEmail.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        log.description.toLowerCase().includes(searchTerm.toLowerCase());
+        email.includes(q) || desc.includes(q) || uid.includes(q) || act.includes(q);
 
-      const matchesCategory = categoryFilter === "all" || log.category === categoryFilter;
-      const matchesAction = actionFilter === "all" || log.action === actionFilter;
+      const matchesCategory = categoryFilter === "all" || (log.category || "Auth") === categoryFilter;
+      const matchesAction = actionFilter === "all" || act === actionFilter.toLowerCase();
 
       return matchesSearch && matchesCategory && matchesAction;
     });
@@ -167,10 +172,18 @@ export default function AuditLogsModule({ logs, onOpenExport }: AuditLogsModuleP
           <tbody className="text-erp-ink">
             {filteredLogs.length > 0 ? (
               filteredLogs.map((log) => {
+                const actLower = String(log.action || "").toLowerCase();
+                const categoryLabel = log.category || "Auth";
+                const descLabel = log.description || log.action;
                 const isDanger =
-                  log.action === "Delete" || log.action === "Failed Login" || log.action === "Lockout";
-                const isSuccess = log.action === "Payment" || log.action === "Login";
-                const isAuthNotice = log.action === "Logout" || log.action === "Password Reset";
+                  actLower === "delete" || actLower === "failed login" || actLower === "lockout";
+                const isSuccess =
+                  actLower === "payment" || actLower === "login" || actLower === "register";
+                const isAuthNotice =
+                  actLower === "logout" ||
+                  actLower === "role change" ||
+                  actLower === "status change" ||
+                  actLower === "password reset";
 
                 return (
                   <tr key={log.id} className="erp-table-row">
@@ -192,19 +205,21 @@ export default function AuditLogsModule({ logs, onOpenExport }: AuditLogsModuleP
                     <td className="p-3.5 whitespace-nowrap font-mono text-[10px] text-erp-muted tabular-nums">
                       <div className="flex items-center gap-1.5">
                         <Clock className="w-3.5 h-3.5 shrink-0" />
-                        <span>{new Date(log.timestamp).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}</span>
+                        <span>{formatTimestampReadable(log.timestamp)}</span>
                       </div>
                     </td>
 
                     <td className="p-3.5">
-                      <div className="font-bold text-erp-ink">{log.userEmail}</div>
-                      <div className="text-[10px] text-erp-muted font-semibold">{log.userRole}</div>
+                      <div className="font-bold text-erp-ink">{log.userEmail || log.userId}</div>
+                      <div className="text-[10px] text-erp-muted font-semibold">
+                        {log.userRole || `UID: ${log.userId}`}
+                      </div>
                     </td>
 
                     <td className="p-3.5">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="bg-[var(--erp-bg-subtle)] border border-erp-border text-erp-muted px-2 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wider">
-                          {log.category}
+                          {categoryLabel}
                         </span>
                         <span
                           className={`px-2 py-0.5 rounded-md text-[9px] font-bold border ${
@@ -223,7 +238,7 @@ export default function AuditLogsModule({ logs, onOpenExport }: AuditLogsModuleP
                     </td>
 
                     <td className="p-3.5 max-w-sm">
-                      <p className="text-erp-ink leading-relaxed font-medium">{log.description}</p>
+                      <p className="text-erp-ink leading-relaxed font-medium">{descLabel}</p>
                     </td>
 
                     <td className="p-3.5 text-center">
@@ -233,7 +248,7 @@ export default function AuditLogsModule({ logs, onOpenExport }: AuditLogsModuleP
                             Old Value
                           </span>
                           <span className="line-through">
-                            {log.category === "Auth" ? "Session" : log.description.includes("Added") ? "—" : "Previous State"}
+                            {categoryLabel === "Auth" ? "Session" : descLabel.includes("Added") ? "—" : "Previous State"}
                           </span>
                         </div>
                         <ArrowLeftRight className="w-3 h-3 text-erp-muted shrink-0" />
@@ -242,7 +257,7 @@ export default function AuditLogsModule({ logs, onOpenExport }: AuditLogsModuleP
                             New Value
                           </span>
                           <span className="text-erp-ink font-bold">
-                            {log.action === "Delete" ? "PURGED" : log.category === "Auth" ? log.action : "Updated State"}
+                            {actLower === "delete" ? "PURGED" : categoryLabel === "Auth" ? log.action : "Updated State"}
                           </span>
                         </div>
                       </div>

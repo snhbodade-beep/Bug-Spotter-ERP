@@ -339,18 +339,20 @@ export function searchErpWorkspace(
     }
   }
 
-  // 9. Users (Admin / Super Admin directory visibility)
+  // 9. Users (SUPER_ADMIN / ADMIN directory visibility)
   if (params.canViewUsers) {
     for (const u of params.users) {
       if (matchesAllTokens([u.id, u.name, u.email, u.mobile, u.role, u.status], tokens)) {
         countsByCategory.users++;
+        const joinedLabel =
+          u.createdDate || (typeof u.createdAt === "string" ? u.createdAt.slice(0, 10) : "Active");
         items.push({
           id: `usr-${u.id}`,
           category: "users",
           categoryLabel: "Operators & Users",
           title: u.name,
           subtitle: `${u.role} · ${u.email}`,
-          meta: `${u.mobile || "No mobile"} · Joined ${u.createdDate}`,
+          meta: `${u.mobile || "No mobile"} · Joined ${joinedLabel}`,
           statusText: u.status,
           targetTab: "users",
           exportModule: "users",
@@ -363,15 +365,20 @@ export function searchErpWorkspace(
   // 10. Audit Logs
   if (params.canViewAuditLogs) {
     for (const log of params.logs) {
-      if (matchesAllTokens([log.id, log.category, log.action, log.description, log.userEmail, log.userRole, log.timestamp], tokens)) {
+      const categoryLabel = log.category || "Auth";
+      const emailLabel = log.userEmail || log.userId;
+      const roleLabel = log.userRole || "USER";
+      const descLabel = log.description || log.action;
+      const tsStr = String(log.timestamp || "");
+      if (matchesAllTokens([log.id, categoryLabel, log.action, descLabel, emailLabel, roleLabel, tsStr], tokens)) {
         countsByCategory.audit_logs++;
         items.push({
           id: `log-${log.id}`,
           category: "audit_logs",
           categoryLabel: "Audit Logs",
-          title: `${log.category} · ${log.action}`,
-          subtitle: log.description,
-          meta: `${log.timestamp.replace("T", " ").slice(0, 19)} · ${log.userEmail} (${log.userRole})`,
+          title: `${categoryLabel} · ${log.action}`,
+          subtitle: descLabel,
+          meta: `${tsStr.replace("T", " ").slice(0, 19)} · ${emailLabel} (${roleLabel})`,
           targetTab: "audit-logs",
           exportModule: "audit_records",
           rawId: log.id

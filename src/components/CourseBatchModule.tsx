@@ -8,11 +8,13 @@ import {
   BookOpen,
   Download
 } from "lucide-react";
-import { Course, Batch, ExportFilters, ExportModuleId, ExportScope } from "../types";
+import { Course, Batch, ExportFilters, ExportModuleId, ExportScope, User as UserProfile } from "../types";
 import { formatINRFromPaise, toPaise } from "../utils/money";
 import { clearFormDraft, loadFormDraft, saveFormDraft } from "../utils/authSecurity";
+import { canEditRecord } from "../utils/rbac";
 
 interface CourseBatchModuleProps {
+  currentUser?: UserProfile | null;
   courses: Course[];
   batches: Batch[];
   onAddCourse: (payload: any) => void;
@@ -34,6 +36,7 @@ const COURSE_DRAFT_KEY = "course-create";
 const BATCH_DRAFT_KEY = "batch-create";
 
 export default function CourseBatchModule({
+  currentUser,
   courses,
   batches,
   onAddCourse,
@@ -672,6 +675,7 @@ export default function CourseBatchModule({
                       Math.floor(((batch.filledSeats || 0) / Math.max(1, batch.maxSeats)) * 100)
                     );
 
+                    const canEditBatchRow = currentUser ? canEditRecord(currentUser, batch) : canWrite;
                     return (
                       <tr key={batch.id} className="erp-table-row">
                         {onOpenExport && (
@@ -729,7 +733,7 @@ export default function CourseBatchModule({
                           </span>
                         </td>
                         <td className="p-4 text-right space-x-1 whitespace-nowrap">
-                          {canWrite && batch.status === "Upcoming" && (
+                          {canEditBatchRow && batch.status === "Upcoming" && (
                             <button
                               onClick={() => onUpdateBatch(batch.id, { status: "Active" })}
                               className="erp-btn px-2.5 py-1 text-[11px] font-semibold text-erp-primary bg-[var(--erp-primary-soft)] hover:brightness-95 border border-[var(--erp-primary-soft-border)]"
@@ -737,7 +741,7 @@ export default function CourseBatchModule({
                               Activate Cohort
                             </button>
                           )}
-                          {canWrite &&
+                          {canEditBatchRow &&
                             batch.status === "Active" &&
                             (confirmCompleteBatchId === batch.id ? (
                               <span className="inline-flex items-center gap-1 text-[10px] bg-[var(--erp-success-soft)] border border-[var(--erp-success-border)] px-2 py-1 rounded-md">

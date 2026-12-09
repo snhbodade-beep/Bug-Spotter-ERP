@@ -1,0 +1,174 @@
+import { User, UserRole } from "../types";
+
+export const CANONICAL_ROLES: UserRole[] = [
+  "SUPER_ADMIN",
+  "ADMIN",
+  "CONTRIBUTOR",
+  "READ_ONLY_MANAGEMENT"
+];
+
+export const ROLE_META: Record<
+  UserRole,
+  {
+    label: string;
+    shortLabel: string;
+    summary: string;
+    badgeClasses: string;
+  }
+> = {
+  SUPER_ADMIN: {
+    label: "SUPER_ADMIN",
+    shortLabel: "Super Admin",
+    summary: "Full system control including User Management, role changes, enable/disable, and Settings.",
+    badgeClasses:
+      "bg-[var(--erp-danger-soft)] text-[var(--erp-danger-ink)] border-[var(--erp-danger-border)]"
+  },
+  ADMIN: {
+    label: "ADMIN",
+    shortLabel: "Admin",
+    summary: "Manage students, courses, batches, fees, and expenses, plus view users directory (no role or settings changes).",
+    badgeClasses:
+      "bg-[var(--erp-primary-soft)] text-erp-primary border-[var(--erp-primary-soft-border)]"
+  },
+  CONTRIBUTOR: {
+    label: "CONTRIBUTOR",
+    shortLabel: "Contributor",
+    summary: "Create records and edit/delete only records you created.",
+    badgeClasses:
+      "bg-[var(--erp-success-soft)] text-[var(--erp-success-ink)] border-[var(--erp-success-border)]"
+  },
+  READ_ONLY_MANAGEMENT: {
+    label: "READ_ONLY_MANAGEMENT",
+    shortLabel: "Read-Only Management",
+    summary: "Executive read-only view of dashboards and financial reports with zero create/edit/delete actions.",
+    badgeClasses:
+      "bg-[var(--erp-accent-soft)] text-[var(--erp-accent-ink)] border-[var(--erp-accent-border)]"
+  }
+};
+
+export function normalizeRole(rawRole?: string | null): UserRole {
+  const val = String(rawRole || "")
+    .trim()
+    .toUpperCase()
+    .replace(/[\s-]+/g, "_");
+  if (val === "SUPER_ADMIN") return "SUPER_ADMIN";
+  if (val === "ADMIN") return "ADMIN";
+  if (val === "READ_ONLY_MANAGEMENT") return "READ_ONLY_MANAGEMENT";
+  return "CONTRIBUTOR";
+}
+
+export const ALLOWED_TABS_BY_ROLE: Record<UserRole, string[]> = {
+  SUPER_ADMIN: [
+    "dashboard",
+    "students",
+    "courses",
+    "batches",
+    "fees",
+    "installments",
+    "expenses",
+    "reports",
+    "exports",
+    "notifications",
+    "users",
+    "audit-logs",
+    "settings",
+    "ai"
+  ],
+  ADMIN: [
+    "dashboard",
+    "students",
+    "courses",
+    "batches",
+    "fees",
+    "installments",
+    "expenses",
+    "reports",
+    "exports",
+    "notifications",
+    "users",
+    "audit-logs",
+    "ai"
+  ],
+  CONTRIBUTOR: [
+    "dashboard",
+    "students",
+    "courses",
+    "batches",
+    "fees",
+    "installments",
+    "expenses",
+    "reports",
+    "exports",
+    "notifications"
+  ],
+  READ_ONLY_MANAGEMENT: ["dashboard", "reports"]
+};
+
+export function canAccessTab(role: UserRole | undefined | null, tabId: string): boolean {
+  if (!role) return false;
+  return (ALLOWED_TABS_BY_ROLE[role] || []).includes(tabId);
+}
+
+export function getRequiredRolesLabelForTab(tabId: string): string {
+  const allowed = CANONICAL_ROLES.filter((r) => ALLOWED_TABS_BY_ROLE[r].includes(tabId));
+  return allowed.length > 0 ? allowed.join(", ") : "SUPER_ADMIN";
+}
+
+export function isSuperAdminRole(role?: UserRole | null): boolean {
+  return role === "SUPER_ADMIN";
+}
+
+export function isAdminOrSuperRole(role?: UserRole | null): boolean {
+  return role === "SUPER_ADMIN" || role === "ADMIN";
+}
+
+export function canCreateRecords(role?: UserRole | null): boolean {
+  return role === "SUPER_ADMIN" || role === "ADMIN" || role === "CONTRIBUTOR";
+}
+
+export function canEditRecord(
+  user: User | null | undefined,
+  record: { createdByUid?: string } | null | undefined
+): boolean {
+  if (!user || user.status !== "active") return false;
+  if (user.role === "SUPER_ADMIN" || user.role === "ADMIN") return true;
+  if (user.role === "CONTRIBUTOR") {
+    const uid = user.uid || user.id;
+    return Boolean(uid && record?.createdByUid && record.createdByUid === uid);
+  }
+  return false;
+}
+
+export function canDeleteRecord(
+  user: User | null | undefined,
+  record: { createdByUid?: string } | null | undefined
+): boolean {
+  if (!user || user.status !== "active") return false;
+  if (user.role === "SUPER_ADMIN" || user.role === "ADMIN") return true;
+  if (user.role === "CONTRIBUTOR") {
+    const uid = user.uid || user.id;
+    return Boolean(uid && record?.createdByUid && record.createdByUid === uid);
+  }
+  return false;
+}
+
+export function formatTimestampReadable(value: unknown): string {
+  if (!value) return "—";
+  try {
+    if (typeof value === "object" && value !== null && "toDate" in value && typeof (value as any).toDate === "function") {
+      return (value as any).toDate().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
+    }
+    if (typeof value === "object" && value !== null && "seconds" in value) {
+      return new Date(Number((value as any).seconds) * 1000).toLocaleString("en-IN", {
+        timeZone: "Asia/Kolkata"
+      });
+    }
+    const d = new Date(String(value));
+    if (!Number.isNaN(d.getTime())) {
+      return d.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
+    }
+  } catch {
+    // ignore formatting errors
+  }
+  return String(value);
+}

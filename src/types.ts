@@ -1,29 +1,30 @@
 export type UserRole =
-  | "Super Admin"
-  | "Admin"
-  | "Contributor"
-  | "Read-Only Management"
-  | "Counselor"
-  | "Accountant";
+  | "SUPER_ADMIN"
+  | "ADMIN"
+  | "CONTRIBUTOR"
+  | "READ_ONLY_MANAGEMENT";
+
+export type AuthProviderType = "password" | "google";
 
 export interface User {
   id: string;
+  uid: string;
   name: string;
   email: string;
-  mobile: string;
-  role: "Super Admin" | "Admin" | "Contributor" | "Read-Only Management";
-  status: "Active" | "Disabled";
-  password?: string; // Cleartext only for creation/transmission
-  passwordHash?: string;
-  createdDate: string;
-  twoFactorEnabled: boolean;
-  twoFactorSecret?: string;
+  mobile?: string;
+  role: UserRole;
+  status: "active" | "disabled";
+  createdAt?: any;
+  lastLoginAt?: any;
+  authProvider: AuthProviderType;
+  createdDate?: string;
+  twoFactorEnabled?: boolean;
   failedAttempts?: number;
   lockedUntil?: number | null;
 }
 
 export interface RolePermissions {
-  role: "Super Admin" | "Admin" | "Contributor" | "Read-Only Management";
+  role: UserRole;
   userManagement: boolean;
   globalSettings: boolean;
   fullFinancials: boolean;
@@ -47,6 +48,7 @@ export interface Course {
   trainer?: string;
   discountRules?: string;
   status?: "Active" | "Inactive";
+  createdByUid?: string;
 }
 
 export interface Batch {
@@ -59,6 +61,7 @@ export interface Batch {
   status: "Active" | "Upcoming" | "Completed";
   maxSeats: number;
   filledSeats: number;
+  createdByUid?: string;
 }
 
 export interface Student {
@@ -88,10 +91,10 @@ export interface Student {
   discountType?: "Manual" | "Scholarship" | "Referral";
   netPayable: number; // Integer paise
   installments: Installment[];
-
   documentPhotoStatus?: "Pending" | "Uploaded";
   documentIdProofStatus?: "Pending" | "Uploaded";
   documentAdmissionFormStatus?: "Pending" | "Uploaded";
+  createdByUid?: string;
 }
 
 export interface Installment {
@@ -118,6 +121,7 @@ export interface FeePayment {
   receiptNumber: string;
   transactionId?: string;
   notes?: string;
+  collectedByUid?: string;
 }
 
 export interface Expense {
@@ -145,27 +149,30 @@ export interface Expense {
   status: "Paid" | "Pending";
   uploadedBill?: string;
   addedBy?: string;
+  createdByUid?: string;
 }
 
 export interface AuditLog {
   id: string;
-  timestamp: string;
-  category: "Student" | "Course" | "Batch" | "Fees" | "Expense" | "Settings" | "Auth" | "Export";
+  userId: string;
   action:
+    | "login"
+    | "logout"
+    | "register"
+    | "role change"
+    | "status change"
     | "Create"
     | "Update"
     | "Delete"
     | "Payment"
     | "Restore"
-    | "Login"
-    | "Failed Login"
-    | "Lockout"
-    | "Logout"
-    | "Password Reset"
     | "Export";
-  description: string;
-  userEmail: string;
-  userRole: UserRole | "Unknown";
+  timestamp: string;
+  category?: "Student" | "Course" | "Batch" | "Fees" | "Expense" | "Settings" | "Auth" | "Export";
+  description?: string;
+  userEmail?: string;
+  userRole?: UserRole | string;
+  targetUserId?: string;
 }
 
 export interface Notification {
@@ -175,6 +182,7 @@ export interface Notification {
   type: "info" | "warning" | "success";
   timestamp: string;
   read: boolean;
+  createdByUid?: string;
 }
 
 export interface InstituteSettings {

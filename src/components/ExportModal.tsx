@@ -45,6 +45,7 @@ export interface ExportBuilderProps {
   batches: Batch[];
   localDataSnapshot?: any;
   isOfflineMode: boolean;
+  useClientExport?: boolean;
   authFetch: (url: string, options?: RequestInit) => Promise<Response>;
   getOfflineDB: () => any;
   saveOfflineDB: (db: any) => void;
@@ -70,6 +71,7 @@ export function ExportBuilderContent({
   batches,
   localDataSnapshot,
   isOfflineMode,
+  useClientExport = false,
   authFetch,
   getOfflineDB,
   saveOfflineDB,
@@ -261,24 +263,26 @@ export function ExportBuilderContent({
     setSubmitting(true);
     setErrorMsg("");
     try {
-      if (isOfflineMode) {
-        const db = getOfflineDB();
-        if (!db) throw new Error("Local database unavailable.");
-        const { job } = executeOfflineExport(db, currentUser, payload);
-        if (!Array.isArray(db.exportHistory)) db.exportHistory = [];
-        db.exportHistory.unshift(job);
-        if (!Array.isArray(db.logs)) db.logs = [];
-        const modLabels = payload.modules.map((m) => EXPORT_MODULES_REGISTRY[m].label).join(", ");
-        db.logs.unshift({
-          id: `log-${Date.now()}`,
-          timestamp: new Date().toISOString(),
-          category: "Export",
-          action: "Export",
-          description: `Exported [${modLabels}] in ${payload.format.toUpperCase()} (${job.rowCount} rows; offline sandbox).`,
-          userEmail: currentUser.email,
-          userRole: currentUser.role
-        });
-        saveOfflineDB(db);
+      if (isOfflineMode || useClientExport) {
+        const dbSnapshot = localDataSnapshot || getOfflineDB();
+        if (!dbSnapshot) throw new Error("Workspace data unavailable.");
+        const { job } = executeOfflineExport(dbSnapshot, currentUser, payload);
+        if (isOfflineMode) {
+          if (!Array.isArray(dbSnapshot.exportHistory)) dbSnapshot.exportHistory = [];
+          dbSnapshot.exportHistory.unshift(job);
+          if (!Array.isArray(dbSnapshot.logs)) dbSnapshot.logs = [];
+          const modLabels = payload.modules.map((m) => EXPORT_MODULES_REGISTRY[m].label).join(", ");
+          dbSnapshot.logs.unshift({
+            id: `log-${Date.now()}`,
+            timestamp: new Date().toISOString(),
+            category: "Export",
+            action: "Export",
+            description: `Exported [${modLabels}] in ${payload.format.toUpperCase()} (${job.rowCount} rows; offline sandbox).`,
+            userEmail: currentUser.email,
+            userRole: currentUser.role
+          });
+          saveOfflineDB(dbSnapshot);
+        }
         onExportCompleted(job, `Downloaded ${job.fileName} (${job.rowCount} rows).`);
         if (onClose) onClose();
         return;

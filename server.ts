@@ -2120,7 +2120,16 @@ app.post("/api/notifications/remind-installments", (req, res) => {
 
 // --- GEMINI COGNITIVE BUSINESS INTELLIGENCE ADVISOR ---
 app.post("/api/gemini/insights", async (req, res) => {
-  const db = readDB();
+  const fileDb = readDB();
+  const body = req.body && typeof req.body === "object" ? req.body : {};
+  const db = {
+    courses: Array.isArray(body.courses) ? body.courses : fileDb.courses,
+    batches: Array.isArray(body.batches) ? body.batches : fileDb.batches,
+    students: Array.isArray(body.students) ? body.students : fileDb.students,
+    expenses: Array.isArray(body.expenses) ? body.expenses : fileDb.expenses,
+    payments: Array.isArray(body.payments) ? body.payments : fileDb.payments,
+    settings: body.settings && typeof body.settings === "object" ? body.settings : fileDb.settings
+  };
 
   const totalRevenueCollectedPaise = db.payments.reduce((acc: number, p: any) => addPaise(acc, p.amountPaid), 0);
   const totalExpensesPaise = db.expenses.reduce((acc: number, e: any) => addPaise(acc, e.amount), 0);
@@ -2147,8 +2156,8 @@ app.post("/api/gemini/insights", async (req, res) => {
   const outstandingFeesPaise = subPaise(totalInstallmentsPaise, paidInstallmentsPaise);
 
   const datasetStats = {
-    instituteName: db.settings.instituteName,
-    currentDate: "2026-06-02",
+    instituteName: db.settings?.instituteName || "Bug Spotter Institute",
+    currentDate: new Date().toISOString().split("T")[0],
     totalRevenueCollectedINR: paiseToChartRupees(totalRevenueCollectedPaise),
     totalExpensesINR: paiseToChartRupees(totalExpensesPaise),
     netSurplusINR: paiseToChartRupees(subPaise(totalRevenueCollectedPaise, totalExpensesPaise)),

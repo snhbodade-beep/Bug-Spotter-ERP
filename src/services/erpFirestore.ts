@@ -1,0 +1,1393 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch
+} from "firebase/firestore";
+import { DEMO_ACCOUNTS, DEMO_MODE, DEMO_PASSWORD, type DemoAccountDescriptor } from "../config/demoConfig";
+import {
+  auth,
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  db,
+  type FirebaseUser,
+  handleFirestoreError,
+  logOutFirebase,
+  OperationType,
+  registerWithEmail,
+  sanitizeStr,
+  signInWithEmail
+} from "../firebase";
+import {
+  CURRENT_DATA_VERSION,
+  defaultBatches,
+  defaultCourses,
+  defaultExpenses,
+  defaultLogs,
+  defaultNotifications,
+  defaultPayments,
+  defaultPermissions,
+  defaultSettings,
+  defaultStudents
+} from "../fallbackDb";
+import {
+  AuditLog,
+  AuthProviderType,
+  Batch,
+  Course,
+  Expense,
+  ExportHistoryRecord,
+  FeePayment,
+  InstituteSettings,
+  Notification,
+  RolePermissions,
+  Student,
+  User,
+  UserRole
+} from "../types";
+import { formatINRFromPaise, safePaise, subPaise } from "../utils/money";
+import { normalizeRole } from "../utils/rbac";
+
+export interface ErpWorkspaceState {
+  courses: Course[];
+  batches: Batch[];
+  students: Student[];
+  expenses: Expense[];
+  payments: FeePayment[];
+  settings: InstituteSettings | null;
+  logs: AuditLog[];
+  notifications: Notification[];
+  users: User[];
+  permissionsMatrix: RolePermissions[];
+  exportHistory: ExportHistoryRecord[];
+}
+
+const DEMO_SEED_STORAGE_KEY = "bugspotter_demo_seeded_v1";
+
+let demoSeedingInProgress = false;
+
+export function isDemoSeedingActive(): boolean {
+  return demoSeedingInProgress;
+}
+
+function makeDocId(prefix: string): string {
+  const rand = Math.floor(Math.random() * 100000);
+  return `${prefix}-${Date.now()}-${rand}`;
+}
+
+function cleanOptionalFields<T extends Record<string, any>>(obj: T): T {
+  const out: Record<string, any> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined && v !== null && v !== "") {
+      out[k] = v;
+    }
+  }
+  return out as T;
+}
+
+function toIsoTimestamp(val: unknown): string {
+  if (!val) return new Date().toISOString();
+  if (typeof val === "string") return val;
+  if (typeof val === "object" && val !== null) {
+    if ("toDate" in val && typeof (val as any).toDate === "function") {
+      return (val as any).toDate().toISOString();
+    }
+    if ("seconds" in val) {
+      return new Date(Number((val as any).seconds) * 1000).toISOString();
+    }
+  }
+  return new Date().toISOString();
+}
+
+function mapUserSnapshot(uid: string, data: any): User {
+  const createdIso = toIsoTimestamp(data.createdAt);
+  const lastLoginIso = data.lastLoginAt ? toIsoTimestamp(data.lastLoginAt) : createdIso;
+  return {
+    id: uid,
+    uid: String(data.uid || uid),
+    name: String(data.name || "Operator"),
+    email: String(data.email || ""),
+    mobile: data.mobile ? String(data.mobile) : "",
+    role: normalizeRole(data.role),
+    status: data.status === "disabled" ? "disabled" : "active",
+    authProvider: data.authProvider === "google" ? "google" : "password",
+    createdAt: createdIso,
+    lastLoginAt: lastLoginIso,
+    createdDate: data.createdDate || createdIso.slice(0, 10),
+    twoFactorEnabled: false
+  };
+}
+
+function mapExportDocToRecord(docData: any): ExportHistoryRecord {
+  return {
+    id: String(docData.id),
+    requestedByEmail: String(docData.requestedBy || ""),
+    requestedByName: String(docData.requestedBy || ""),
+    requestedByRole: String(docData.requestedByRole || ""),
+    modules: Array.isArray(docData.modules) ? docData.modules : [],
+    format: docData.format || "xlsx",
+    scope: docData.scope || "all",
+    filters: {},
+    selectedColumnsByModule: {},
+    includeSensitive: Boolean(docData.includeSensitive),
+    rowCount: Number(docData.rowCount || 0),
+    status: docData.status === "expired" ? "failed" : docData.status || "completed",
+    progress: docData.status === "completed" ? 100 : 0,
+    isBackground: docData.mode === "async",
+    fileName: String(docData.fileName || "export.xlsx"),
+    mimeType: String(docData.mimeType || "application/octet-stream"),
+    createdAt: String(docData.createdAt || new Date().toISOString()),
+    completedAt: String(docData.createdAt || new Date().toISOString())
+  };
+}
+
+export async function appendAuditLogDoc(
+  user: User,
+  category: NonNullable<AuditLog["category"]>,
+  action: AuditLog["action"],
+  description: string,
+  targetUserId?: string
+): Promise<void> {
+  const id = makeDocId("log");
+  const uid = user.uid || user.id;
+  const payload: Record<string, any> = {
+    id,
+    userId: uid,
+    action,
+    timestamp: serverTimestamp(),
+    category,
+    description: sanitizeStr(description, 600),
+    userEmail: sanitizeStr(user.email, 160),
+    userRole: sanitizeStr(user.role, 60)
+  };
+  if (targetUserId) {
+    payload.targetUserId = sanitizeStr(targetUserId, 128);
+  }
+  try {
+    await setDoc(doc(db, "auditLogs", id), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `auditLogs/${id}`);
+  }
+}
+
+export async function logAuthAuditEvent(
+  user: User,
+  action: "login" | "logout" | "register",
+  description?: string
+): Promise<void> {
+  const defaultDesc =
+    action === "register"
+      ? `Registered new ${user.role} account for ${user.email} via ${user.authProvider}.`
+      : action === "logout"
+      ? `User signed out: ${user.email} (${user.role}).`
+      : `User signed in via ${user.authProvider}: ${user.email} (${user.role}).`;
+  await appendAuditLogDoc(user, "Auth", action, description || defaultDesc);
+}
+
+/**
+ * Resolves an authenticated Firebase User against Firestore /users/{uid}.
+ * - Existing user: enforces status/role stored in Firestore and updates lastLoginAt when requested.
+ * - New registration / first login: ALWAYS assigns CONTRIBUTOR (except bootstrapped owner
+ *   or predefined @bugspotter.in demo accounts when DEMO_MODE is active).
+ */
+export async function resolveOrCreateUserProfile(
+  fbUser: FirebaseUser,
+  options: {
+    authProvider?: AuthProviderType;
+    overrideName?: string;
+    isNewRegistration?: boolean;
+    updateLastLogin?: boolean;
+  } = {}
+): Promise<{ user: User; created: boolean }> {
+  const uid = fbUser.uid;
+  const emailLower = (fbUser.email || "").trim().toLowerCase();
+  const providerId = fbUser.providerData?.[0]?.providerId || "";
+  const detectedProvider: AuthProviderType =
+    options.authProvider || (providerId.includes("google") ? "google" : "password");
+  const fallbackName = sanitizeStr(
+    options.overrideName || fbUser.displayName || emailLower.split("@")[0] || "Operator",
+    120
+  );
+  const userPath = `users/${uid}`;
+
+  let existingSnap;
+  try {
+    existingSnap = await getDoc(doc(db, "users", uid));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, userPath);
+  }
+
+  if (existingSnap && existingSnap.exists()) {
+    const mapped = mapUserSnapshot(uid, existingSnap.data());
+    if (options.updateLastLogin !== false && mapped.status === "active") {
+      try {
+        await updateDoc(doc(db, "users", uid), {
+          lastLoginAt: serverTimestamp(),
+          authProvider: detectedProvider
+        });
+        mapped.lastLoginAt = new Date().toISOString();
+        mapped.authProvider = detectedProvider;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, userPath);
+      }
+    }
+    return { user: mapped, created: false };
+  }
+
+  const isBootstrapOwner =
+    Boolean(fbUser.emailVerified) && emailLower === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+
+  let assignedRole: UserRole = "CONTRIBUTOR";
+  let assignedName = fallbackName;
+
+  if (isBootstrapOwner) {
+    assignedRole = "SUPER_ADMIN";
+  } else if (DEMO_MODE && !options.isNewRegistration) {
+    const demoMatch = DEMO_ACCOUNTS.find((d) => d.email.toLowerCase() === emailLower);
+    if (demoMatch) {
+      assignedRole = demoMatch.role;
+      assignedName = options.overrideName || demoMatch.name;
+    }
+  }
+
+  // Exact schema required by firestore.rules isValidUserProfile()
+  const newUserDoc: Record<string, any> = {
+    uid,
+    name: sanitizeStr(assignedName, 120),
+    email: sanitizeStr(emailLower || `${uid}@bugspotter.in`, 160),
+    role: assignedRole,
+    status: "active",
+    authProvider: detectedProvider,
+    createdAt: serverTimestamp(),
+    lastLoginAt: serverTimestamp()
+  };
+
+  try {
+    await setDoc(doc(db, "users", uid), newUserDoc);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, userPath);
+  }
+
+  const nowIso = new Date().toISOString();
+  return {
+    created: true,
+    user: {
+      id: uid,
+      uid,
+      name: newUserDoc.name,
+      email: newUserDoc.email,
+      mobile: "",
+      role: assignedRole,
+      status: "active",
+      authProvider: detectedProvider,
+      createdAt: nowIso,
+      lastLoginAt: nowIso,
+      createdDate: nowIso.slice(0, 10),
+      twoFactorEnabled: false
+    }
+  };
+}
+
+/**
+ * On first run (when DEMO_MODE === true and no user is currently signed in),
+ * creates the 4 predefined @bugspotter.in demo accounts in Firebase Authentication
+ * + matching /users/{uid} Firestore docs if they do not exist yet, then signs out.
+ */
+export async function seedDemoAccountsIfNeeded(): Promise<{
+  seeded: boolean;
+  emailPasswordDisabled: boolean;
+}> {
+  if (!DEMO_MODE || typeof window === "undefined") {
+    return { seeded: false, emailPasswordDisabled: false };
+  }
+  if (localStorage.getItem(DEMO_SEED_STORAGE_KEY) === "true") {
+    return { seeded: false, emailPasswordDisabled: false };
+  }
+  if (auth.currentUser) {
+    // Never interrupt an active signed-in session
+    return { seeded: false, emailPasswordDisabled: false };
+  }
+
+  demoSeedingInProgress = true;
+  let emailPasswordDisabled = false;
+  let allHandledCleanly = true;
+
+  try {
+    for (const acc of DEMO_ACCOUNTS) {
+      try {
+        const cred = await registerWithEmail(acc.name, acc.email, DEMO_PASSWORD);
+        if (cred.user) {
+          const { user, created } = await resolveOrCreateUserProfile(cred.user, {
+            authProvider: "password",
+            overrideName: acc.name,
+            isNewRegistration: false,
+            updateLastLogin: false
+          });
+          if (created) {
+            await logAuthAuditEvent(
+              user,
+              "register",
+              `Seeded demo account ${acc.email} with role ${acc.role}.`
+            );
+          }
+        }
+      } catch (err: any) {
+        const code = String(err?.code || "");
+        if (code === "auth/email-already-in-use") {
+          // Account already exists in Firebase Auth — continue cleanly
+          continue;
+        }
+        if (code === "auth/operation-not-allowed") {
+          emailPasswordDisabled = true;
+          allHandledCleanly = false;
+          break;
+        }
+        allHandledCleanly = false;
+      }
+    }
+  } finally {
+    try {
+      if (auth.currentUser) {
+        await logOutFirebase();
+      }
+    } catch {
+      // ignore signout error during cleanup
+    }
+    demoSeedingInProgress = false;
+  }
+
+  if (allHandledCleanly && !emailPasswordDisabled) {
+    localStorage.setItem(DEMO_SEED_STORAGE_KEY, "true");
+    return { seeded: true, emailPasswordDisabled: false };
+  }
+
+  return { seeded: false, emailPasswordDisabled };
+}
+
+/**
+ * Signs out the active user (if any) and signs in as the selected demo account.
+ * If Firebase Auth does not have the demo account yet, provisions it seamlessly.
+ */
+export async function signInWithDemoAccount(account: DemoAccountDescriptor): Promise<FirebaseUser> {
+  if (auth.currentUser) {
+    await logOutFirebase();
+  }
+
+  try {
+    const cred = await signInWithEmail(account.email, DEMO_PASSWORD);
+    return cred.user;
+  } catch (err: any) {
+    const code = String(err?.code || "");
+    if (DEMO_MODE && (code === "auth/user-not-found" || code === "auth/invalid-credential")) {
+      try {
+        const createdCred = await registerWithEmail(account.name, account.email, DEMO_PASSWORD);
+        return createdCred.user;
+      } catch (createErr: any) {
+        if (String(createErr?.code || "") === "auth/email-already-in-use") {
+          throw err;
+        }
+        throw createErr;
+      }
+    }
+    throw err;
+  }
+}
+
+export async function seedWorkspaceData(uid: string, userEmail: string, force = false): Promise<void> {
+  if (!force) {
+    try {
+      const metaSnap = await getDoc(doc(db, "meta", "seed"));
+      if (metaSnap.exists() && metaSnap.data()?.seeded === true) {
+        return;
+      }
+      const existingCourses = await getDocs(query(collection(db, "courses"), limit(1)));
+      if (!existingCourses.empty) {
+        await setDoc(doc(db, "meta", "seed"), {
+          seeded: true,
+          version: CURRENT_DATA_VERSION,
+          seededByUid: uid,
+          seededAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        });
+        return;
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, "meta/seed");
+    }
+  }
+
+  // Batch 1: courses, settings, rolePermissions, expenses, notifications, auditLogs
+  try {
+    const b1 = writeBatch(db);
+    for (const c of defaultCourses) {
+      b1.set(doc(db, "courses", c.id), {
+        id: c.id,
+        name: sanitizeStr(c.name, 160),
+        code: sanitizeStr(c.code, 32),
+        duration: sanitizeStr(c.duration, 60),
+        totalFee: safePaise(c.totalFee),
+        syllabus: (c.syllabus || []).slice(0, 30).map((s) => sanitizeStr(s, 200)),
+        active: Boolean(c.active),
+        status: c.status || "Active",
+        createdByUid: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+    }
+
+    b1.set(doc(db, "settings", "default"), {
+      instituteName: sanitizeStr(defaultSettings.instituteName, 200),
+      logoPlaceholder: sanitizeStr(defaultSettings.logoPlaceholder || "BUG SPOTTER ERP", 100),
+      address: sanitizeStr(defaultSettings.address, 400),
+      phone: sanitizeStr(defaultSettings.phone, 40),
+      email: sanitizeStr(defaultSettings.email, 160),
+      gstNumber: sanitizeStr(defaultSettings.gstNumber, 40),
+      discountPolicy: sanitizeStr(defaultSettings.discountPolicy, 500),
+      gracePeriodDays: Number(defaultSettings.gracePeriodDays),
+      taxRate: Number(defaultSettings.taxRate),
+      showDemoSwitcher: Boolean(defaultSettings.showDemoSwitcher),
+      updatedByUid: uid,
+      updatedAt: serverTimestamp()
+    });
+
+    for (const perm of defaultPermissions) {
+      const roleDocId = perm.role.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      b1.set(doc(db, "rolePermissions", roleDocId), {
+        ...perm,
+        updatedAt: serverTimestamp()
+      });
+    }
+
+    for (const exp of defaultExpenses) {
+      b1.set(
+        doc(db, "expenses", exp.id),
+        cleanOptionalFields({
+          id: exp.id,
+          date: sanitizeStr(exp.date, 40),
+          category: exp.category,
+          amount: safePaise(exp.amount),
+          vendor: sanitizeStr(exp.vendor, 160),
+          paidTo: sanitizeStr(exp.paidTo, 160),
+          description: sanitizeStr(exp.description, 500),
+          paymentMethod: exp.paymentMethod,
+          referenceNumber: exp.referenceNumber ? sanitizeStr(exp.referenceNumber, 120) : undefined,
+          status: exp.status,
+          uploadedBill: exp.uploadedBill ? sanitizeStr(exp.uploadedBill, 200) : undefined,
+          addedBy: sanitizeStr(exp.addedBy || userEmail, 160),
+          createdByUid: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        })
+      );
+    }
+
+    for (const notif of defaultNotifications) {
+      const msg =
+        notif.id === "notif-1"
+          ? "Bug Spotter ERP workspace initialized with Cloud Firestore synchronization."
+          : notif.message;
+      const title = notif.id === "notif-1" ? "Cloud Workspace Ready" : notif.title;
+      b1.set(doc(db, "notifications", notif.id), {
+        id: notif.id,
+        title: sanitizeStr(title, 180),
+        message: sanitizeStr(msg, 600),
+        type: notif.type,
+        timestamp: sanitizeStr(notif.timestamp, 64),
+        read: Boolean(notif.read),
+        createdByUid: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+    }
+
+    // auditLogs is strict create-only: always generate a fresh document ID on restore/seed
+    const initLogId = force ? makeDocId("log") : defaultLogs[0].id;
+    b1.set(doc(db, "auditLogs", initLogId), {
+      id: initLogId,
+      userId: uid,
+      action: force ? "Restore" : "Update",
+      timestamp: serverTimestamp(),
+      category: "Settings",
+      description: force
+        ? "Restored factory sample ERP dataset to Cloud Firestore."
+        : sanitizeStr(defaultLogs[0].description, 600),
+      userEmail: sanitizeStr(userEmail || "superadmin@bugspotter.in", 160),
+      userRole: "SUPER_ADMIN"
+    });
+
+    await b1.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, "seed/batch1");
+  }
+
+  // Batch 2: Batches
+  try {
+    const b2 = writeBatch(db);
+    for (const batch of defaultBatches) {
+      b2.set(doc(db, "batches", batch.id), {
+        id: batch.id,
+        name: sanitizeStr(batch.name, 160),
+        courseId: batch.courseId,
+        trainer: sanitizeStr(batch.trainer, 120),
+        startDate: sanitizeStr(batch.startDate, 40),
+        timings: sanitizeStr(batch.timings, 80),
+        status: batch.status,
+        maxSeats: Number(batch.maxSeats),
+        filledSeats: Number(batch.filledSeats),
+        createdByUid: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+    }
+    await b2.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, "batches");
+  }
+
+  // Batch 3: Students
+  try {
+    const b3 = writeBatch(db);
+    for (const st of defaultStudents) {
+      b3.set(
+        doc(db, "students", st.id),
+        cleanOptionalFields({
+          id: st.id,
+          studentIdAuto: sanitizeStr(st.studentIdAuto || "REG-2026-001", 64),
+          name: sanitizeStr(st.name, 120),
+          email: sanitizeStr(st.email, 160),
+          phone: sanitizeStr(st.phone, 40),
+          courseId: st.courseId,
+          batchId: st.batchId,
+          registrationDate: sanitizeStr(st.registrationDate, 40),
+          status: st.status,
+          notes: st.notes ? sanitizeStr(st.notes, 1000) : undefined,
+          paymentScheme: st.paymentScheme,
+          totalFee: safePaise(st.totalFee),
+          discount: safePaise(st.discount),
+          netPayable: safePaise(st.netPayable),
+          documentPhotoStatus: st.documentPhotoStatus || "Pending",
+          documentIdProofStatus: st.documentIdProofStatus || "Pending",
+          documentAdmissionFormStatus: st.documentAdmissionFormStatus || "Pending",
+          installments: st.installments || [],
+          createdByUid: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        })
+      );
+    }
+    await b3.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, "students");
+  }
+
+  // Batch 4: Payments + Meta sentinel
+  try {
+    const b4 = writeBatch(db);
+    for (const pay of defaultPayments) {
+      b4.set(
+        doc(db, "payments", pay.id),
+        cleanOptionalFields({
+          id: pay.id,
+          studentId: pay.studentId,
+          studentName: sanitizeStr(pay.studentName, 120),
+          courseName: sanitizeStr(pay.courseName, 160),
+          amountPaid: safePaise(pay.amountPaid),
+          paymentDate: sanitizeStr(pay.paymentDate, 40),
+          paymentMethod: pay.paymentMethod,
+          receiptNumber: sanitizeStr(pay.receiptNumber, 64),
+          transactionId: pay.transactionId ? sanitizeStr(pay.transactionId, 120) : undefined,
+          notes: pay.notes ? sanitizeStr(pay.notes, 500) : undefined,
+          collectedByUid: uid,
+          createdAt: serverTimestamp()
+        })
+      );
+    }
+
+    b4.set(doc(db, "meta", "seed"), {
+      seeded: true,
+      version: CURRENT_DATA_VERSION,
+      seededByUid: uid,
+      seededAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    await b4.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, "payments");
+  }
+}
+
+export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
+  const uid = user.uid || user.id;
+  const isAdminOrSuper = user.role === "SUPER_ADMIN" || user.role === "ADMIN";
+
+  async function safeList<T>(colName: string, qRef: any): Promise<T[]> {
+    try {
+      const snap = await getDocs(qRef);
+      return snap.docs.map((d) => ({ ...(d.data() as object), id: d.id } as T));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, colName);
+    }
+  }
+
+  const [
+    courses,
+    batches,
+    students,
+    expenses,
+    payments,
+    notifications,
+    permissionsMatrix,
+    settingsSnap
+  ] = await Promise.all([
+    safeList<Course>("courses", query(collection(db, "courses"), limit(200))),
+    safeList<Batch>("batches", query(collection(db, "batches"), limit(200))),
+    safeList<Student>("students", query(collection(db, "students"), limit(500))),
+    safeList<Expense>(
+      "expenses",
+      query(collection(db, "expenses"), orderBy("date", "desc"), limit(500))
+    ),
+    safeList<FeePayment>(
+      "payments",
+      query(collection(db, "payments"), orderBy("createdAt", "desc"), limit(500))
+    ),
+    safeList<Notification>(
+      "notifications",
+      query(collection(db, "notifications"), orderBy("createdAt", "desc"), limit(200))
+    ),
+    safeList<RolePermissions>("rolePermissions", query(collection(db, "rolePermissions"), limit(20))),
+    getDoc(doc(db, "settings", "default")).catch((err) =>
+      handleFirestoreError(err, OperationType.GET, "settings/default")
+    )
+  ]);
+
+  // Firestore rules allow SUPER_ADMIN/ADMIN to list all auditLogs; others can list only their own
+  const rawLogs = await safeList<any>(
+    "auditLogs",
+    isAdminOrSuper
+      ? query(collection(db, "auditLogs"), orderBy("timestamp", "desc"), limit(200))
+      : query(collection(db, "auditLogs"), where("userId", "==", uid), limit(100))
+  );
+
+  const logs: AuditLog[] = rawLogs
+    .map((l) => ({
+      id: String(l.id),
+      userId: String(l.userId || l.actorUid || ""),
+      action: l.action || "Update",
+      timestamp: toIsoTimestamp(l.timestamp || l.createdAt),
+      category: l.category || "Auth",
+      description: String(l.description || l.action || ""),
+      userEmail: String(l.userEmail || ""),
+      userRole: l.userRole ? String(l.userRole) : "",
+      targetUserId: l.targetUserId ? String(l.targetUserId) : undefined
+    }))
+    .sort((a, b) => (a.timestamp < b.timestamp ? 1 : a.timestamp > b.timestamp ? -1 : 0));
+
+  let usersList: User[] = [user];
+  if (isAdminOrSuper) {
+    try {
+      const snap = await getDocs(query(collection(db, "users"), limit(200)));
+      usersList = snap.docs.map((d) => mapUserSnapshot(d.id, d.data()));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, "users");
+    }
+  }
+
+  let exportHistory: ExportHistoryRecord[] = [];
+  if (user.role === "SUPER_ADMIN" || user.role === "ADMIN" || user.role === "CONTRIBUTOR") {
+    const rawExports = await safeList<any>(
+      "exportHistory",
+      isAdminOrSuper
+        ? query(collection(db, "exportHistory"), orderBy("serverCreatedAt", "desc"), limit(100))
+        : query(collection(db, "exportHistory"), where("requestedByUid", "==", uid), limit(100))
+    );
+    exportHistory = rawExports.map(mapExportDocToRecord);
+  }
+
+  const settings = settingsSnap.exists()
+    ? (settingsSnap.data() as InstituteSettings)
+    : defaultSettings;
+
+  return {
+    courses,
+    batches,
+    students,
+    expenses,
+    payments,
+    settings,
+    logs,
+    notifications,
+    users: usersList,
+    permissionsMatrix: permissionsMatrix.length > 0 ? permissionsMatrix : defaultPermissions,
+    exportHistory
+  };
+}
+
+export async function createNotificationDoc(
+  user: User,
+  title: string,
+  message: string,
+  type: Notification["type"]
+): Promise<void> {
+  const id = makeDocId("notif");
+  const uid = user.uid || user.id;
+  try {
+    await setDoc(doc(db, "notifications", id), {
+      id,
+      title: sanitizeStr(title, 180),
+      message: sanitizeStr(message, 600),
+      type,
+      timestamp: new Date().toISOString(),
+      read: false,
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `notifications/${id}`);
+  }
+}
+
+export async function markAllNotificationsReadDocs(
+  user: User,
+  notifications: Notification[]
+): Promise<void> {
+  const uid = user.uid || user.id;
+  const unread = notifications.filter(
+    (n) => !n.read && (user.role !== "CONTRIBUTOR" || n.createdByUid === uid)
+  );
+  if (unread.length === 0) return;
+  try {
+    const batch = writeBatch(db);
+    for (const n of unread) {
+      batch.update(doc(db, "notifications", n.id), {
+        read: true,
+        updatedAt: serverTimestamp()
+      });
+    }
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, "notifications");
+  }
+}
+
+export async function createStudentDoc(
+  user: User,
+  payload: any,
+  existingStudentsCount: number,
+  currentBatches: Batch[]
+): Promise<void> {
+  const id = makeDocId("student");
+  const uid = user.uid || user.id;
+  const totalFeePaise = safePaise(payload.totalFee);
+  const discountPaise = Math.min(totalFeePaise, safePaise(payload.discount));
+  const netPayablePaise = Math.max(0, subPaise(totalFeePaise, discountPaise));
+
+  const installments = (payload.installments || []).map((inst: any, idx: number) => ({
+    id: sanitizeStr(inst.id || `inst-${Date.now()}-${idx + 1}`, 128),
+    installmentNumber: inst.installmentNumber || idx + 1,
+    dueDate: sanitizeStr(inst.dueDate || new Date().toISOString().split("T")[0], 40),
+    amount: safePaise(inst.amount),
+    status: inst.status || "Pending"
+  }));
+
+  const docBody = cleanOptionalFields({
+    id,
+    studentIdAuto: sanitizeStr(
+      payload.studentIdAuto || `REG-2026-${String(existingStudentsCount + 1).padStart(3, "0")}`,
+      64
+    ),
+    name: sanitizeStr(payload.name, 120),
+    email: sanitizeStr(payload.email, 160),
+    phone: sanitizeStr(payload.phone, 40),
+    alternateNumber: payload.alternateNumber ? sanitizeStr(payload.alternateNumber, 40) : undefined,
+    address: payload.address ? sanitizeStr(payload.address, 300) : undefined,
+    city: payload.city ? sanitizeStr(payload.city, 80) : undefined,
+    dob: payload.dob ? sanitizeStr(payload.dob, 40) : undefined,
+    gender: payload.gender ? sanitizeStr(payload.gender, 24) : undefined,
+    qualification: payload.qualification ? sanitizeStr(payload.qualification, 120) : undefined,
+    college: payload.college ? sanitizeStr(payload.college, 160) : undefined,
+    academicStatus: payload.academicStatus ? sanitizeStr(payload.academicStatus, 60) : undefined,
+    joiningDate: payload.joiningDate ? sanitizeStr(payload.joiningDate, 40) : undefined,
+    trainer: payload.trainer ? sanitizeStr(payload.trainer, 120) : undefined,
+    courseId: payload.courseId,
+    batchId: payload.batchId,
+    registrationDate: sanitizeStr(
+      payload.registrationDate || new Date().toISOString().split("T")[0],
+      40
+    ),
+    status: payload.status || "Active",
+    notes: payload.notes ? sanitizeStr(payload.notes, 1000) : undefined,
+    paymentScheme: payload.paymentScheme === "One-Time" ? "One-Time" : "Installments",
+    totalFee: totalFeePaise,
+    discount: discountPaise,
+    discountType: payload.discountType || "Manual",
+    netPayable: netPayablePaise,
+    documentPhotoStatus: payload.documentPhotoStatus || "Pending",
+    documentIdProofStatus: payload.documentIdProofStatus || "Pending",
+    documentAdmissionFormStatus: payload.documentAdmissionFormStatus || "Pending",
+    installments,
+    createdByUid: uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  });
+
+  try {
+    await setDoc(doc(db, "students", id), docBody);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `students/${id}`);
+  }
+
+  const targetBatch = currentBatches.find((b) => b.id === payload.batchId);
+  if (targetBatch && (user.role !== "CONTRIBUTOR" || targetBatch.createdByUid === uid)) {
+    try {
+      await updateDoc(doc(db, "batches", targetBatch.id), {
+        filledSeats: (targetBatch.filledSeats || 0) + 1,
+        updatedAt: serverTimestamp()
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `batches/${targetBatch.id}`);
+    }
+  }
+
+  await appendAuditLogDoc(user, "Student", "Create", `Enrolled student '${docBody.name}' successfully.`);
+}
+
+export async function updateStudentDoc(user: User, id: string, payload: any): Promise<void> {
+  const allowedFields = [
+    "name",
+    "email",
+    "phone",
+    "alternateNumber",
+    "address",
+    "city",
+    "dob",
+    "gender",
+    "qualification",
+    "college",
+    "academicStatus",
+    "joiningDate",
+    "trainer",
+    "batchId",
+    "status",
+    "notes",
+    "installments",
+    "documentPhotoStatus",
+    "documentIdProofStatus",
+    "documentAdmissionFormStatus"
+  ] as const;
+
+  const updates: Record<string, any> = { updatedAt: serverTimestamp() };
+  for (const field of allowedFields) {
+    if (payload[field] !== undefined) {
+      if (field === "installments" && Array.isArray(payload.installments)) {
+        updates.installments = payload.installments.map((inst: any, idx: number) => ({
+          ...inst,
+          id: sanitizeStr(inst.id || `inst-${Date.now()}-${idx + 1}`, 128),
+          amount: safePaise(inst.amount),
+          status: inst.status || "Pending"
+        }));
+      } else {
+        updates[field] = payload[field];
+      }
+    }
+  }
+
+  try {
+    await updateDoc(doc(db, "students", id), updates);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `students/${id}`);
+  }
+
+  await appendAuditLogDoc(user, "Student", "Update", `Updated student profile (${id}).`);
+}
+
+export async function deleteStudentDoc(
+  user: User,
+  id: string,
+  student: Student | undefined,
+  currentBatches: Batch[]
+): Promise<void> {
+  const uid = user.uid || user.id;
+  try {
+    await deleteDoc(doc(db, "students", id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `students/${id}`);
+  }
+
+  if (student) {
+    const batch = currentBatches.find((b) => b.id === student.batchId);
+    if (batch && (user.role !== "CONTRIBUTOR" || batch.createdByUid === uid)) {
+      try {
+        await updateDoc(doc(db, "batches", batch.id), {
+          filledSeats: Math.max(0, (batch.filledSeats || 1) - 1),
+          updatedAt: serverTimestamp()
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `batches/${batch.id}`);
+      }
+    }
+    await appendAuditLogDoc(user, "Student", "Delete", `Deleted student profile of '${student.name}'.`);
+  }
+}
+
+export async function createCourseDoc(user: User, payload: any): Promise<void> {
+  const id = makeDocId("course");
+  const uid = user.uid || user.id;
+  try {
+    await setDoc(doc(db, "courses", id), {
+      id,
+      name: sanitizeStr(payload.name, 160),
+      code: sanitizeStr(payload.code, 32),
+      duration: sanitizeStr(payload.duration || "3 Months", 60),
+      totalFee: safePaise(payload.totalFee),
+      syllabus: (Array.isArray(payload.syllabus) ? payload.syllabus : ["Core Curriculum"])
+        .slice(0, 30)
+        .map((s: string) => sanitizeStr(s, 200)),
+      active: true,
+      status: "Active",
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `courses/${id}`);
+  }
+  await appendAuditLogDoc(user, "Course", "Create", `Created new training course '${payload.name}'.`);
+}
+
+export async function createBatchDoc(user: User, payload: any): Promise<void> {
+  const id = makeDocId("batch");
+  const uid = user.uid || user.id;
+  try {
+    await setDoc(doc(db, "batches", id), {
+      id,
+      name: sanitizeStr(payload.name, 160),
+      courseId: payload.courseId,
+      trainer: sanitizeStr(payload.trainer, 120),
+      startDate: sanitizeStr(payload.startDate || new Date().toISOString().split("T")[0], 40),
+      timings: sanitizeStr(payload.timings || "09:00 AM - 11:00 AM", 80),
+      status: payload.status || "Upcoming",
+      maxSeats: Number(payload.maxSeats || 30),
+      filledSeats: 0,
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `batches/${id}`);
+  }
+  await appendAuditLogDoc(user, "Batch", "Create", `Created cohort batch '${payload.name}'.`);
+}
+
+export async function updateBatchDoc(user: User, id: string, payload: any): Promise<void> {
+  const allowed = ["name", "trainer", "startDate", "timings", "status", "maxSeats", "filledSeats"] as const;
+  const updates: Record<string, any> = { updatedAt: serverTimestamp() };
+  for (const k of allowed) {
+    if (payload[k] !== undefined) updates[k] = payload[k];
+  }
+  try {
+    await updateDoc(doc(db, "batches", id), updates);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `batches/${id}`);
+  }
+  await appendAuditLogDoc(user, "Batch", "Update", `Updated batch details (${id}).`);
+}
+
+export async function collectFeePaymentDoc(
+  user: User,
+  payload: any,
+  students: Student[],
+  courses: Course[],
+  paymentsCount: number
+): Promise<void> {
+  const uid = user.uid || user.id;
+  const { studentId, installmentId, amountPaid, paymentMethod, transactionId, notes } = payload;
+  const student = students.find((s) => s.id === studentId);
+  if (!student) return;
+
+  if (user.role === "CONTRIBUTOR" && student.createdByUid !== uid) {
+    throw new Error("Contributors can only collect fee payments for students they created.");
+  }
+
+  const course = courses.find((c) => c.id === student.courseId);
+  const courseName = sanitizeStr(course ? course.name : "Unspecified Program", 160);
+  const receiptNumber = sanitizeStr(
+    `REC-2026-${String(paymentsCount + 1).padStart(3, "0")}`,
+    64
+  );
+  const today = new Date().toISOString().split("T")[0];
+  const amountPaidPaise = safePaise(amountPaid);
+  const normalizedMethod =
+    paymentMethod === "Cash" ||
+    paymentMethod === "Bank Transfer" ||
+    paymentMethod === "Card" ||
+    paymentMethod === "UPI"
+      ? paymentMethod
+      : "UPI";
+
+  let matchedInstallment = false;
+  const updatedInstallments = (student.installments || []).map((inst) => {
+    const isTarget = installmentId
+      ? inst.id === installmentId
+      : !matchedInstallment && inst.status !== "Paid";
+    if (!isTarget) return inst;
+    matchedInstallment = true;
+    return {
+      ...inst,
+      status: "Paid" as const,
+      paidDate: today,
+      paymentMethod: normalizedMethod,
+      ...(transactionId ? { transactionId: sanitizeStr(transactionId, 120) } : {}),
+      receiptNumber
+    };
+  });
+
+  try {
+    await updateDoc(doc(db, "students", student.id), {
+      installments: updatedInstallments,
+      updatedAt: serverTimestamp()
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `students/${student.id}`);
+  }
+
+  const paymentId = makeDocId("pay");
+  const paymentDoc = cleanOptionalFields({
+    id: paymentId,
+    studentId: student.id,
+    studentName: sanitizeStr(student.name, 120),
+    courseName,
+    amountPaid: amountPaidPaise,
+    paymentDate: today,
+    paymentMethod: normalizedMethod,
+    receiptNumber,
+    transactionId: transactionId ? sanitizeStr(transactionId, 120) : undefined,
+    notes: notes ? sanitizeStr(notes, 500) : "Standard fee clearance.",
+    collectedByUid: uid,
+    createdAt: serverTimestamp()
+  });
+
+  try {
+    await setDoc(doc(db, "payments", paymentId), paymentDoc);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `payments/${paymentId}`);
+  }
+
+  await appendAuditLogDoc(
+    user,
+    "Fees",
+    "Payment",
+    `Fees Received ${formatINRFromPaise(amountPaidPaise)} for ${student.name}. Receipt: ${receiptNumber}`
+  );
+  await createNotificationDoc(
+    user,
+    "Fees Collected Successfully",
+    `Receipt ${receiptNumber} generated for ${student.name} (${formatINRFromPaise(amountPaidPaise)} via ${normalizedMethod}).`,
+    "success"
+  );
+}
+
+export async function createExpenseDoc(user: User, payload: any): Promise<void> {
+  const id = makeDocId("exp");
+  const uid = user.uid || user.id;
+  const amountPaise = safePaise(payload.amount);
+  const vendor = sanitizeStr(payload.vendor || payload.paidTo || "Vendor", 160);
+  const paidTo = sanitizeStr(payload.paidTo || payload.vendor || "Payee", 160);
+
+  const docBody = cleanOptionalFields({
+    id,
+    date: sanitizeStr(payload.date || new Date().toISOString().split("T")[0], 40),
+    category: payload.category || "Miscellaneous",
+    amount: amountPaise,
+    vendor,
+    paidTo,
+    description: sanitizeStr(payload.description || "Operational expense", 500),
+    paymentMethod: payload.paymentMethod || "Bank Transfer",
+    referenceNumber: payload.referenceNumber ? sanitizeStr(payload.referenceNumber, 120) : undefined,
+    status: payload.status === "Pending" ? "Pending" : "Paid",
+    uploadedBill: payload.uploadedBill ? sanitizeStr(payload.uploadedBill, 200) : undefined,
+    addedBy: sanitizeStr(user.email, 160),
+    createdByUid: uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  });
+
+  try {
+    await setDoc(doc(db, "expenses", id), docBody);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `expenses/${id}`);
+  }
+
+  await appendAuditLogDoc(
+    user,
+    "Expense",
+    "Create",
+    `Logged category expense ${formatINRFromPaise(amountPaise)} - ${vendor}.`
+  );
+}
+
+export async function updateExpenseDoc(user: User, id: string, payload: any): Promise<void> {
+  const allowed = [
+    "status",
+    "referenceNumber",
+    "paymentMethod",
+    "paidTo",
+    "description",
+    "amount",
+    "date",
+    "category"
+  ] as const;
+
+  const updates: Record<string, any> = { updatedAt: serverTimestamp() };
+  for (const k of allowed) {
+    if (payload[k] !== undefined) {
+      updates[k] = k === "amount" ? safePaise(payload.amount) : payload[k];
+    }
+  }
+
+  try {
+    await updateDoc(doc(db, "expenses", id), updates);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `expenses/${id}`);
+  }
+
+  await appendAuditLogDoc(user, "Expense", "Update", `Updated ledger details for expense ID ${id}.`);
+}
+
+export async function deleteExpenseDoc(user: User, id: string, expense?: Expense): Promise<void> {
+  try {
+    await deleteDoc(doc(db, "expenses", id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `expenses/${id}`);
+  }
+  await appendAuditLogDoc(
+    user,
+    "Expense",
+    "Delete",
+    expense
+      ? `Deleted expense entry ${formatINRFromPaise(expense.amount)} for ${expense.vendor}.`
+      : `Deleted expense ID ${id}.`
+  );
+}
+
+export async function updateSettingsDoc(user: User, payload: any, currentSettings: InstituteSettings | null): Promise<void> {
+  const uid = user.uid || user.id;
+  const merged = {
+    instituteName: sanitizeStr(payload.instituteName || currentSettings?.instituteName || "Bug Spotter ERP", 200),
+    logoPlaceholder: sanitizeStr(currentSettings?.logoPlaceholder || "BUG SPOTTER ERP", 100),
+    address: sanitizeStr(payload.address || currentSettings?.address || "Pune, MH", 400),
+    phone: sanitizeStr(payload.phone || currentSettings?.phone || "+91 20 0000 0000", 40),
+    email: sanitizeStr(payload.email || currentSettings?.email || "billing@bugspotter.in", 160),
+    gstNumber: sanitizeStr(payload.gstNumber ?? currentSettings?.gstNumber ?? "", 40),
+    discountPolicy: sanitizeStr(payload.discountPolicy ?? currentSettings?.discountPolicy ?? "", 500),
+    gracePeriodDays: Number(payload.gracePeriodDays ?? currentSettings?.gracePeriodDays ?? 5),
+    taxRate: Number(payload.taxRate ?? currentSettings?.taxRate ?? 18),
+    showDemoSwitcher:
+      payload.showDemoSwitcher !== undefined
+        ? Boolean(payload.showDemoSwitcher)
+        : Boolean(currentSettings?.showDemoSwitcher ?? true),
+    updatedByUid: uid,
+    updatedAt: serverTimestamp()
+  };
+
+  try {
+    await setDoc(doc(db, "settings", "default"), merged, { merge: true });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, "settings/default");
+  }
+
+  await appendAuditLogDoc(user, "Settings", "Update", "Modified dynamic institute ERP configurations.");
+}
+
+export async function resetWorkspaceDatabase(user: User): Promise<void> {
+  const uid = user.uid || user.id;
+  // Never delete auditLogs (strictly create-only per firestore.rules)
+  const collectionsToClear = [
+    "payments",
+    "students",
+    "batches",
+    "courses",
+    "expenses",
+    "notifications",
+    "exportHistory"
+  ];
+
+  for (const colName of collectionsToClear) {
+    try {
+      const snap = await getDocs(query(collection(db, colName), limit(500)));
+      if (!snap.empty) {
+        const batch = writeBatch(db);
+        snap.docs.forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, colName);
+    }
+  }
+
+  await seedWorkspaceData(uid, user.email, true);
+}
+
+/**
+ * Only SUPER_ADMIN can update another user's role or status (active/disabled) in Firestore /users/{uid}.
+ * Strictly matches firestore.rules allowed keys: ['role', 'status', 'name', 'mobile'].
+ */
+export async function updateUserRoleOrStatus(
+  actor: User,
+  targetUser: User,
+  payload: { role?: UserRole; status?: "active" | "disabled"; name?: string; mobile?: string }
+): Promise<{ success?: boolean; error?: string }> {
+  if (actor.role !== "SUPER_ADMIN") {
+    return { error: "Access denied: Only SUPER_ADMIN can modify user roles or status." };
+  }
+  const actorUid = actor.uid || actor.id;
+  const targetUid = targetUser.uid || targetUser.id;
+  if (actorUid === targetUid) {
+    return { error: "You cannot change your own role or disable your own active Super Admin session." };
+  }
+
+  const updates: Record<string, any> = {};
+  if (payload.role !== undefined) updates.role = payload.role;
+  if (payload.status !== undefined) updates.status = payload.status;
+  if (payload.name !== undefined) updates.name = sanitizeStr(payload.name, 120);
+  if (payload.mobile !== undefined) updates.mobile = sanitizeStr(payload.mobile, 40);
+
+  if (Object.keys(updates).length === 0) {
+    return { success: true };
+  }
+
+  try {
+    await updateDoc(doc(db, "users", targetUid), updates);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `users/${targetUid}`);
+  }
+
+  if (payload.role && payload.role !== targetUser.role) {
+    await appendAuditLogDoc(
+      actor,
+      "Settings",
+      "role change",
+      `Changed role for ${targetUser.name} (${targetUser.email}) from ${targetUser.role} to ${payload.role}.`,
+      targetUid
+    );
+  }
+
+  if (payload.status && payload.status !== targetUser.status) {
+    await appendAuditLogDoc(
+      actor,
+      "Settings",
+      "status change",
+      `${payload.status === "disabled" ? "Disabled" : "Enabled"} account for ${targetUser.name} (${targetUser.email}).`,
+      targetUid
+    );
+  }
+
+  return { success: true };
+}
+
+export async function triggerInstallmentRemindersDocs(
+  user: User,
+  students: Student[],
+  existingNotifications: Notification[]
+): Promise<number> {
+  const uid = user.uid || user.id;
+  const now = new Date();
+  let remindersCount = 0;
+
+  for (const student of students) {
+    if (user.role === "CONTRIBUTOR" && student.createdByUid !== uid) continue;
+    let changed = false;
+    const updatedInstallments = (student.installments || []).map((inst) => {
+      if (inst.status === "Pending" && new Date(inst.dueDate) < now) {
+        changed = true;
+        return { ...inst, status: "Overdue" as const };
+      }
+      return inst;
+    });
+
+    if (changed) {
+      try {
+        await updateDoc(doc(db, "students", student.id), {
+          installments: updatedInstallments,
+          updatedAt: serverTimestamp()
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `students/${student.id}`);
+      }
+
+      for (const inst of updatedInstallments) {
+        if (inst.status === "Overdue") {
+          const alreadyExists = existingNotifications.some(
+            (n) => n.message.includes(student.name) && n.message.includes(inst.dueDate)
+          );
+          if (!alreadyExists) {
+            remindersCount++;
+            await createNotificationDoc(
+              user,
+              `Overdue Reminder: ${student.name}`,
+              `Reminder queued for ${student.name} for payment of ${formatINRFromPaise(inst.amount)} due on ${inst.dueDate}.`,
+              "warning"
+            );
+          }
+        }
+      }
+    }
+  }
+
+  if (remindersCount > 0) {
+    await appendAuditLogDoc(
+      user,
+      "Fees",
+      "Update",
+      `Dispatched ${remindersCount} automated pending installment reminders on-screen.`
+    );
+  }
+  return remindersCount;
+}
+
+export async function recordExportHistoryDoc(
+  user: User,
+  job: ExportHistoryRecord,
+  maskedFields: string[] = []
+): Promise<void> {
+  const uid = user.uid || user.id;
+  const exportId = sanitizeStr(job.id.replace(/[^a-zA-Z0-9_-]/g, "-"), 128);
+  try {
+    await setDoc(doc(db, "exportHistory", exportId), {
+      id: exportId,
+      createdAt: sanitizeStr(job.createdAt || new Date().toISOString(), 64),
+      requestedBy: sanitizeStr(job.requestedByEmail || user.email, 160),
+      requestedByRole: sanitizeStr(job.requestedByRole || user.role, 60),
+      requestedByUid: uid,
+      modules: job.modules.slice(0, 10),
+      format: job.format,
+      scope: job.scope,
+      rowCount: Number(job.rowCount || 0),
+      status: "completed",
+      fileName: sanitizeStr(job.fileName, 240),
+      mimeType: sanitizeStr(job.mimeType, 120),
+      includeSensitive: Boolean(job.includeSensitive),
+      maskedFields: maskedFields.slice(0, 30).map((f) => sanitizeStr(f, 80)),
+      mode: job.isBackground ? "async" : "sync",
+      serverCreatedAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `exportHistory/${exportId}`);
+  }
+
+  await appendAuditLogDoc(
+    user,
+    "Export",
+    "Export",
+    `Exported [${job.modules.join(", ")}] in ${job.format.toUpperCase()} (${job.rowCount} rows).`
+  );
+}
