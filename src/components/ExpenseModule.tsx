@@ -33,6 +33,7 @@ interface ExpenseModuleProps {
 const CATEGORIES = [
   "Rent",
   "Salaries",
+  "Trainer Salaries",
   "Marketing",
   "Electricity",
   "Internet",
@@ -610,6 +611,13 @@ export default function ExpenseModule({
                     <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md bg-[var(--erp-bg-subtle)] border border-erp-border text-erp-ink">
                       <Tag className="w-2.5 h-2.5 text-erp-muted" /> {exp.category}
                     </span>
+                    {exp.linkedPayrollId && (
+                      <div className="mt-1">
+                        <span className="inline-block text-[9px] font-semibold px-1.5 py-0.5 rounded bg-[var(--erp-primary-soft)] text-erp-primary border border-[var(--erp-primary-soft-border)] font-mono">
+                          Payroll Linked
+                        </span>
+                      </div>
+                    )}
                   </td>
 
                   <td className="p-3.5">

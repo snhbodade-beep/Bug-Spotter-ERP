@@ -53,6 +53,12 @@ export default function SettingsAuditModule({
   const [instPolicy, setInstPolicy] = useState(settings.discountPolicy);
   const [instGrace, setInstGrace] = useState(settings.gracePeriodDays);
   const [instTax, setInstTax] = useState(settings.taxRate);
+  const [attGreenThreshold, setAttGreenThreshold] = useState(
+    Number(settings.attendanceGreenThreshold ?? 85)
+  );
+  const [attAmberThreshold, setAttAmberThreshold] = useState(
+    Number(settings.attendanceAmberThreshold ?? 75)
+  );
   const [showDemoSwitcherFlag, setShowDemoSwitcherFlag] = useState<boolean>(
     settings.showDemoSwitcher !== undefined ? settings.showDemoSwitcher : true
   );
@@ -80,6 +86,8 @@ export default function SettingsAuditModule({
       if (saved.instPolicy !== undefined) setInstPolicy(saved.instPolicy);
       if (saved.instGrace !== undefined) setInstGrace(saved.instGrace);
       if (saved.instTax !== undefined) setInstTax(saved.instTax);
+      if (saved.attGreenThreshold !== undefined) setAttGreenThreshold(Number(saved.attGreenThreshold));
+      if (saved.attAmberThreshold !== undefined) setAttAmberThreshold(Number(saved.attAmberThreshold));
       if (saved.showDemoSwitcherFlag !== undefined) setShowDemoSwitcherFlag(saved.showDemoSwitcherFlag);
     }
     draftInitializedRef.current = true;
@@ -95,6 +103,8 @@ export default function SettingsAuditModule({
     setInstPolicy(settings.discountPolicy);
     setInstGrace(settings.gracePeriodDays);
     setInstTax(settings.taxRate);
+    setAttGreenThreshold(Number(settings.attendanceGreenThreshold ?? 85));
+    setAttAmberThreshold(Number(settings.attendanceAmberThreshold ?? 75));
     setShowDemoSwitcherFlag(settings.showDemoSwitcher !== undefined ? settings.showDemoSwitcher : true);
   }, [settings]);
 
@@ -108,6 +118,8 @@ export default function SettingsAuditModule({
     instPolicy !== settings.discountPolicy ||
     Number(instGrace) !== Number(settings.gracePeriodDays) ||
     Number(instTax) !== Number(settings.taxRate) ||
+    Number(attGreenThreshold) !== Number(settings.attendanceGreenThreshold ?? 85) ||
+    Number(attAmberThreshold) !== Number(settings.attendanceAmberThreshold ?? 75) ||
     showDemoSwitcherFlag !== (settings.showDemoSwitcher !== undefined ? settings.showDemoSwitcher : true);
 
   useEffect(() => {
@@ -122,6 +134,8 @@ export default function SettingsAuditModule({
         instPolicy,
         instGrace,
         instTax,
+        attGreenThreshold,
+        attAmberThreshold,
         showDemoSwitcherFlag
       });
     } else {
@@ -139,6 +153,8 @@ export default function SettingsAuditModule({
     instPolicy,
     instGrace,
     instTax,
+    attGreenThreshold,
+    attAmberThreshold,
     showDemoSwitcherFlag
   ]);
 
@@ -154,6 +170,8 @@ export default function SettingsAuditModule({
           instPolicy,
           instGrace,
           instTax,
+          attGreenThreshold,
+          attAmberThreshold,
           showDemoSwitcherFlag
         });
       }
@@ -172,12 +190,18 @@ export default function SettingsAuditModule({
     instPolicy,
     instGrace,
     instTax,
+    attGreenThreshold,
+    attAmberThreshold,
     showDemoSwitcherFlag
   ]);
 
   const handleSaveSettings = (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEditSettings) return;
+    const cleanGreen = Math.min(100, Math.max(1, Math.round(Number(attGreenThreshold || 85))));
+    const cleanAmber = Math.min(cleanGreen, Math.max(0, Math.round(Number(attAmberThreshold || 75))));
+    setAttGreenThreshold(cleanGreen);
+    setAttAmberThreshold(cleanAmber);
     setDemoSwitcherVisibilityPref(showDemoSwitcherFlag);
     onUpdateSettings({
       instituteName: instName,
@@ -188,6 +212,8 @@ export default function SettingsAuditModule({
       discountPolicy: instPolicy,
       gracePeriodDays: Number(instGrace),
       taxRate: Number(instTax),
+      attendanceGreenThreshold: cleanGreen,
+      attendanceAmberThreshold: cleanAmber,
       showDemoSwitcher: showDemoSwitcherFlag
     });
     hasRestoredDraftRef.current = false;
@@ -383,8 +409,46 @@ export default function SettingsAuditModule({
                   />
                 </div>
 
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase tracking-wider">
+                    Attendance Green Threshold (%)
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={1}
+                    max={100}
+                    disabled={!canEditSettings}
+                    value={attGreenThreshold}
+                    onChange={(e) => setAttGreenThreshold(Number(e.target.value))}
+                    className="erp-input w-full text-sm px-3 py-2 font-mono tabular-nums disabled:opacity-60"
+                  />
+                  <span className="text-[10px] text-erp-muted block">
+                    Good attendance badge (&ge; {attGreenThreshold}%)
+                  </span>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase tracking-wider">
+                    Attendance Amber Threshold (%)
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={0}
+                    max={100}
+                    disabled={!canEditSettings}
+                    value={attAmberThreshold}
+                    onChange={(e) => setAttAmberThreshold(Number(e.target.value))}
+                    className="erp-input w-full text-sm px-3 py-2 font-mono tabular-nums disabled:opacity-60"
+                  />
+                  <span className="text-[10px] text-erp-muted block">
+                    Low alert below {attAmberThreshold}% (Red badge)
+                  </span>
+                </div>
+
                 {/* Demo Switcher visibility flag */}
-                <div className="erp-subcard space-y-1 flex flex-col justify-center px-3.5 py-2.5">
+                <div className="erp-subcard space-y-1 flex flex-col justify-center px-3.5 py-2.5 md:col-span-2">
                   <label className="flex items-center gap-2 text-xs font-semibold text-erp-ink cursor-pointer">
                     <input
                       type="checkbox"
@@ -539,8 +603,11 @@ export default function SettingsAuditModule({
               <option value="all">📁 Filter by Module Type (All)</option>
               <option value="Auth">Auth &amp; Security</option>
               <option value="Student">Student module</option>
+              <option value="Attendance">Attendance module</option>
               <option value="Course">Course module</option>
               <option value="Batch">Batch module</option>
+              <option value="Faculty">Faculty &amp; Assignments</option>
+              <option value="Payroll">Trainer Payroll</option>
               <option value="Fees">Fees &amp; Billing</option>
               <option value="Expense">Expense book</option>
               <option value="Settings">System settings</option>

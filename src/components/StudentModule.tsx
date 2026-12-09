@@ -9,9 +9,19 @@ import {
   Calendar,
   Coins,
   ChevronDown,
-  Download
+  Download,
+  BarChart2
 } from "lucide-react";
-import { Course, Batch, ExportFilters, ExportScope, Student, User } from "../types";
+import {
+  Batch,
+  Course,
+  ExportFilters,
+  ExportScope,
+  InstituteSettings,
+  Student,
+  StudentAttendanceSummary,
+  User
+} from "../types";
 import {
   addPaise,
   formatINRFromPaise,
@@ -22,16 +32,27 @@ import {
   toPaise
 } from "../utils/money";
 import { clearFormDraft, loadFormDraft, saveFormDraft } from "../utils/authSecurity";
-import { canDeleteRecord, canEditRecord } from "../utils/rbac";
+import { canDeleteRecord, canEditRecord, isAdminOrSuperRole } from "../utils/rbac";
+import {
+  BulkBatchAttendancePanel,
+  StudentAttendanceTab,
+  computeAttendanceBadge,
+  computeStudentCumulativeAttendance,
+  getAttendanceThresholds
+} from "./StudentAttendancePanel";
 
 interface StudentModuleProps {
   currentUser?: User | null;
   students: Student[];
   courses: Course[];
   batches: Batch[];
+  attendanceSummaries?: StudentAttendanceSummary[];
+  settings?: InstituteSettings | null;
   onAddStudent: (payload: any) => void;
   onUpdateStudent: (id: string, payload: any) => void;
   onDeleteStudent: (id: string) => void;
+  onSaveAttendanceSummary?: (payload: any) => Promise<void>;
+  onBulkSaveAttendance?: (month: string, batchName: string, entries: any[]) => Promise<number>;
   canWrite?: boolean;
   canDelete?: boolean;
   draftUserEmail?: string | null;
@@ -51,9 +72,13 @@ export default function StudentModule({
   students,
   courses,
   batches,
+  attendanceSummaries = [],
+  settings,
   onAddStudent,
   onUpdateStudent,
   onDeleteStudent,
+  onSaveAttendanceSummary,
+  onBulkSaveAttendance,
   canWrite = true,
   canDelete = true,
   draftUserEmail,
@@ -61,15 +86,24 @@ export default function StudentModule({
 }: StudentModuleProps) {
   const [activeSubTab, setActiveSubTab] = useState<"list" | "register">("list");
 
+  const canViewAttendance =
+    isAdminOrSuperRole(currentUser?.role) || currentUser?.role === "READ_ONLY_MANAGEMENT";
+  const canEditAttendance = isAdminOrSuperRole(currentUser?.role);
+  const attendanceThresholds = getAttendanceThresholds(settings);
+
   // Search & Filter state
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCourseFilter, setSelectedCourseFilter] = useState("all");
   const [selectedBatchFilter, setSelectedBatchFilter] = useState("all");
   const [selectedStatusFilter, setSelectedStatusFilter] = useState("all");
+  const [selectedMonthFilter, setSelectedMonthFilter] = useState("all");
+  const [lowAttendanceOnly, setLowAttendanceOnly] = useState(false);
+  const [showBulkAttendance, setShowBulkAttendance] = useState(false);
   const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([]);
 
   // Selected student for details popup
   const [selectedStudentForDetails, setSelectedStudentForDetails] = useState<Student | null>(null);
+  const [detailsModalTab, setDetailsModalTab] = useState<"profile" | "attendance">("profile");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmGraduateId, setConfirmGraduateId] = useState<string | null>(null);
   const [formError, setFormError] = useState("");
@@ -387,6 +421,13 @@ export default function StudentModule({
     setInstallments(updated);
   };
 
+  const availableAttendanceMonths = Array.from(
+    new Set([
+      ...attendanceSummaries.map((s) => s.month).filter(Boolean),
+      new Date().toISOString().slice(0, 7)
+    ])
+  ).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
+
   const filteredStudents = students.filter((student) => {
     const matchesSearch =
       student.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -397,7 +438,22 @@ export default function StudentModule({
     const matchesBatch = selectedBatchFilter === "all" || student.batchId === selectedBatchFilter;
     const matchesStatus = selectedStatusFilter === "all" || student.status === selectedStatusFilter;
 
-    return matchesSearch && matchesCourse && matchesBatch && matchesStatus;
+    if (!matchesSearch || !matchesCourse || !matchesBatch || !matchesStatus) {
+      return false;
+    }
+
+    if (canViewAttendance && lowAttendanceOnly) {
+      const att = computeStudentCumulativeAttendance(
+        student.id,
+        attendanceSummaries,
+        selectedMonthFilter
+      );
+      if (att.activePercentage === null || att.activePercentage >= attendanceThresholds.amber) {
+        return false;
+      }
+    }
+
+    return true;
   });
 
   return (
@@ -415,6 +471,20 @@ export default function StudentModule({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {canViewAttendance && activeSubTab === "list" && onBulkSaveAttendance && (
+            <button
+              type="button"
+              onClick={() => setShowBulkAttendance((prev) => !prev)}
+              className={`px-3.5 py-2 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-[10px] border transition-all ${
+                showBulkAttendance
+                  ? "erp-sidebar-active border-transparent"
+                  : "erp-btn-secondary"
+              }`}
+            >
+              <BarChart2 className="w-3.5 h-3.5 shrink-0" />
+              <span>{showBulkAttendance ? "Hide Bulk Attendance" : "Bulk Batch Attendance"}</span>
+            </button>
+          )}
           {onOpenExport && (
             <button
               type="button"
@@ -479,8 +549,8 @@ export default function StudentModule({
       {/* RENDER VIEW: LIST REGISTERED STUDENTS */}
       {activeSubTab === "list" && (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-3 erp-subcard p-4">
-            <div className="relative">
+          <div className="grid grid-cols-1 md:grid-cols-4 lg:grid-cols-6 gap-3 erp-subcard p-4">
+            <div className={`relative ${canViewAttendance ? "lg:col-span-2" : ""}`}>
               <span className="absolute inset-y-0 left-0 flex items-center pl-3 text-erp-muted">
                 <Search className="w-4 h-4" />
               </span>
@@ -539,7 +609,59 @@ export default function StudentModule({
               </select>
               <ChevronDown className="w-4 h-4 absolute right-2.5 top-3 text-erp-muted pointer-events-none" />
             </div>
+
+            {canViewAttendance && (
+              <div className="flex flex-wrap items-center gap-2 lg:col-span-1">
+                <select
+                  aria-label="Attendance Month Filter"
+                  value={selectedMonthFilter}
+                  onChange={(e) => setSelectedMonthFilter(e.target.value)}
+                  className="erp-input w-full px-2.5 py-2 text-xs font-mono"
+                >
+                  <option value="all">📅 All Months (Overall)</option>
+                  {availableAttendanceMonths.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {canViewAttendance && (
+              <div className="md:col-span-4 lg:col-span-6 flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-erp-border">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-erp-ink cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={lowAttendanceOnly}
+                    onChange={(e) => setLowAttendanceOnly(e.target.checked)}
+                    className="rounded border-erp-border accent-[var(--erp-danger)]"
+                  />
+                  <span>
+                    Show Low Attendance Only (&lt; {attendanceThresholds.amber}%)
+                  </span>
+                </label>
+                <span className="text-[11px] text-erp-muted font-mono tabular-nums">
+                  Attendance Thresholds: Good &ge;{attendanceThresholds.green}% &middot; Watch{" "}
+                  {attendanceThresholds.amber}&ndash;{Math.max(attendanceThresholds.amber, attendanceThresholds.green - 1)}% &middot; Low &lt;{attendanceThresholds.amber}%
+                </span>
+              </div>
+            )}
           </div>
+
+          {canViewAttendance && showBulkAttendance && onBulkSaveAttendance && (
+            <BulkBatchAttendancePanel
+              students={students}
+              batches={batches}
+              courses={courses}
+              summaries={attendanceSummaries}
+              settings={settings}
+              canEdit={canEditAttendance}
+              initialBatchId={selectedBatchFilter}
+              onBulkSave={onBulkSaveAttendance}
+              onClose={() => setShowBulkAttendance(false)}
+            />
+          )}
 
           <div className="erp-table-wrap overflow-x-auto">
             <table className="w-full text-left text-sm border-collapse">
@@ -568,6 +690,11 @@ export default function StudentModule({
                   <th className="p-3.5">Student Details</th>
                   <th className="p-3.5">Course Cohort</th>
                   <th className="p-3.5">Fee Clearance</th>
+                  {canViewAttendance && (
+                    <th className="p-3.5 text-center">
+                      Attendance % {selectedMonthFilter !== "all" ? `(${selectedMonthFilter})` : ""}
+                    </th>
+                  )}
                   <th className="p-3.5 text-center">Status</th>
                   <th className="p-3.5 text-right">Actions</th>
                 </tr>
@@ -591,6 +718,13 @@ export default function StudentModule({
 
                     const canEditRow = currentUser ? canEditRecord(currentUser, student) : canWrite;
                     const canDeleteRow = currentUser ? canDeleteRecord(currentUser, student) : canDelete;
+
+                    const studentAttendance = canViewAttendance
+                      ? computeStudentCumulativeAttendance(student.id, attendanceSummaries, selectedMonthFilter)
+                      : null;
+                    const attendanceBadge = canViewAttendance
+                      ? computeAttendanceBadge(studentAttendance?.activePercentage ?? null, settings)
+                      : null;
 
                     return (
                       <tr key={student.id} className="erp-table-row">
@@ -661,6 +795,24 @@ export default function StudentModule({
                             </span>
                           )}
                         </td>
+                        {canViewAttendance && attendanceBadge && (
+                          <td className="p-3.5 text-center whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDetailsModalTab("attendance");
+                                setSelectedStudentForDetails(student);
+                              }}
+                              title="Open Attendance Summary"
+                              className={`inline-block px-2.5 py-1 rounded-md text-[11px] font-bold border font-mono tabular-nums transition-opacity hover:opacity-85 ${attendanceBadge.badgeClass}`}
+                            >
+                              {studentAttendance?.activePercentage !== null &&
+                              studentAttendance?.activePercentage !== undefined
+                                ? `${studentAttendance.activePercentage.toFixed(1)}% · ${attendanceBadge.label}`
+                                : "No Data"}
+                            </button>
+                          </td>
+                        )}
                         <td className="p-3.5 text-center">
                           <span
                             className={`inline-block px-2.5 py-1 rounded-md text-[11px] font-semibold uppercase tracking-wide border ${
@@ -678,12 +830,28 @@ export default function StudentModule({
                         </td>
                         <td className="p-3.5 text-right space-x-1 whitespace-nowrap">
                           <button
-                            onClick={() => setSelectedStudentForDetails(student)}
+                            onClick={() => {
+                              setDetailsModalTab("profile");
+                              setSelectedStudentForDetails(student);
+                            }}
                             className="erp-btn px-2 py-1 text-erp-muted hover:text-erp-primary hover:bg-[var(--erp-bg-hover)] inline-flex items-center gap-1 text-xs font-medium"
-                            title="View Dues Schedule"
+                            title="View Profile & Dues Schedule"
                           >
                             <Eye className="w-4 h-4" /> Dues
                           </button>
+
+                          {canViewAttendance && (
+                            <button
+                              onClick={() => {
+                                setDetailsModalTab("attendance");
+                                setSelectedStudentForDetails(student);
+                              }}
+                              className="erp-btn px-2 py-1 text-erp-muted hover:text-erp-primary hover:bg-[var(--erp-bg-hover)] inline-flex items-center gap-1 text-xs font-medium"
+                              title="View Monthly Attendance Summary"
+                            >
+                              <BarChart2 className="w-3.5 h-3.5" /> Attendance
+                            </button>
+                          )}
 
                           {canWrite && !canEditRow && (
                             <span className="text-[10px] text-erp-muted px-1.5 py-0.5 rounded border border-erp-border bg-[var(--erp-bg-subtle)]">
@@ -760,7 +928,10 @@ export default function StudentModule({
                   })
                 ) : (
                   <tr>
-                    <td colSpan={onOpenExport ? 6 : 5} className="text-center p-12 text-erp-muted">
+                    <td
+                      colSpan={(onOpenExport ? 6 : 5) + (canViewAttendance ? 1 : 0)}
+                      className="text-center p-12 text-erp-muted"
+                    >
                       No student records found matching active query filters.
                     </td>
                   </tr>
@@ -1301,29 +1472,78 @@ export default function StudentModule({
         </form>
       )}
 
-      {/* MODAL: SINGLE STUDENT DETAILS & PAYMENT SCHEDULES */}
+      {/* MODAL: SINGLE STUDENT DETAILS & PAYMENT SCHEDULES / ATTENDANCE */}
       {selectedStudentForDetails && (
         <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-          <div className="erp-card w-full max-w-2xl max-h-[90vh] overflow-y-auto">
-            <div className="p-5 border-b border-erp-border flex justify-between items-center bg-[var(--erp-bg-subtle)] rounded-t-[16px]">
+          <div className="erp-card w-full max-w-3xl max-h-[90vh] overflow-y-auto">
+            <div className="p-5 border-b border-erp-border flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-[var(--erp-bg-subtle)] rounded-t-[16px]">
               <div className="flex items-center gap-2.5">
                 <div className="p-2 rounded-[10px] bg-[var(--erp-primary-soft)] text-erp-primary">
                   <Coins className="w-5 h-5" />
                 </div>
                 <div>
                   <h3 className="font-bold text-erp-ink text-lg">{selectedStudentForDetails.name}</h3>
-                  <p className="text-xs text-erp-muted">Milestones of Fee Payment Schedules</p>
+                  <p className="text-xs text-erp-muted">
+                    {detailsModalTab === "attendance"
+                      ? "Monthly Attendance Summary & Trend Analytics"
+                      : "Student Profile & Fee Payment Schedules"}
+                  </p>
                 </div>
               </div>
-              <button
-                onClick={() => setSelectedStudentForDetails(null)}
-                className="text-erp-muted hover:text-erp-ink text-xl font-mono p-1 rounded-[8px] hover:bg-[var(--erp-bg-hover)]"
-              >
-                &times;
-              </button>
+
+              <div className="flex items-center gap-2 self-end sm:self-center">
+                {canViewAttendance && (
+                  <div className="flex bg-erp-card border border-erp-border p-1 rounded-[10px]">
+                    <button
+                      type="button"
+                      onClick={() => setDetailsModalTab("profile")}
+                      className={`px-3 py-1 text-xs font-semibold rounded-[8px] transition-all whitespace-nowrap ${
+                        detailsModalTab === "profile"
+                          ? "erp-sidebar-active"
+                          : "text-erp-muted hover:text-erp-ink"
+                      }`}
+                    >
+                      Profile &amp; Dues
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDetailsModalTab("attendance")}
+                      className={`px-3 py-1 text-xs font-semibold rounded-[8px] transition-all whitespace-nowrap ${
+                        detailsModalTab === "attendance"
+                          ? "erp-sidebar-active"
+                          : "text-erp-muted hover:text-erp-ink"
+                      }`}
+                    >
+                      Attendance
+                    </button>
+                  </div>
+                )}
+                <button
+                  onClick={() => setSelectedStudentForDetails(null)}
+                  className="text-erp-muted hover:text-erp-ink text-xl font-mono p-1 rounded-[8px] hover:bg-[var(--erp-bg-hover)]"
+                >
+                  &times;
+                </button>
+              </div>
             </div>
 
             <div className="p-6 space-y-6">
+              {canViewAttendance && detailsModalTab === "attendance" ? (
+                <StudentAttendanceTab
+                  student={selectedStudentForDetails}
+                  courses={courses}
+                  batches={batches}
+                  summaries={attendanceSummaries}
+                  settings={settings}
+                  canEdit={canEditAttendance}
+                  onSaveMonthlySummary={async (payload) => {
+                    if (onSaveAttendanceSummary) {
+                      await onSaveAttendanceSummary(payload);
+                    }
+                  }}
+                />
+              ) : (
+              <>
               <div className="space-y-4">
                 <div className="erp-subcard p-4 space-y-3">
                   <h4 className="text-[11px] font-bold text-erp-primary uppercase tracking-widest border-b border-erp-border pb-1.5">
@@ -1635,6 +1855,8 @@ export default function StudentModule({
                   <span className="font-semibold block">Counselor remarks:</span>
                   {selectedStudentForDetails.notes}
                 </div>
+              )}
+              </>
               )}
             </div>
 

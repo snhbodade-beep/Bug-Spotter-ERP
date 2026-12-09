@@ -28,15 +28,19 @@ import {
 } from "../firebase";
 import {
   CURRENT_DATA_VERSION,
+  defaultAttendanceSummaries,
   defaultBatches,
   defaultCourses,
   defaultExpenses,
+  defaultFacultyProfiles,
   defaultLogs,
   defaultNotifications,
   defaultPayments,
   defaultPermissions,
   defaultSettings,
-  defaultStudents
+  defaultStudents,
+  defaultTrainerAssignments,
+  defaultTrainerPayrolls
 } from "../fallbackDb";
 import {
   AuditLog,
@@ -45,15 +49,20 @@ import {
   Course,
   Expense,
   ExportHistoryRecord,
+  FacultyProfile,
   FeePayment,
   InstituteSettings,
   Notification,
   RolePermissions,
+  SalaryType,
   Student,
+  StudentAttendanceSummary,
+  TrainerBatchAssignment,
+  TrainerPayroll,
   User,
   UserRole
 } from "../types";
-import { formatINRFromPaise, safePaise, subPaise } from "../utils/money";
+import { addPaise, formatINRFromPaise, safePaise, subPaise } from "../utils/money";
 import { normalizeRole } from "../utils/rbac";
 
 export interface ErpWorkspaceState {
@@ -68,6 +77,10 @@ export interface ErpWorkspaceState {
   users: User[];
   permissionsMatrix: RolePermissions[];
   exportHistory: ExportHistoryRecord[];
+  attendanceSummaries: StudentAttendanceSummary[];
+  facultyProfiles: FacultyProfile[];
+  trainerAssignments: TrainerBatchAssignment[];
+  trainerPayrolls: TrainerPayroll[];
 }
 
 const DEMO_SEED_STORAGE_KEY = "bugspotter_demo_seeded_v1";
@@ -406,6 +419,128 @@ export async function seedWorkspaceData(uid: string, userEmail: string, force = 
     try {
       const metaSnap = await getDoc(doc(db, "meta", "seed"));
       if (metaSnap.exists() && metaSnap.data()?.seeded === true) {
+        const currentVer = Number(metaSnap.data()?.version || 0);
+        if (currentVer < CURRENT_DATA_VERSION) {
+          // One-time non-destructive backfill for v4 Academic Attendance & Faculty Payroll defaults
+          const existingFac = await getDocs(query(collection(db, "facultyProfiles"), limit(1)));
+          if (existingFac.empty) {
+            const [existingCourses, existingBatches, existingStudents] = await Promise.all([
+              getDocs(query(collection(db, "courses"), limit(50))),
+              getDocs(query(collection(db, "batches"), limit(50))),
+              getDocs(query(collection(db, "students"), limit(50)))
+            ]);
+            const courseIds = new Set(existingCourses.docs.map((d) => d.id));
+            const batchIds = new Set(existingBatches.docs.map((d) => d.id));
+            const studentIds = new Set(existingStudents.docs.map((d) => d.id));
+
+            const bf = writeBatch(db);
+            for (const fac of defaultFacultyProfiles) {
+              bf.set(
+                doc(db, "facultyProfiles", fac.id),
+                cleanOptionalFields({
+                  id: fac.id,
+                  name: sanitizeStr(fac.name, 120),
+                  email: sanitizeStr(fac.email, 160),
+                  phone: sanitizeStr(fac.phone, 40),
+                  specialization: sanitizeStr(fac.specialization, 160),
+                  status: fac.status,
+                  salaryType: fac.salaryType,
+                  baseSalary: safePaise(fac.baseSalary),
+                  ratePerLecture: safePaise(fac.ratePerLecture),
+                  joiningDate: sanitizeStr(fac.joiningDate, 40),
+                  bankAccountOrUpi: fac.bankAccountOrUpi ? sanitizeStr(fac.bankAccountOrUpi, 160) : undefined,
+                  notes: fac.notes ? sanitizeStr(fac.notes, 500) : undefined,
+                  createdByUid: uid,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp()
+                })
+              );
+            }
+            await bf.commit();
+
+            const bf2 = writeBatch(db);
+            for (const asg of defaultTrainerAssignments) {
+              if (batchIds.has(asg.batchId) && courseIds.has(asg.courseId)) {
+                bf2.set(
+                  doc(db, "trainerBatchAssignments", asg.id),
+                  cleanOptionalFields({
+                    id: asg.id,
+                    facultyId: asg.facultyId,
+                    batchId: asg.batchId,
+                    courseId: asg.courseId,
+                    subjectRole: sanitizeStr(asg.subjectRole, 120),
+                    hoursPerWeek: asg.hoursPerWeek,
+                    startDate: sanitizeStr(asg.startDate, 40),
+                    endDate: asg.endDate ? sanitizeStr(asg.endDate, 40) : undefined,
+                    status: asg.status,
+                    createdByUid: uid,
+                    createdAt: serverTimestamp(),
+                    updatedAt: serverTimestamp()
+                  })
+                );
+              }
+            }
+            for (const att of defaultAttendanceSummaries) {
+              if (studentIds.has(att.studentId) && batchIds.has(att.batchId) && courseIds.has(att.courseId)) {
+                bf2.set(
+                  doc(db, "studentAttendanceSummary", att.id),
+                  cleanOptionalFields({
+                    id: att.id,
+                    studentId: att.studentId,
+                    batchId: att.batchId,
+                    courseId: att.courseId,
+                    month: att.month,
+                    totalClasses: att.totalClasses,
+                    attendedClasses: att.attendedClasses,
+                    absentClasses: att.absentClasses,
+                    leaves: att.leaves,
+                    attendancePercentage: att.attendancePercentage,
+                    remarks: att.remarks ? sanitizeStr(att.remarks, 500) : undefined,
+                    updatedBy: sanitizeStr(userEmail || att.updatedBy, 160),
+                    updatedByUid: uid,
+                    createdAt: serverTimestamp(),
+                    updatedAt: serverTimestamp()
+                  })
+                );
+              }
+            }
+            for (const pay of defaultTrainerPayrolls) {
+              bf2.set(
+                doc(db, "trainerPayroll", pay.id),
+                cleanOptionalFields({
+                  id: pay.id,
+                  facultyId: pay.facultyId,
+                  facultyName: pay.facultyName ? sanitizeStr(pay.facultyName, 120) : undefined,
+                  month: pay.month,
+                  salaryType: pay.salaryType,
+                  baseAmount: safePaise(pay.baseAmount),
+                  lecturesTaken: Number(pay.lecturesTaken || 0),
+                  ratePerLecture: safePaise(pay.ratePerLecture),
+                  bonus: safePaise(pay.bonus),
+                  deductions: safePaise(pay.deductions),
+                  advanceAdjusted: safePaise(pay.advanceAdjusted),
+                  netPayable: safePaise(pay.netPayable),
+                  status: pay.status,
+                  remarks: pay.remarks ? sanitizeStr(pay.remarks, 500) : undefined,
+                  updatedBy: sanitizeStr(userEmail || pay.updatedBy, 160),
+                  updatedByUid: uid,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp()
+                })
+              );
+            }
+            bf2.update(doc(db, "meta", "seed"), {
+              version: CURRENT_DATA_VERSION,
+              updatedAt: serverTimestamp()
+            });
+            await bf2.commit();
+          } else {
+            await updateDoc(doc(db, "meta", "seed"), {
+              version: CURRENT_DATA_VERSION,
+              updatedAt: serverTimestamp()
+            });
+          }
+        }
         return;
       }
       const existingCourses = await getDocs(query(collection(db, "courses"), limit(1)));
@@ -424,7 +559,7 @@ export async function seedWorkspaceData(uid: string, userEmail: string, force = 
     }
   }
 
-  // Batch 1: courses, settings, rolePermissions, expenses, notifications, auditLogs
+  // Batch 1: courses, facultyProfiles, settings, rolePermissions, expenses, notifications, auditLogs
   try {
     const b1 = writeBatch(db);
     for (const c of defaultCourses) {
@@ -443,6 +578,29 @@ export async function seedWorkspaceData(uid: string, userEmail: string, force = 
       });
     }
 
+    for (const fac of defaultFacultyProfiles) {
+      b1.set(
+        doc(db, "facultyProfiles", fac.id),
+        cleanOptionalFields({
+          id: fac.id,
+          name: sanitizeStr(fac.name, 120),
+          email: sanitizeStr(fac.email, 160),
+          phone: sanitizeStr(fac.phone, 40),
+          specialization: sanitizeStr(fac.specialization, 160),
+          status: fac.status,
+          salaryType: fac.salaryType,
+          baseSalary: safePaise(fac.baseSalary),
+          ratePerLecture: safePaise(fac.ratePerLecture),
+          joiningDate: sanitizeStr(fac.joiningDate, 40),
+          bankAccountOrUpi: fac.bankAccountOrUpi ? sanitizeStr(fac.bankAccountOrUpi, 160) : undefined,
+          notes: fac.notes ? sanitizeStr(fac.notes, 500) : undefined,
+          createdByUid: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        })
+      );
+    }
+
     b1.set(doc(db, "settings", "default"), {
       instituteName: sanitizeStr(defaultSettings.instituteName, 200),
       logoPlaceholder: sanitizeStr(defaultSettings.logoPlaceholder || "BUG SPOTTER ERP", 100),
@@ -454,6 +612,8 @@ export async function seedWorkspaceData(uid: string, userEmail: string, force = 
       gracePeriodDays: Number(defaultSettings.gracePeriodDays),
       taxRate: Number(defaultSettings.taxRate),
       showDemoSwitcher: Boolean(defaultSettings.showDemoSwitcher),
+      attendanceGreenThreshold: Number(defaultSettings.attendanceGreenThreshold ?? 85),
+      attendanceAmberThreshold: Number(defaultSettings.attendanceAmberThreshold ?? 75),
       updatedByUid: uid,
       updatedAt: serverTimestamp()
     });
@@ -588,7 +748,7 @@ export async function seedWorkspaceData(uid: string, userEmail: string, force = 
     handleFirestoreError(err, OperationType.WRITE, "students");
   }
 
-  // Batch 4: Payments + Meta sentinel
+  // Batch 4: Payments
   try {
     const b4 = writeBatch(db);
     for (const pay of defaultPayments) {
@@ -610,17 +770,93 @@ export async function seedWorkspaceData(uid: string, userEmail: string, force = 
         })
       );
     }
+    await b4.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, "payments");
+  }
 
-    b4.set(doc(db, "meta", "seed"), {
+  // Batch 5: Attendance Summaries, Trainer Assignments, Trainer Payroll, + Meta sentinel
+  try {
+    const b5 = writeBatch(db);
+    for (const att of defaultAttendanceSummaries) {
+      b5.set(
+        doc(db, "studentAttendanceSummary", att.id),
+        cleanOptionalFields({
+          id: att.id,
+          studentId: att.studentId,
+          batchId: att.batchId,
+          courseId: att.courseId,
+          month: att.month,
+          totalClasses: att.totalClasses,
+          attendedClasses: att.attendedClasses,
+          absentClasses: att.absentClasses,
+          leaves: att.leaves,
+          attendancePercentage: att.attendancePercentage,
+          remarks: att.remarks ? sanitizeStr(att.remarks, 500) : undefined,
+          updatedBy: sanitizeStr(userEmail || att.updatedBy, 160),
+          updatedByUid: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        })
+      );
+    }
+
+    for (const asg of defaultTrainerAssignments) {
+      b5.set(
+        doc(db, "trainerBatchAssignments", asg.id),
+        cleanOptionalFields({
+          id: asg.id,
+          facultyId: asg.facultyId,
+          batchId: asg.batchId,
+          courseId: asg.courseId,
+          subjectRole: sanitizeStr(asg.subjectRole, 120),
+          hoursPerWeek: asg.hoursPerWeek,
+          startDate: sanitizeStr(asg.startDate, 40),
+          endDate: asg.endDate ? sanitizeStr(asg.endDate, 40) : undefined,
+          status: asg.status,
+          createdByUid: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        })
+      );
+    }
+
+    for (const pay of defaultTrainerPayrolls) {
+      b5.set(
+        doc(db, "trainerPayroll", pay.id),
+        cleanOptionalFields({
+          id: pay.id,
+          facultyId: pay.facultyId,
+          facultyName: pay.facultyName ? sanitizeStr(pay.facultyName, 120) : undefined,
+          month: pay.month,
+          salaryType: pay.salaryType,
+          baseAmount: safePaise(pay.baseAmount),
+          lecturesTaken: Number(pay.lecturesTaken || 0),
+          ratePerLecture: safePaise(pay.ratePerLecture),
+          bonus: safePaise(pay.bonus),
+          deductions: safePaise(pay.deductions),
+          advanceAdjusted: safePaise(pay.advanceAdjusted),
+          netPayable: safePaise(pay.netPayable),
+          status: pay.status,
+          remarks: pay.remarks ? sanitizeStr(pay.remarks, 500) : undefined,
+          updatedBy: sanitizeStr(userEmail || pay.updatedBy, 160),
+          updatedByUid: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        })
+      );
+    }
+
+    b5.set(doc(db, "meta", "seed"), {
       seeded: true,
       version: CURRENT_DATA_VERSION,
       seededByUid: uid,
       seededAt: serverTimestamp(),
       updatedAt: serverTimestamp()
     });
-    await b4.commit();
+    await b5.commit();
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, "payments");
+    handleFirestoreError(err, OperationType.WRITE, "seed/batch5");
   }
 }
 
@@ -711,9 +947,101 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
     exportHistory = rawExports.map(mapExportDocToRecord);
   }
 
-  const settings = settingsSnap.exists()
+  let attendanceSummaries: StudentAttendanceSummary[] = [];
+  let facultyProfiles: FacultyProfile[] = [];
+  let trainerAssignments: TrainerBatchAssignment[] = [];
+  let trainerPayrolls: TrainerPayroll[] = [];
+
+  if (isAdminOrSuper || user.role === "READ_ONLY_MANAGEMENT") {
+    const [rawAtt, rawFac, rawAsg, rawPay] = await Promise.all([
+      safeList<any>("studentAttendanceSummary", query(collection(db, "studentAttendanceSummary"), limit(500))),
+      safeList<any>("facultyProfiles", query(collection(db, "facultyProfiles"), limit(200))),
+      safeList<any>("trainerBatchAssignments", query(collection(db, "trainerBatchAssignments"), limit(500))),
+      safeList<any>("trainerPayroll", query(collection(db, "trainerPayroll"), limit(500)))
+    ]);
+
+    attendanceSummaries = rawAtt.map((a) => ({
+      id: String(a.id),
+      studentId: String(a.studentId),
+      batchId: String(a.batchId),
+      courseId: String(a.courseId),
+      month: String(a.month),
+      totalClasses: Number(a.totalClasses || 0),
+      attendedClasses: Number(a.attendedClasses || 0),
+      absentClasses: Number(a.absentClasses || 0),
+      leaves: Number(a.leaves || 0),
+      attendancePercentage: Number(a.attendancePercentage || 0),
+      remarks: a.remarks ? String(a.remarks) : "",
+      updatedBy: String(a.updatedBy || ""),
+      updatedByUid: a.updatedByUid ? String(a.updatedByUid) : undefined,
+      updatedAt: toIsoTimestamp(a.updatedAt)
+    }));
+
+    facultyProfiles = rawFac.map((f) => ({
+      id: String(f.id),
+      name: String(f.name || ""),
+      email: String(f.email || ""),
+      phone: String(f.phone || ""),
+      specialization: String(f.specialization || ""),
+      status: f.status === "Inactive" ? "Inactive" : "Active",
+      salaryType: f.salaryType || "Fixed Monthly",
+      baseSalary: safePaise(f.baseSalary),
+      ratePerLecture: safePaise(f.ratePerLecture),
+      joiningDate: String(f.joiningDate || ""),
+      bankAccountOrUpi: f.bankAccountOrUpi ? String(f.bankAccountOrUpi) : "",
+      notes: f.notes ? String(f.notes) : "",
+      createdByUid: f.createdByUid ? String(f.createdByUid) : undefined
+    }));
+
+    trainerAssignments = rawAsg.map((a) => ({
+      id: String(a.id),
+      facultyId: String(a.facultyId),
+      batchId: String(a.batchId),
+      courseId: String(a.courseId),
+      subjectRole: String(a.subjectRole || "Lead Instructor"),
+      hoursPerWeek: a.hoursPerWeek !== undefined ? Number(a.hoursPerWeek) : undefined,
+      startDate: String(a.startDate || ""),
+      endDate: a.endDate ? String(a.endDate) : "",
+      status: a.status === "Completed" ? "Completed" : "Active",
+      createdByUid: a.createdByUid ? String(a.createdByUid) : undefined
+    }));
+
+    trainerPayrolls = rawPay.map((p) => ({
+      id: String(p.id),
+      facultyId: String(p.facultyId),
+      facultyName: p.facultyName ? String(p.facultyName) : undefined,
+      month: String(p.month || ""),
+      salaryType: p.salaryType || "Fixed Monthly",
+      baseAmount: safePaise(p.baseAmount),
+      lecturesTaken: Number(p.lecturesTaken || 0),
+      ratePerLecture: safePaise(p.ratePerLecture),
+      bonus: safePaise(p.bonus),
+      deductions: safePaise(p.deductions),
+      advanceAdjusted: safePaise(p.advanceAdjusted),
+      netPayable: safePaise(p.netPayable),
+      status: p.status === "Paid" ? "Paid" : "Pending",
+      paymentDate: p.paymentDate ? String(p.paymentDate) : "",
+      paymentMode: p.paymentMode || undefined,
+      transactionRef: p.transactionRef ? String(p.transactionRef) : "",
+      remarks: p.remarks ? String(p.remarks) : "",
+      linkedExpenseId: p.linkedExpenseId ? String(p.linkedExpenseId) : undefined,
+      updatedBy: String(p.updatedBy || ""),
+      updatedByUid: p.updatedByUid ? String(p.updatedByUid) : undefined,
+      updatedAt: toIsoTimestamp(p.updatedAt)
+    }));
+  }
+
+  const rawSettings = settingsSnap.exists()
     ? (settingsSnap.data() as InstituteSettings)
     : defaultSettings;
+
+  const greenThreshold = Math.min(100, Math.max(1, Number(rawSettings.attendanceGreenThreshold ?? 85)));
+  const amberThreshold = Math.min(greenThreshold, Math.max(0, Number(rawSettings.attendanceAmberThreshold ?? 75)));
+  const settings: InstituteSettings = {
+    ...rawSettings,
+    attendanceGreenThreshold: greenThreshold,
+    attendanceAmberThreshold: amberThreshold
+  };
 
   return {
     courses,
@@ -726,7 +1054,11 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
     notifications,
     users: usersList,
     permissionsMatrix: permissionsMatrix.length > 0 ? permissionsMatrix : defaultPermissions,
-    exportHistory
+    exportHistory,
+    attendanceSummaries,
+    facultyProfiles,
+    trainerAssignments,
+    trainerPayrolls
   };
 }
 
@@ -1180,6 +1512,15 @@ export async function deleteExpenseDoc(user: User, id: string, expense?: Expense
 
 export async function updateSettingsDoc(user: User, payload: any, currentSettings: InstituteSettings | null): Promise<void> {
   const uid = user.uid || user.id;
+  const greenRaw = Number(
+    payload.attendanceGreenThreshold ?? currentSettings?.attendanceGreenThreshold ?? 85
+  );
+  const greenThreshold = Math.min(100, Math.max(1, Math.round(isNaN(greenRaw) ? 85 : greenRaw)));
+  const amberRaw = Number(
+    payload.attendanceAmberThreshold ?? currentSettings?.attendanceAmberThreshold ?? 75
+  );
+  const amberThreshold = Math.min(greenThreshold, Math.max(0, Math.round(isNaN(amberRaw) ? 75 : amberRaw)));
+
   const merged = {
     instituteName: sanitizeStr(payload.instituteName || currentSettings?.instituteName || "Bug Spotter ERP", 200),
     logoPlaceholder: sanitizeStr(currentSettings?.logoPlaceholder || "BUG SPOTTER ERP", 100),
@@ -1194,6 +1535,8 @@ export async function updateSettingsDoc(user: User, payload: any, currentSetting
       payload.showDemoSwitcher !== undefined
         ? Boolean(payload.showDemoSwitcher)
         : Boolean(currentSettings?.showDemoSwitcher ?? true),
+    attendanceGreenThreshold: greenThreshold,
+    attendanceAmberThreshold: amberThreshold,
     updatedByUid: uid,
     updatedAt: serverTimestamp()
   };
@@ -1211,6 +1554,10 @@ export async function resetWorkspaceDatabase(user: User): Promise<void> {
   const uid = user.uid || user.id;
   // Never delete auditLogs (strictly create-only per firestore.rules)
   const collectionsToClear = [
+    "studentAttendanceSummary",
+    "trainerPayroll",
+    "trainerBatchAssignments",
+    "facultyProfiles",
     "payments",
     "students",
     "batches",
@@ -1390,4 +1737,782 @@ export async function recordExportHistoryDoc(
     "Export",
     `Exported [${job.modules.join(", ")}] in ${job.format.toUpperCase()} (${job.rowCount} rows).`
   );
+}
+
+function assertAdminOrSuper(user: User, actionLabel: string): void {
+  if (user.role !== "SUPER_ADMIN" && user.role !== "ADMIN") {
+    throw new Error(`Access denied: Only SUPER_ADMIN or ADMIN can ${actionLabel}.`);
+  }
+}
+
+export function computeAttendanceMetrics(
+  totalClassesRaw: number,
+  attendedClassesRaw: number,
+  leavesRaw: number
+): {
+  totalClasses: number;
+  attendedClasses: number;
+  absentClasses: number;
+  leaves: number;
+  attendancePercentage: number;
+} {
+  const totalClasses = Math.round(Number(totalClassesRaw || 0));
+  const attendedClasses = Math.round(Number(attendedClassesRaw || 0));
+  const leaves = Math.max(0, Math.round(Number(leavesRaw || 0)));
+
+  if (!Number.isFinite(totalClasses) || totalClasses < 1) {
+    throw new Error("Total classes must be at least 1.");
+  }
+  if (!Number.isFinite(attendedClasses) || attendedClasses < 0) {
+    throw new Error("Attended classes cannot be negative.");
+  }
+  if (attendedClasses > totalClasses) {
+    throw new Error("Attended classes cannot exceed total classes.");
+  }
+  if (leaves > totalClasses) {
+    throw new Error("Leaves cannot exceed total classes.");
+  }
+
+  const absentClasses = Math.max(0, totalClasses - attendedClasses);
+  const attendancePercentage = Number(((attendedClasses / totalClasses) * 100).toFixed(2));
+  return {
+    totalClasses,
+    attendedClasses,
+    absentClasses,
+    leaves,
+    attendancePercentage
+  };
+}
+
+export async function upsertStudentAttendanceSummaryDoc(
+  user: User,
+  payload: {
+    studentId: string;
+    studentName?: string;
+    batchId: string;
+    courseId: string;
+    month: string;
+    totalClasses: number;
+    attendedClasses: number;
+    leaves?: number;
+    remarks?: string;
+  }
+): Promise<StudentAttendanceSummary> {
+  assertAdminOrSuper(user, "manage student attendance");
+  const uid = user.uid || user.id;
+  const month = sanitizeStr(payload.month, 7);
+  if (!/^\d{4}-\d{2}$/.test(month)) {
+    throw new Error("Month must follow YYYY-MM format.");
+  }
+  if (!payload.studentId || !payload.batchId || !payload.courseId) {
+    throw new Error("Student, batch, and course are required.");
+  }
+
+  const metrics = computeAttendanceMetrics(
+    payload.totalClasses,
+    payload.attendedClasses,
+    payload.leaves ?? 0
+  );
+  const recordId = sanitizeStr(`${payload.studentId}_${month}`, 128);
+  const updatedBy = sanitizeStr(user.email || user.name || "Admin", 160);
+  const remarks = payload.remarks ? sanitizeStr(payload.remarks, 500) : "";
+
+  const docRef = doc(db, "studentAttendanceSummary", recordId);
+  let existed = false;
+  try {
+    const snap = await getDoc(docRef);
+    existed = snap.exists();
+    if (existed) {
+      await updateDoc(docRef, {
+        batchId: payload.batchId,
+        courseId: payload.courseId,
+        ...metrics,
+        remarks,
+        updatedBy,
+        updatedByUid: uid,
+        updatedAt: serverTimestamp()
+      });
+    } else {
+      await setDoc(
+        docRef,
+        cleanOptionalFields({
+          id: recordId,
+          studentId: payload.studentId,
+          batchId: payload.batchId,
+          courseId: payload.courseId,
+          month,
+          ...metrics,
+          remarks: remarks || undefined,
+          updatedBy,
+          updatedByUid: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        })
+      );
+    }
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      existed ? OperationType.UPDATE : OperationType.CREATE,
+      `studentAttendanceSummary/${recordId}`
+    );
+  }
+
+  await appendAuditLogDoc(
+    user,
+    "Attendance",
+    existed ? "Update" : "Create",
+    `${existed ? "Updated" : "Recorded"} monthly attendance (${month}) for ${payload.studentName || payload.studentId}: ${metrics.attendedClasses}/${metrics.totalClasses} (${metrics.attendancePercentage}%).`
+  );
+
+  return {
+    id: recordId,
+    studentId: payload.studentId,
+    batchId: payload.batchId,
+    courseId: payload.courseId,
+    month,
+    ...metrics,
+    remarks,
+    updatedBy,
+    updatedByUid: uid,
+    updatedAt: new Date().toISOString()
+  };
+}
+
+export async function bulkUpsertStudentAttendanceDocs(
+  user: User,
+  month: string,
+  batchName: string,
+  entries: Array<{
+    studentId: string;
+    studentName?: string;
+    batchId: string;
+    courseId: string;
+    totalClasses: number;
+    attendedClasses: number;
+    leaves?: number;
+    remarks?: string;
+  }>
+): Promise<number> {
+  assertAdminOrSuper(user, "bulk update student attendance");
+  const cleanMonth = sanitizeStr(month, 7);
+  if (!/^\d{4}-\d{2}$/.test(cleanMonth)) {
+    throw new Error("Month must follow YYYY-MM format.");
+  }
+  if (entries.length === 0) return 0;
+
+  const uid = user.uid || user.id;
+  const updatedBy = sanitizeStr(user.email || user.name || "Admin", 160);
+
+  // Query existing summaries for this month once to decide create vs update without duplicate records
+  const existingMap = new Set<string>();
+  try {
+    const existingSnap = await getDocs(
+      query(collection(db, "studentAttendanceSummary"), where("month", "==", cleanMonth), limit(500))
+    );
+    existingSnap.docs.forEach((d) => existingMap.add(d.id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, "studentAttendanceSummary");
+  }
+
+  const prepared = entries.map((entry) => {
+    const metrics = computeAttendanceMetrics(entry.totalClasses, entry.attendedClasses, entry.leaves ?? 0);
+    const recordId = sanitizeStr(`${entry.studentId}_${cleanMonth}`, 128);
+    return {
+      recordId,
+      entry,
+      metrics,
+      remarks: entry.remarks ? sanitizeStr(entry.remarks, 500) : ""
+    };
+  });
+
+  const CHUNK = 400;
+  for (let i = 0; i < prepared.length; i += CHUNK) {
+    const slice = prepared.slice(i, i + CHUNK);
+    const batch = writeBatch(db);
+    for (const item of slice) {
+      const ref = doc(db, "studentAttendanceSummary", item.recordId);
+      if (existingMap.has(item.recordId)) {
+        batch.update(ref, {
+          batchId: item.entry.batchId,
+          courseId: item.entry.courseId,
+          ...item.metrics,
+          remarks: item.remarks,
+          updatedBy,
+          updatedByUid: uid,
+          updatedAt: serverTimestamp()
+        });
+      } else {
+        batch.set(
+          ref,
+          cleanOptionalFields({
+            id: item.recordId,
+            studentId: item.entry.studentId,
+            batchId: item.entry.batchId,
+            courseId: item.entry.courseId,
+            month: cleanMonth,
+            ...item.metrics,
+            remarks: item.remarks || undefined,
+            updatedBy,
+            updatedByUid: uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          })
+        );
+      }
+    }
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, "studentAttendanceSummary");
+    }
+  }
+
+  await appendAuditLogDoc(
+    user,
+    "Attendance",
+    "Update",
+    `Bulk saved monthly attendance (${cleanMonth}) for ${prepared.length} student(s) in ${batchName || "selected cohort"}.`
+  );
+
+  return prepared.length;
+}
+
+export async function createFacultyProfileDoc(
+  user: User,
+  payload: {
+    name: string;
+    email: string;
+    phone: string;
+    specialization: string;
+    status: "Active" | "Inactive";
+    salaryType: SalaryType;
+    baseSalary: number;
+    ratePerLecture: number;
+    joiningDate: string;
+    bankAccountOrUpi?: string;
+    notes?: string;
+  }
+): Promise<FacultyProfile> {
+  assertAdminOrSuper(user, "create faculty profiles");
+  const id = makeDocId("fac");
+  const uid = user.uid || user.id;
+  const docBody = cleanOptionalFields({
+    id,
+    name: sanitizeStr(payload.name, 120),
+    email: sanitizeStr(payload.email, 160),
+    phone: sanitizeStr(payload.phone, 40),
+    specialization: sanitizeStr(payload.specialization, 160),
+    status: payload.status === "Inactive" ? ("Inactive" as const) : ("Active" as const),
+    salaryType: payload.salaryType,
+    baseSalary: safePaise(payload.baseSalary),
+    ratePerLecture: safePaise(payload.ratePerLecture),
+    joiningDate: sanitizeStr(payload.joiningDate || new Date().toISOString().split("T")[0], 40),
+    bankAccountOrUpi: payload.bankAccountOrUpi ? sanitizeStr(payload.bankAccountOrUpi, 160) : undefined,
+    notes: payload.notes ? sanitizeStr(payload.notes, 500) : undefined,
+    createdByUid: uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  });
+
+  try {
+    await setDoc(doc(db, "facultyProfiles", id), docBody);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `facultyProfiles/${id}`);
+  }
+
+  await appendAuditLogDoc(
+    user,
+    "Faculty",
+    "Create",
+    `Added faculty profile '${docBody.name}' (${docBody.salaryType}).`
+  );
+
+  return {
+    id,
+    name: docBody.name,
+    email: docBody.email,
+    phone: docBody.phone,
+    specialization: docBody.specialization,
+    status: docBody.status,
+    salaryType: docBody.salaryType,
+    baseSalary: docBody.baseSalary,
+    ratePerLecture: docBody.ratePerLecture,
+    joiningDate: docBody.joiningDate,
+    bankAccountOrUpi: docBody.bankAccountOrUpi || "",
+    notes: docBody.notes || "",
+    createdByUid: uid
+  };
+}
+
+export async function updateFacultyProfileDoc(
+  user: User,
+  id: string,
+  payload: Partial<FacultyProfile>
+): Promise<void> {
+  assertAdminOrSuper(user, "update faculty profiles");
+  const updates: Record<string, any> = { updatedAt: serverTimestamp() };
+  if (payload.name !== undefined) updates.name = sanitizeStr(payload.name, 120);
+  if (payload.email !== undefined) updates.email = sanitizeStr(payload.email, 160);
+  if (payload.phone !== undefined) updates.phone = sanitizeStr(payload.phone, 40);
+  if (payload.specialization !== undefined) updates.specialization = sanitizeStr(payload.specialization, 160);
+  if (payload.status !== undefined) updates.status = payload.status === "Inactive" ? "Inactive" : "Active";
+  if (payload.salaryType !== undefined) updates.salaryType = payload.salaryType;
+  if (payload.baseSalary !== undefined) updates.baseSalary = safePaise(payload.baseSalary);
+  if (payload.ratePerLecture !== undefined) updates.ratePerLecture = safePaise(payload.ratePerLecture);
+  if (payload.joiningDate !== undefined) updates.joiningDate = sanitizeStr(payload.joiningDate, 40);
+  if (payload.bankAccountOrUpi !== undefined) updates.bankAccountOrUpi = sanitizeStr(payload.bankAccountOrUpi, 160);
+  if (payload.notes !== undefined) updates.notes = sanitizeStr(payload.notes, 500);
+
+  try {
+    await updateDoc(doc(db, "facultyProfiles", id), updates);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `facultyProfiles/${id}`);
+  }
+
+  await appendAuditLogDoc(
+    user,
+    "Faculty",
+    "Update",
+    `Updated faculty profile '${updates.name || id}'.`
+  );
+}
+
+export async function createTrainerBatchAssignmentDoc(
+  user: User,
+  payload: {
+    facultyId: string;
+    facultyName?: string;
+    batchId: string;
+    batchName?: string;
+    courseId: string;
+    subjectRole: string;
+    hoursPerWeek?: number;
+    startDate: string;
+    endDate?: string;
+    status: "Active" | "Completed";
+  }
+): Promise<TrainerBatchAssignment> {
+  assertAdminOrSuper(user, "assign trainers to batches");
+  const id = makeDocId("tba");
+  const uid = user.uid || user.id;
+  const docBody = cleanOptionalFields({
+    id,
+    facultyId: payload.facultyId,
+    batchId: payload.batchId,
+    courseId: payload.courseId,
+    subjectRole: sanitizeStr(payload.subjectRole || "Lead Instructor", 120),
+    hoursPerWeek:
+      payload.hoursPerWeek !== undefined && Number.isFinite(Number(payload.hoursPerWeek))
+        ? Math.min(168, Math.max(0, Number(payload.hoursPerWeek)))
+        : undefined,
+    startDate: sanitizeStr(payload.startDate || new Date().toISOString().split("T")[0], 40),
+    endDate: payload.endDate ? sanitizeStr(payload.endDate, 40) : undefined,
+    status: payload.status === "Completed" ? ("Completed" as const) : ("Active" as const),
+    createdByUid: uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  });
+
+  try {
+    await setDoc(doc(db, "trainerBatchAssignments", id), docBody);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `trainerBatchAssignments/${id}`);
+  }
+
+  await appendAuditLogDoc(
+    user,
+    "Faculty",
+    "Create",
+    `Assigned trainer ${payload.facultyName || payload.facultyId} to batch ${payload.batchName || payload.batchId} (${docBody.subjectRole}).`
+  );
+
+  return {
+    id,
+    facultyId: docBody.facultyId,
+    batchId: docBody.batchId,
+    courseId: docBody.courseId,
+    subjectRole: docBody.subjectRole,
+    hoursPerWeek: docBody.hoursPerWeek,
+    startDate: docBody.startDate,
+    endDate: docBody.endDate || "",
+    status: docBody.status,
+    createdByUid: uid
+  };
+}
+
+export async function updateTrainerBatchAssignmentDoc(
+  user: User,
+  id: string,
+  payload: Partial<TrainerBatchAssignment>
+): Promise<void> {
+  assertAdminOrSuper(user, "update trainer batch assignments");
+  const updates: Record<string, any> = { updatedAt: serverTimestamp() };
+  if (payload.facultyId !== undefined) updates.facultyId = payload.facultyId;
+  if (payload.batchId !== undefined) updates.batchId = payload.batchId;
+  if (payload.courseId !== undefined) updates.courseId = payload.courseId;
+  if (payload.subjectRole !== undefined) updates.subjectRole = sanitizeStr(payload.subjectRole, 120);
+  if (payload.hoursPerWeek !== undefined) {
+    updates.hoursPerWeek = Math.min(168, Math.max(0, Number(payload.hoursPerWeek || 0)));
+  }
+  if (payload.startDate !== undefined) updates.startDate = sanitizeStr(payload.startDate, 40);
+  if (payload.endDate !== undefined) updates.endDate = sanitizeStr(payload.endDate, 40);
+  if (payload.status !== undefined) updates.status = payload.status === "Completed" ? "Completed" : "Active";
+
+  try {
+    await updateDoc(doc(db, "trainerBatchAssignments", id), updates);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `trainerBatchAssignments/${id}`);
+  }
+
+  await appendAuditLogDoc(user, "Faculty", "Update", `Updated trainer batch assignment (${id}).`);
+}
+
+export async function deleteTrainerBatchAssignmentDoc(
+  user: User,
+  id: string,
+  summaryLabel?: string
+): Promise<void> {
+  assertAdminOrSuper(user, "delete trainer batch assignments");
+  try {
+    await deleteDoc(doc(db, "trainerBatchAssignments", id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `trainerBatchAssignments/${id}`);
+  }
+  await appendAuditLogDoc(
+    user,
+    "Faculty",
+    "Delete",
+    summaryLabel ? `Removed trainer batch assignment: ${summaryLabel}.` : `Removed trainer batch assignment (${id}).`
+  );
+}
+
+export function computePayrollNetPayablePaise(params: {
+  salaryType: SalaryType;
+  baseAmount: number;
+  lecturesTaken: number;
+  ratePerLecture: number;
+  bonus: number;
+  deductions: number;
+  advanceAdjusted: number;
+}): number {
+  const grossBase =
+    params.salaryType === "Per Lecture"
+      ? Math.max(0, Math.round(Number(params.lecturesTaken || 0))) * safePaise(params.ratePerLecture)
+      : safePaise(params.baseAmount);
+  const grossTotal = addPaise(grossBase, safePaise(params.bonus));
+  const totalWithheld = addPaise(safePaise(params.deductions), safePaise(params.advanceAdjusted));
+  return Math.max(0, subPaise(grossTotal, totalWithheld));
+}
+
+export async function generateTrainerPayrollForMonthDocs(
+  user: User,
+  month: string,
+  facultyProfiles: FacultyProfile[],
+  assignments: TrainerBatchAssignment[]
+): Promise<{ createdCount: number; skippedCount: number }> {
+  assertAdminOrSuper(user, "generate monthly trainer payroll");
+  const cleanMonth = sanitizeStr(month, 7);
+  if (!/^\d{4}-\d{2}$/.test(cleanMonth)) {
+    throw new Error("Payroll month must follow YYYY-MM format.");
+  }
+
+  const uid = user.uid || user.id;
+  const updatedBy = sanitizeStr(user.email || user.name || "Admin", 160);
+
+  const existingIds = new Set<string>();
+  try {
+    const snap = await getDocs(
+      query(collection(db, "trainerPayroll"), where("month", "==", cleanMonth), limit(500))
+    );
+    snap.docs.forEach((d) => existingIds.add(d.id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, "trainerPayroll");
+  }
+
+  const activeFaculty = facultyProfiles.filter((f) => f.status === "Active");
+  const toCreate: TrainerPayroll[] = [];
+  let skippedCount = 0;
+
+  for (const fac of activeFaculty) {
+    const payrollId = sanitizeStr(`${fac.id}_${cleanMonth}`, 128);
+    if (existingIds.has(payrollId)) {
+      skippedCount++;
+      continue;
+    }
+
+    const activeBatchCount = assignments.filter(
+      (a) => a.facultyId === fac.id && a.status === "Active"
+    ).length;
+
+    const baseAmount =
+      fac.salaryType === "Per Lecture"
+        ? 0
+        : fac.salaryType === "Per Batch"
+        ? safePaise(fac.baseSalary) * Math.max(1, activeBatchCount)
+        : safePaise(fac.baseSalary);
+    const ratePerLecture = fac.salaryType === "Per Lecture" ? safePaise(fac.ratePerLecture) : 0;
+    const lecturesTaken = 0;
+    const netPayable = computePayrollNetPayablePaise({
+      salaryType: fac.salaryType,
+      baseAmount,
+      lecturesTaken,
+      ratePerLecture,
+      bonus: 0,
+      deductions: 0,
+      advanceAdjusted: 0
+    });
+
+    toCreate.push({
+      id: payrollId,
+      facultyId: fac.id,
+      facultyName: sanitizeStr(fac.name, 120),
+      month: cleanMonth,
+      salaryType: fac.salaryType,
+      baseAmount,
+      lecturesTaken,
+      ratePerLecture,
+      bonus: 0,
+      deductions: 0,
+      advanceAdjusted: 0,
+      netPayable,
+      status: "Pending",
+      remarks:
+        fac.salaryType === "Per Batch"
+          ? `Calculated across ${Math.max(1, activeBatchCount)} active batch(es).`
+          : "",
+      updatedBy,
+      updatedByUid: uid
+    });
+  }
+
+  if (toCreate.length > 0) {
+    const CHUNK = 400;
+    for (let i = 0; i < toCreate.length; i += CHUNK) {
+      const batch = writeBatch(db);
+      for (const item of toCreate.slice(i, i + CHUNK)) {
+        batch.set(
+          doc(db, "trainerPayroll", item.id),
+          cleanOptionalFields({
+            ...item,
+            remarks: item.remarks || undefined,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          })
+        );
+      }
+      try {
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, "trainerPayroll");
+      }
+    }
+
+    await appendAuditLogDoc(
+      user,
+      "Payroll",
+      "Create",
+      `Generated ${cleanMonth} payroll records for ${toCreate.length} active trainer(s).`
+    );
+  }
+
+  return { createdCount: toCreate.length, skippedCount };
+}
+
+export async function updateTrainerPayrollDoc(
+  user: User,
+  payroll: TrainerPayroll,
+  patch: {
+    baseAmount?: number;
+    lecturesTaken?: number;
+    ratePerLecture?: number;
+    bonus?: number;
+    deductions?: number;
+    advanceAdjusted?: number;
+    remarks?: string;
+  }
+): Promise<TrainerPayroll> {
+  assertAdminOrSuper(user, "edit trainer payroll");
+  const uid = user.uid || user.id;
+  const updatedBy = sanitizeStr(user.email || user.name || "Admin", 160);
+
+  const baseAmount = patch.baseAmount !== undefined ? safePaise(patch.baseAmount) : safePaise(payroll.baseAmount);
+  const lecturesTaken =
+    patch.lecturesTaken !== undefined
+      ? Math.max(0, Math.round(Number(patch.lecturesTaken || 0)))
+      : Math.max(0, Math.round(Number(payroll.lecturesTaken || 0)));
+  const ratePerLecture =
+    patch.ratePerLecture !== undefined ? safePaise(patch.ratePerLecture) : safePaise(payroll.ratePerLecture);
+  const bonus = patch.bonus !== undefined ? safePaise(patch.bonus) : safePaise(payroll.bonus);
+  const deductions =
+    patch.deductions !== undefined ? safePaise(patch.deductions) : safePaise(payroll.deductions);
+  const advanceAdjusted =
+    patch.advanceAdjusted !== undefined
+      ? safePaise(patch.advanceAdjusted)
+      : safePaise(payroll.advanceAdjusted);
+  const remarks = patch.remarks !== undefined ? sanitizeStr(patch.remarks, 500) : sanitizeStr(payroll.remarks || "", 500);
+
+  const netPayable = computePayrollNetPayablePaise({
+    salaryType: payroll.salaryType,
+    baseAmount,
+    lecturesTaken,
+    ratePerLecture,
+    bonus,
+    deductions,
+    advanceAdjusted
+  });
+
+  try {
+    await updateDoc(doc(db, "trainerPayroll", payroll.id), {
+      baseAmount,
+      lecturesTaken,
+      ratePerLecture,
+      bonus,
+      deductions,
+      advanceAdjusted,
+      netPayable,
+      remarks,
+      updatedBy,
+      updatedByUid: uid,
+      updatedAt: serverTimestamp()
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `trainerPayroll/${payroll.id}`);
+  }
+
+  await appendAuditLogDoc(
+    user,
+    "Payroll",
+    "Update",
+    `Updated ${payroll.month} payroll for ${payroll.facultyName || payroll.facultyId}: Net Payable ${formatINRFromPaise(netPayable)}.`
+  );
+
+  return {
+    ...payroll,
+    baseAmount,
+    lecturesTaken,
+    ratePerLecture,
+    bonus,
+    deductions,
+    advanceAdjusted,
+    netPayable,
+    remarks,
+    updatedBy,
+    updatedByUid: uid,
+    updatedAt: new Date().toISOString()
+  };
+}
+
+export async function markTrainerPayrollPaidDoc(
+  user: User,
+  payroll: TrainerPayroll,
+  facultyName: string,
+  paymentInfo: {
+    paymentDate: string;
+    paymentMode: "UPI" | "Cash" | "Bank Transfer" | "Card" | "Cheque";
+    transactionRef?: string;
+    remarks?: string;
+  }
+): Promise<{ linkedExpenseId: string; expenseCreated: boolean }> {
+  assertAdminOrSuper(user, "mark trainer payroll paid");
+  const uid = user.uid || user.id;
+  const updatedBy = sanitizeStr(user.email || user.name || "Admin", 160);
+  const paymentDate = sanitizeStr(paymentInfo.paymentDate || new Date().toISOString().split("T")[0], 40);
+  const paymentMode = paymentInfo.paymentMode || "Bank Transfer";
+  const transactionRef = paymentInfo.transactionRef ? sanitizeStr(paymentInfo.transactionRef, 120) : "";
+  const remarks = paymentInfo.remarks !== undefined ? sanitizeStr(paymentInfo.remarks, 500) : sanitizeStr(payroll.remarks || "", 500);
+  const resolvedFacultyName = sanitizeStr(facultyName || payroll.facultyName || "Trainer", 120);
+
+  const payrollRef = doc(db, "trainerPayroll", payroll.id);
+  let latestSnap;
+  try {
+    latestSnap = await getDoc(payrollRef);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `trainerPayroll/${payroll.id}`);
+  }
+
+  const latestData = latestSnap?.exists() ? (latestSnap.data() as any) : null;
+  const existingExpenseId = latestData?.linkedExpenseId || payroll.linkedExpenseId;
+
+  if (existingExpenseId) {
+    // Re-marking/updating payment info when an Expense already exists NEVER creates a duplicate Expense.
+    try {
+      await updateDoc(payrollRef, {
+        status: "Paid",
+        paymentDate,
+        paymentMode,
+        transactionRef,
+        remarks,
+        updatedBy,
+        updatedByUid: uid,
+        updatedAt: serverTimestamp()
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `trainerPayroll/${payroll.id}`);
+    }
+
+    await appendAuditLogDoc(
+      user,
+      "Payroll",
+      "Update",
+      `Updated payment metadata for ${payroll.month} payroll (${resolvedFacultyName}); linked expense ${existingExpenseId} preserved.`
+    );
+
+    return { linkedExpenseId: String(existingExpenseId), expenseCreated: false };
+  }
+
+  const expenseId = makeDocId("exp");
+  const netPayable = safePaise(latestData?.netPayable ?? payroll.netPayable);
+  const batch = writeBatch(db);
+
+  batch.set(
+    doc(db, "expenses", expenseId),
+    cleanOptionalFields({
+      id: expenseId,
+      date: paymentDate,
+      category: "Trainer Salaries",
+      amount: netPayable,
+      vendor: sanitizeStr(`${resolvedFacultyName} (Faculty)`, 160),
+      paidTo: sanitizeStr(resolvedFacultyName, 160),
+      description: sanitizeStr(
+        `Trainer Payroll (${payroll.month}) - ${resolvedFacultyName}${remarks ? ` · ${remarks}` : ""}`,
+        500
+      ),
+      paymentMethod: paymentMode,
+      referenceNumber: transactionRef || `PAY-${payroll.month}-${payroll.facultyId.slice(-6).toUpperCase()}`,
+      status: "Paid",
+      addedBy: sanitizeStr(user.email || "admin@bugspotter.in", 160),
+      linkedPayrollId: payroll.id,
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    })
+  );
+
+  batch.update(payrollRef, {
+    status: "Paid",
+    paymentDate,
+    paymentMode,
+    transactionRef,
+    remarks,
+    linkedExpenseId: expenseId,
+    updatedBy,
+    updatedByUid: uid,
+    updatedAt: serverTimestamp()
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `trainerPayroll/${payroll.id}`);
+  }
+
+  await appendAuditLogDoc(
+    user,
+    "Payroll",
+    "Payment",
+    `Marked ${payroll.month} payroll Paid for ${resolvedFacultyName} (${formatINRFromPaise(netPayable)}) and created Trainer Salaries expense (${expenseId}).`
+  );
+
+  return { linkedExpenseId: expenseId, expenseCreated: true };
 }

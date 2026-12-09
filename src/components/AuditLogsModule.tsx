@@ -24,7 +24,19 @@ export default function AuditLogsModule({ logs, onOpenExport }: AuditLogsModuleP
   const [actionFilter, setActionFilter] = useState("all");
   const [selectedLogIds, setSelectedLogIds] = useState<string[]>([]);
 
-  const categories = ["Auth", "Student", "Course", "Batch", "Fees", "Expense", "Settings", "Export"];
+  const categories = [
+    "Auth",
+    "Student",
+    "Attendance",
+    "Course",
+    "Batch",
+    "Faculty",
+    "Payroll",
+    "Fees",
+    "Expense",
+    "Settings",
+    "Export"
+  ];
   const actions = [
     "login",
     "logout",

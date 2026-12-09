@@ -1,0 +1,1885 @@
+import React, { useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  Briefcase,
+  CheckCircle2,
+  CreditCard,
+  DollarSign,
+  Download,
+  Edit3,
+  FileText,
+  History,
+  Link2,
+  Plus,
+  Printer,
+  Trash2
+} from "lucide-react";
+import {
+  Batch,
+  Course,
+  FacultyProfile,
+  InstituteSettings,
+  SalaryType,
+  TrainerBatchAssignment,
+  TrainerPayroll
+} from "../types";
+import {
+  addPaise,
+  formatINRFromPaise,
+  paiseToInputRupees,
+  safePaise,
+  toPaise
+} from "../utils/money";
+import { computePayrollNetPayablePaise } from "../services/erpFirestore";
+
+interface FacultyManagementPanelProps {
+  facultyProfiles: FacultyProfile[];
+  trainerAssignments: TrainerBatchAssignment[];
+  trainerPayrolls: TrainerPayroll[];
+  batches: Batch[];
+  courses: Course[];
+  settings?: InstituteSettings | null;
+  canEdit: boolean;
+  onCreateFaculty: (payload: any) => Promise<void>;
+  onUpdateFaculty: (id: string, payload: any) => Promise<void>;
+  onCreateAssignment: (payload: any) => Promise<void>;
+  onUpdateAssignment: (id: string, payload: any) => Promise<void>;
+  onDeleteAssignment: (id: string, label?: string) => Promise<void>;
+  onGeneratePayroll: (month: string) => Promise<{ createdCount: number; skippedCount: number }>;
+  onUpdatePayroll: (payroll: TrainerPayroll, patch: any) => Promise<void>;
+  onMarkPayrollPaid: (
+    payroll: TrainerPayroll,
+    facultyName: string,
+    paymentInfo: {
+      paymentDate: string;
+      paymentMode: "UPI" | "Cash" | "Bank Transfer" | "Card" | "Cheque";
+      transactionRef?: string;
+      remarks?: string;
+    }
+  ) => Promise<{ linkedExpenseId: string; expenseCreated: boolean }>;
+}
+
+const SALARY_TYPES: SalaryType[] = ["Fixed Monthly", "Per Lecture", "Per Batch"];
+
+export default function FacultyManagementPanel({
+  facultyProfiles,
+  trainerAssignments,
+  trainerPayrolls,
+  batches,
+  courses,
+  settings,
+  canEdit,
+  onCreateFaculty,
+  onUpdateFaculty,
+  onCreateAssignment,
+  onUpdateAssignment,
+  onDeleteAssignment,
+  onGeneratePayroll,
+  onUpdatePayroll,
+  onMarkPayrollPaid
+}: FacultyManagementPanelProps) {
+  const [innerTab, setInnerTab] = useState<"profile" | "assignments" | "payroll">("profile");
+  const [bannerNotice, setBannerNotice] = useState("");
+  const [bannerError, setBannerError] = useState("");
+
+  // --- PROFILE STATE ---
+  const [showFacultyForm, setShowFacultyForm] = useState(false);
+  const [editingFacultyId, setEditingFacultyId] = useState<string | null>(null);
+  const [fName, setFName] = useState("");
+  const [fEmail, setFEmail] = useState("");
+  const [fPhone, setFPhone] = useState("");
+  const [fSpec, setFSpec] = useState("");
+  const [fStatus, setFStatus] = useState<"Active" | "Inactive">("Active");
+  const [fSalaryType, setFSalaryType] = useState<SalaryType>("Fixed Monthly");
+  const [fBaseSalaryRupees, setFBaseSalaryRupees] = useState("40000");
+  const [fRatePerLectureRupees, setFRatePerLectureRupees] = useState("1500");
+  const [fJoiningDate, setFJoiningDate] = useState(new Date().toISOString().split("T")[0]);
+  const [fBankUpi, setFBankUpi] = useState("");
+  const [fNotes, setFNotes] = useState("");
+  const [savingFaculty, setSavingFaculty] = useState(false);
+
+  // --- BATCH ASSIGNMENTS STATE ---
+  const [showAssignForm, setShowAssignForm] = useState(false);
+  const [aFacultyId, setAFacultyId] = useState("");
+  const [aBatchId, setABatchId] = useState("");
+  const [aSubjectRole, setASubjectRole] = useState("Lead Instructor");
+  const [aHoursPerWeek, setAHoursPerWeek] = useState("10");
+  const [aStartDate, setAStartDate] = useState(new Date().toISOString().split("T")[0]);
+  const [aEndDate, setAEndDate] = useState("");
+  const [aStatus, setAStatus] = useState<"Active" | "Completed">("Active");
+  const [savingAssignment, setSavingAssignment] = useState(false);
+  const [filterAssignFaculty, setFilterAssignFaculty] = useState("all");
+  const [filterAssignBatch, setFilterAssignBatch] = useState("all");
+  const [filterAssignStatus, setFilterAssignStatus] = useState("all");
+  const [confirmDeleteAssignId, setConfirmDeleteAssignId] = useState<string | null>(null);
+
+  // --- PAYROLL STATE ---
+  const latestPayrollMonth = useMemo(() => {
+    const months = trainerPayrolls.map((p) => p.month).filter(Boolean).sort((a, b) => (a < b ? 1 : -1));
+    return months[0] || new Date().toISOString().slice(0, 7);
+  }, [trainerPayrolls]);
+
+  const [generateMonth, setGenerateMonth] = useState<string>(latestPayrollMonth);
+  const [filterPayrollMonth, setFilterPayrollMonth] = useState<string>("all");
+  const [filterPayrollTrainer, setFilterPayrollTrainer] = useState<string>("all");
+  const [filterPayrollStatus, setFilterPayrollStatus] = useState<string>("all");
+  const [generatingPayroll, setGeneratingPayroll] = useState(false);
+
+  // Edit Payroll Modal
+  const [editingPayroll, setEditingPayroll] = useState<TrainerPayroll | null>(null);
+  const [editBaseRupees, setEditBaseRupees] = useState("0");
+  const [editLectures, setEditLectures] = useState("0");
+  const [editRateRupees, setEditRateRupees] = useState("0");
+  const [editBonusRupees, setEditBonusRupees] = useState("0");
+  const [editDeductionsRupees, setEditDeductionsRupees] = useState("0");
+  const [editAdvanceRupees, setEditAdvanceRupees] = useState("0");
+  const [editRemarks, setEditRemarks] = useState("");
+  const [savingPayrollEdit, setSavingPayrollEdit] = useState(false);
+
+  // Mark Paid Modal
+  const [markingPaidPayroll, setMarkingPaidPayroll] = useState<TrainerPayroll | null>(null);
+  const [payDate, setPayDate] = useState(new Date().toISOString().split("T")[0]);
+  const [payMode, setPayMode] = useState<"UPI" | "Cash" | "Bank Transfer" | "Card" | "Cheque">("Bank Transfer");
+  const [payTxnRef, setPayTxnRef] = useState("");
+  const [payRemarks, setPayRemarks] = useState("");
+  const [savingMarkPaid, setSavingMarkPaid] = useState(false);
+
+  // Salary Slip & Trainer History Modals
+  const [slipPayroll, setSlipPayroll] = useState<TrainerPayroll | null>(null);
+  const [historyFacultyId, setHistoryFacultyId] = useState<string | null>(null);
+
+  const showNotice = (msg: string) => {
+    setBannerError("");
+    setBannerNotice(msg);
+    setTimeout(() => setBannerNotice(""), 5000);
+  };
+
+  const showError = (msg: string) => {
+    setBannerNotice("");
+    setBannerError(msg);
+  };
+
+  // --- WORKLOAD MAP PER TRAINER ---
+  const workloadByFaculty = useMemo(() => {
+    const map = new Map<string, { activeBatches: number; completedBatches: number; hoursPerWeek: number }>();
+    for (const f of facultyProfiles) {
+      map.set(f.id, { activeBatches: 0, completedBatches: 0, hoursPerWeek: 0 });
+    }
+    for (const a of trainerAssignments) {
+      const entry = map.get(a.facultyId) || { activeBatches: 0, completedBatches: 0, hoursPerWeek: 0 };
+      if (a.status === "Active") {
+        entry.activeBatches += 1;
+        entry.hoursPerWeek += Number(a.hoursPerWeek || 0);
+      } else {
+        entry.completedBatches += 1;
+      }
+      map.set(a.facultyId, entry);
+    }
+    return map;
+  }, [facultyProfiles, trainerAssignments]);
+
+  // --- PROFILE HANDLERS ---
+  const resetFacultyForm = () => {
+    setEditingFacultyId(null);
+    setFName("");
+    setFEmail("");
+    setFPhone("");
+    setFSpec("");
+    setFStatus("Active");
+    setFSalaryType("Fixed Monthly");
+    setFBaseSalaryRupees("40000");
+    setFRatePerLectureRupees("1500");
+    setFJoiningDate(new Date().toISOString().split("T")[0]);
+    setFBankUpi("");
+    setFNotes("");
+  };
+
+  const openEditFaculty = (fac: FacultyProfile) => {
+    setEditingFacultyId(fac.id);
+    setFName(fac.name);
+    setFEmail(fac.email);
+    setFPhone(fac.phone);
+    setFSpec(fac.specialization);
+    setFStatus(fac.status);
+    setFSalaryType(fac.salaryType);
+    setFBaseSalaryRupees(paiseToInputRupees(fac.baseSalary));
+    setFRatePerLectureRupees(paiseToInputRupees(fac.ratePerLecture));
+    setFJoiningDate(fac.joiningDate || new Date().toISOString().split("T")[0]);
+    setFBankUpi(fac.bankAccountOrUpi || "");
+    setFNotes(fac.notes || "");
+    setShowFacultyForm(true);
+  };
+
+  const handleSubmitFaculty = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canEdit) return;
+    setBannerError("");
+
+    if (!fName.trim() || !fEmail.trim() || !fPhone.trim() || !fSpec.trim()) {
+      showError("Name, email, phone, and specialization are required.");
+      return;
+    }
+
+    let basePaise = 0;
+    let ratePaise = 0;
+    try {
+      basePaise = fSalaryType === "Per Lecture" ? 0 : toPaise(fBaseSalaryRupees || "0");
+      ratePaise = fSalaryType === "Per Lecture" ? toPaise(fRatePerLectureRupees || "0") : 0;
+    } catch {
+      showError("Enter valid INR salary/rate values.");
+      return;
+    }
+
+    setSavingFaculty(true);
+    try {
+      const payload = {
+        name: fName.trim(),
+        email: fEmail.trim(),
+        phone: fPhone.trim(),
+        specialization: fSpec.trim(),
+        status: fStatus,
+        salaryType: fSalaryType,
+        baseSalary: basePaise,
+        ratePerLecture: ratePaise,
+        joiningDate: fJoiningDate || new Date().toISOString().split("T")[0],
+        bankAccountOrUpi: fBankUpi.trim(),
+        notes: fNotes.trim()
+      };
+
+      if (editingFacultyId) {
+        await onUpdateFaculty(editingFacultyId, payload);
+        showNotice(`Updated trainer profile for ${payload.name}.`);
+      } else {
+        await onCreateFaculty(payload);
+        showNotice(`Added trainer profile for ${payload.name}.`);
+      }
+      resetFacultyForm();
+      setShowFacultyForm(false);
+    } catch (err: any) {
+      showError(err?.message || "Failed to save faculty profile.");
+    } finally {
+      setSavingFaculty(false);
+    }
+  };
+
+  // --- ASSIGNMENT HANDLERS ---
+  const filteredAssignments = useMemo(() => {
+    return trainerAssignments.filter((a) => {
+      if (filterAssignFaculty !== "all" && a.facultyId !== filterAssignFaculty) return false;
+      if (filterAssignBatch !== "all" && a.batchId !== filterAssignBatch) return false;
+      if (filterAssignStatus !== "all" && a.status !== filterAssignStatus) return false;
+      return true;
+    });
+  }, [trainerAssignments, filterAssignFaculty, filterAssignBatch, filterAssignStatus]);
+
+  const handleSubmitAssignment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canEdit) return;
+    setBannerError("");
+
+    if (!aFacultyId || !aBatchId || !aSubjectRole.trim()) {
+      showError("Select a trainer, target batch, and subject role.");
+      return;
+    }
+    const batch = batches.find((b) => b.id === aBatchId);
+    const faculty = facultyProfiles.find((f) => f.id === aFacultyId);
+    if (!batch || !faculty) {
+      showError("Invalid trainer or batch selected.");
+      return;
+    }
+
+    setSavingAssignment(true);
+    try {
+      await onCreateAssignment({
+        facultyId: faculty.id,
+        facultyName: faculty.name,
+        batchId: batch.id,
+        batchName: batch.name,
+        courseId: batch.courseId,
+        subjectRole: aSubjectRole.trim(),
+        hoursPerWeek: aHoursPerWeek ? Math.max(0, Number(aHoursPerWeek)) : undefined,
+        startDate: aStartDate || new Date().toISOString().split("T")[0],
+        endDate: aEndDate || undefined,
+        status: aStatus
+      });
+      showNotice(`Assigned ${faculty.name} to ${batch.name}.`);
+      setShowAssignForm(false);
+      setAFacultyId("");
+      setABatchId("");
+      setASubjectRole("Lead Instructor");
+      setAHoursPerWeek("10");
+      setAEndDate("");
+    } catch (err: any) {
+      showError(err?.message || "Failed to create batch assignment.");
+    } finally {
+      setSavingAssignment(false);
+    }
+  };
+
+  // --- PAYROLL COMPUTATIONS & HANDLERS ---
+  const availablePayrollMonths = useMemo(() => {
+    return Array.from(
+      new Set([
+        ...trainerPayrolls.map((p) => p.month).filter(Boolean),
+        generateMonth,
+        new Date().toISOString().slice(0, 7)
+      ])
+    ).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
+  }, [trainerPayrolls, generateMonth]);
+
+  const filteredPayrolls = useMemo(() => {
+    return trainerPayrolls
+      .filter((p) => {
+        if (filterPayrollMonth !== "all" && p.month !== filterPayrollMonth) return false;
+        if (filterPayrollTrainer !== "all" && p.facultyId !== filterPayrollTrainer) return false;
+        if (filterPayrollStatus !== "all" && p.status !== filterPayrollStatus) return false;
+        return true;
+      })
+      .sort((a, b) => (a.month < b.month ? 1 : a.month > b.month ? -1 : 0));
+  }, [trainerPayrolls, filterPayrollMonth, filterPayrollTrainer, filterPayrollStatus]);
+
+  const payrollSummaryKpis = useMemo(() => {
+    let totalPayable = 0;
+    let totalPaid = 0;
+    let totalPending = 0;
+    for (const p of filteredPayrolls) {
+      totalPayable = addPaise(totalPayable, p.netPayable);
+      if (p.status === "Paid") {
+        totalPaid = addPaise(totalPaid, p.netPayable);
+      } else {
+        totalPending = addPaise(totalPending, p.netPayable);
+      }
+    }
+    return { totalPayable, totalPaid, totalPending };
+  }, [filteredPayrolls]);
+
+  const handleGeneratePayrollClick = async () => {
+    if (!canEdit) return;
+    if (!/^\d{4}-\d{2}$/.test(generateMonth)) {
+      showError("Select a valid payroll month (YYYY-MM).");
+      return;
+    }
+    setGeneratingPayroll(true);
+    try {
+      const res = await onGeneratePayroll(generateMonth);
+      setFilterPayrollMonth(generateMonth);
+      if (res.createdCount > 0) {
+        showNotice(
+          `Generated ${res.createdCount} payroll item(s) for ${generateMonth}${
+            res.skippedCount > 0 ? ` (${res.skippedCount} existing skipped)` : ""
+          }.`
+        );
+      } else {
+        showNotice(
+          `All active trainers already have payroll records for ${generateMonth} (${res.skippedCount} checked).`
+        );
+      }
+    } catch (err: any) {
+      showError(err?.message || "Failed to generate payroll.");
+    } finally {
+      setGeneratingPayroll(false);
+    }
+  };
+
+  const openEditPayroll = (p: TrainerPayroll) => {
+    setEditingPayroll(p);
+    setEditBaseRupees(paiseToInputRupees(p.baseAmount));
+    setEditLectures(String(p.lecturesTaken || 0));
+    setEditRateRupees(paiseToInputRupees(p.ratePerLecture));
+    setEditBonusRupees(paiseToInputRupees(p.bonus));
+    setEditDeductionsRupees(paiseToInputRupees(p.deductions));
+    setEditAdvanceRupees(paiseToInputRupees(p.advanceAdjusted));
+    setEditRemarks(p.remarks || "");
+  };
+
+  const editPreviewNetPaise = useMemo(() => {
+    if (!editingPayroll) return 0;
+    try {
+      return computePayrollNetPayablePaise({
+        salaryType: editingPayroll.salaryType,
+        baseAmount: toPaise(editBaseRupees || "0"),
+        lecturesTaken: Number(editLectures || 0),
+        ratePerLecture: toPaise(editRateRupees || "0"),
+        bonus: toPaise(editBonusRupees || "0"),
+        deductions: toPaise(editDeductionsRupees || "0"),
+        advanceAdjusted: toPaise(editAdvanceRupees || "0")
+      });
+    } catch {
+      return 0;
+    }
+  }, [
+    editingPayroll,
+    editBaseRupees,
+    editLectures,
+    editRateRupees,
+    editBonusRupees,
+    editDeductionsRupees,
+    editAdvanceRupees
+  ]);
+
+  const handleSavePayrollEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canEdit || !editingPayroll) return;
+    setSavingPayrollEdit(true);
+    try {
+      await onUpdatePayroll(editingPayroll, {
+        baseAmount: toPaise(editBaseRupees || "0"),
+        lecturesTaken: Math.max(0, Math.round(Number(editLectures || 0))),
+        ratePerLecture: toPaise(editRateRupees || "0"),
+        bonus: toPaise(editBonusRupees || "0"),
+        deductions: toPaise(editDeductionsRupees || "0"),
+        advanceAdjusted: toPaise(editAdvanceRupees || "0"),
+        remarks: editRemarks.trim()
+      });
+      showNotice(`Updated ${editingPayroll.month} payroll calculations.`);
+      setEditingPayroll(null);
+    } catch (err: any) {
+      showError(err?.message || "Failed to update payroll item.");
+    } finally {
+      setSavingPayrollEdit(false);
+    }
+  };
+
+  const openMarkPaidModal = (p: TrainerPayroll) => {
+    setMarkingPaidPayroll(p);
+    setPayDate(p.paymentDate || new Date().toISOString().split("T")[0]);
+    setPayMode(p.paymentMode || "Bank Transfer");
+    setPayTxnRef(p.transactionRef || "");
+    setPayRemarks(p.remarks || "");
+  };
+
+  const handleConfirmMarkPaid = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canEdit || !markingPaidPayroll) return;
+    const fac = facultyProfiles.find((f) => f.id === markingPaidPayroll.facultyId);
+    const resolvedName = fac?.name || markingPaidPayroll.facultyName || "Faculty Member";
+    setSavingMarkPaid(true);
+    try {
+      const res = await onMarkPayrollPaid(markingPaidPayroll, resolvedName, {
+        paymentDate: payDate,
+        paymentMode: payMode,
+        transactionRef: payTxnRef.trim(),
+        remarks: payRemarks.trim()
+      });
+      showNotice(
+        res.expenseCreated
+          ? `Marked ${markingPaidPayroll.month} payroll Paid for ${resolvedName} and posted Expense under "Trainer Salaries".`
+          : `Updated payment info for ${resolvedName} (linked Expense ${res.linkedExpenseId} preserved).`
+      );
+      setMarkingPaidPayroll(null);
+    } catch (err: any) {
+      showError(err?.message || "Failed to mark payroll as paid.");
+    } finally {
+      setSavingMarkPaid(false);
+    }
+  };
+
+  const handleDownloadSlipHtml = (payroll: TrainerPayroll) => {
+    const fac = facultyProfiles.find((f) => f.id === payroll.facultyId);
+    const trainerName = fac?.name || payroll.facultyName || "Trainer";
+    const grossBase =
+      payroll.salaryType === "Per Lecture"
+        ? Math.max(0, payroll.lecturesTaken) * safePaise(payroll.ratePerLecture)
+        : safePaise(payroll.baseAmount);
+    const instName = settings?.instituteName || "BugSpotter ERP";
+    const html = `<!doctype html>
+<html><head><meta charset="utf-8"><title>Salary Slip - ${trainerName} (${payroll.month})</title>
+<style>
+  body { font-family: Inter, Arial, sans-serif; color: #1E1B4B; margin: 32px; }
+  .box { max-width: 720px; margin: 0 auto; border: 1px solid #E5E3F5; border-radius: 12px; padding: 28px; }
+  .head { display: flex; justify-content: space-between; border-bottom: 1px solid #E5E3F5; padding-bottom: 16px; margin-bottom: 18px; }
+  h1 { margin: 0; font-size: 20px; color: #3730A3; }
+  .meta { font-size: 12px; color: #6B7280; margin-top: 4px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 13px; }
+  th, td { border-bottom: 1px solid #E5E3F5; padding: 9px 6px; text-align: left; }
+  .right { text-align: right; font-family: monospace; }
+  .total { font-size: 16px; font-weight: 700; color: #3730A3; background: #F8F7FF; }
+</style></head><body>
+<div class="box">
+  <div class="head">
+    <div><h1>${instName}</h1><div class="meta">${settings?.address || ""}</div></div>
+    <div style="text-align:right"><strong>TRAINER SALARY SLIP</strong><div class="meta">Period: ${payroll.month}<br/>Status: ${payroll.status}</div></div>
+  </div>
+  <p><strong>Trainer:</strong> ${trainerName} &nbsp;|&nbsp; <strong>Specialization:</strong> ${fac?.specialization || "Faculty"}<br/>
+  <strong>Salary Structure:</strong> ${payroll.salaryType} &nbsp;|&nbsp; <strong>Bank / UPI:</strong> ${fac?.bankAccountOrUpi || "On File"}</p>
+  <table>
+    <tr><th>Earnings &amp; Adjustments</th><th class="right">Amount (INR)</th></tr>
+    <tr><td>${payroll.salaryType === "Per Lecture" ? `Lecture Compensation (${payroll.lecturesTaken} lectures @ ${formatINRFromPaise(payroll.ratePerLecture)})` : `Base Compensation (${payroll.salaryType})`}</td><td class="right">${formatINRFromPaise(grossBase)}</td></tr>
+    <tr><td>Performance / Cohort Bonus</td><td class="right">+ ${formatINRFromPaise(payroll.bonus)}</td></tr>
+    <tr><td>Deductions</td><td class="right">- ${formatINRFromPaise(payroll.deductions)}</td></tr>
+    <tr><td>Advance Adjusted</td><td class="right">- ${formatINRFromPaise(payroll.advanceAdjusted)}</td></tr>
+    <tr class="total"><td>Net Payable</td><td class="right">${formatINRFromPaise(payroll.netPayable)}</td></tr>
+  </table>
+  <p class="meta" style="margin-top:18px;">Payment Date: ${payroll.paymentDate || "Pending"} &middot; Mode: ${payroll.paymentMode || "—"} &middot; Ref: ${payroll.transactionRef || "—"}<br/>Remarks: ${payroll.remarks || "Standard monthly faculty disbursement."}</p>
+</div></body></html>`;
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `salary-slip-${trainerName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${payroll.month}.html`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const historyFaculty = facultyProfiles.find((f) => f.id === historyFacultyId) || null;
+  const historyPayrolls = useMemo(
+    () =>
+      trainerPayrolls
+        .filter((p) => p.facultyId === historyFacultyId)
+        .sort((a, b) => (a.month < b.month ? 1 : a.month > b.month ? -1 : 0)),
+    [trainerPayrolls, historyFacultyId]
+  );
+
+  return (
+    <div id="faculty-management-panel" className="space-y-6">
+      {/* Header + 3 Internal Tabs */}
+      <div className="erp-card p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 bg-[var(--erp-primary-soft)] text-erp-primary rounded-[12px]">
+              <Briefcase className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-base font-bold text-erp-ink">
+                Faculty Management, Batch Workload &amp; Payroll
+              </h3>
+              <p className="text-xs text-erp-muted">
+                Manage trainer profiles, many-to-many batch assignments, monthly payroll, and automatic salary expenses.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex bg-[var(--erp-bg-subtle)] border border-erp-border p-1 rounded-[10px] shrink-0">
+            <button
+              type="button"
+              onClick={() => setInnerTab("profile")}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-[8px] transition-all whitespace-nowrap ${
+                innerTab === "profile"
+                  ? "erp-sidebar-active"
+                  : "text-erp-muted hover:text-erp-ink"
+              }`}
+            >
+              Profile ({facultyProfiles.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setInnerTab("assignments")}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-[8px] transition-all whitespace-nowrap ${
+                innerTab === "assignments"
+                  ? "erp-sidebar-active"
+                  : "text-erp-muted hover:text-erp-ink"
+              }`}
+            >
+              Batch Assignments ({trainerAssignments.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setInnerTab("payroll")}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-[8px] transition-all whitespace-nowrap ${
+                innerTab === "payroll"
+                  ? "erp-sidebar-active"
+                  : "text-erp-muted hover:text-erp-ink"
+              }`}
+            >
+              Payroll ({trainerPayrolls.length})
+            </button>
+          </div>
+        </div>
+
+        {bannerError && (
+          <div className="bg-[var(--erp-danger-soft)] border border-[var(--erp-danger-border)] text-[var(--erp-danger-ink)] px-3.5 py-2.5 rounded-[10px] text-xs font-semibold flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{bannerError}</span>
+          </div>
+        )}
+
+        {bannerNotice && (
+          <div className="bg-[var(--erp-success-soft)] border border-[var(--erp-success-border)] text-[var(--erp-success-ink)] px-3.5 py-2.5 rounded-[10px] text-xs font-semibold flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{bannerNotice}</span>
+          </div>
+        )}
+      </div>
+
+      {/* ================= TAB 1: PROFILE ================= */}
+      {innerTab === "profile" && (
+        <div className="space-y-5">
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 erp-card p-5">
+            <div>
+              <h4 className="text-sm font-bold text-erp-ink">Faculty Directory &amp; Compensation Models</h4>
+              <p className="text-xs text-erp-muted">
+                Active trainers, specialization tracks, salary types, and live batch workload.
+              </p>
+            </div>
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (showFacultyForm && !editingFacultyId) {
+                    setShowFacultyForm(false);
+                  } else {
+                    resetFacultyForm();
+                    setShowFacultyForm(true);
+                  }
+                }}
+                className="erp-btn-primary px-4 py-2 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-4 h-4" /> Add Trainer Profile
+              </button>
+            )}
+          </div>
+
+          {showFacultyForm && canEdit && (
+            <form onSubmit={handleSubmitFaculty} className="erp-card p-6 space-y-4">
+              <div className="flex justify-between items-center border-b border-erp-border pb-2.5">
+                <h4 className="text-sm font-bold text-erp-primary">
+                  {editingFacultyId ? "Edit Trainer Profile" : "Register New Faculty Trainer"}
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetFacultyForm();
+                    setShowFacultyForm(false);
+                  }}
+                  className="text-xs text-erp-muted hover:text-erp-ink font-semibold"
+                >
+                  Cancel
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase">Full Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={fName}
+                    onChange={(e) => setFName(e.target.value)}
+                    placeholder="e.g. Nisha Patel"
+                    className="erp-input w-full px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase">Email *</label>
+                  <input
+                    type="email"
+                    required
+                    value={fEmail}
+                    onChange={(e) => setFEmail(e.target.value)}
+                    placeholder="trainer@bugspotter.in"
+                    className="erp-input w-full px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase">Phone *</label>
+                  <input
+                    type="text"
+                    required
+                    value={fPhone}
+                    onChange={(e) => setFPhone(e.target.value)}
+                    placeholder="+91 98220 11223"
+                    className="erp-input w-full px-3 py-2 text-sm font-mono"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase">Specialization *</label>
+                  <input
+                    type="text"
+                    required
+                    value={fSpec}
+                    onChange={(e) => setFSpec(e.target.value)}
+                    placeholder="e.g. MERN Stack & Cloud"
+                    className="erp-input w-full px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase">Joining Date</label>
+                  <input
+                    type="date"
+                    value={fJoiningDate}
+                    onChange={(e) => setFJoiningDate(e.target.value)}
+                    className="erp-input w-full px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase">Status</label>
+                  <select
+                    value={fStatus}
+                    onChange={(e) => setFStatus(e.target.value as "Active" | "Inactive")}
+                    className="erp-input w-full px-3 py-2 text-sm"
+                  >
+                    <option value="Active">Active</option>
+                    <option value="Inactive">Inactive</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase">Salary Type *</label>
+                  <select
+                    value={fSalaryType}
+                    onChange={(e) => setFSalaryType(e.target.value as SalaryType)}
+                    className="erp-input w-full px-3 py-2 text-sm"
+                  >
+                    {SALARY_TYPES.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {fSalaryType !== "Per Lecture" ? (
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-erp-muted uppercase">
+                      {fSalaryType === "Per Batch" ? "Rate Per Batch (INR)" : "Fixed Monthly Salary (INR)"}
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={fBaseSalaryRupees}
+                      onChange={(e) => setFBaseSalaryRupees(e.target.value)}
+                      className="erp-input w-full px-3 py-2 text-sm font-mono tabular-nums"
+                    />
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-erp-muted uppercase">
+                      Rate Per Lecture (INR)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={fRatePerLectureRupees}
+                      onChange={(e) => setFRatePerLectureRupees(e.target.value)}
+                      className="erp-input w-full px-3 py-2 text-sm font-mono tabular-nums"
+                    />
+                  </div>
+                )}
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase">Bank A/C or UPI ID</label>
+                  <input
+                    type="text"
+                    value={fBankUpi}
+                    onChange={(e) => setFBankUpi(e.target.value)}
+                    placeholder="e.g. trainer@okicici"
+                    className="erp-input w-full px-3 py-2 text-sm font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-erp-muted uppercase">Notes</label>
+                <input
+                  type="text"
+                  maxLength={500}
+                  value={fNotes}
+                  onChange={(e) => setFNotes(e.target.value)}
+                  placeholder="Optional mentor notes or contract details..."
+                  className="erp-input w-full px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="submit"
+                  disabled={savingFaculty}
+                  className="erp-btn-primary px-5 py-2 text-xs font-semibold disabled:opacity-50"
+                >
+                  {savingFaculty
+                    ? "Saving..."
+                    : editingFacultyId
+                    ? "Save Profile Changes"
+                    : "Create Trainer Profile"}
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div className="erp-table-wrap overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="erp-table-head text-[10px] uppercase tracking-wider font-bold">
+                  <th className="p-3.5">Trainer &amp; Contact</th>
+                  <th className="p-3.5">Specialization</th>
+                  <th className="p-3.5">Salary Model</th>
+                  <th className="p-3.5 text-center">Active Workload</th>
+                  <th className="p-3.5 text-center">Status</th>
+                  <th className="p-3.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {facultyProfiles.length > 0 ? (
+                  facultyProfiles.map((fac) => {
+                    const wl = workloadByFaculty.get(fac.id) || {
+                      activeBatches: 0,
+                      completedBatches: 0,
+                      hoursPerWeek: 0
+                    };
+                    return (
+                      <tr key={fac.id} className="erp-table-row text-erp-ink">
+                        <td className="p-3.5">
+                          <div className="font-bold text-erp-ink text-sm">{fac.name}</div>
+                          <div className="text-erp-muted text-[11px]">{fac.email}</div>
+                          <div className="text-erp-muted text-[11px] font-mono tabular-nums">
+                            {fac.phone} &middot; Joined {fac.joiningDate}
+                          </div>
+                        </td>
+                        <td className="p-3.5">
+                          <div className="font-semibold text-erp-ink">{fac.specialization}</div>
+                          {fac.bankAccountOrUpi && (
+                            <div className="text-[10px] font-mono text-erp-muted mt-0.5">
+                              UPI/Bank: {fac.bankAccountOrUpi}
+                            </div>
+                          )}
+                        </td>
+                        <td className="p-3.5">
+                          <span className="inline-block px-2 py-0.5 rounded-md text-[10px] font-bold bg-[var(--erp-primary-soft)] text-erp-primary border border-[var(--erp-primary-soft-border)]">
+                            {fac.salaryType}
+                          </span>
+                          <div className="font-mono font-bold text-erp-ink mt-1 tabular-nums">
+                            {fac.salaryType === "Per Lecture"
+                              ? `${formatINRFromPaise(fac.ratePerLecture)} / lecture`
+                              : fac.salaryType === "Per Batch"
+                              ? `${formatINRFromPaise(fac.baseSalary)} / batch`
+                              : `${formatINRFromPaise(fac.baseSalary)} / month`}
+                          </div>
+                        </td>
+                        <td className="p-3.5 text-center">
+                          <div className="font-mono font-bold text-erp-ink tabular-nums">
+                            {wl.activeBatches} active batch{wl.activeBatches === 1 ? "" : "es"}
+                          </div>
+                          <div className="text-[10px] text-erp-muted font-mono tabular-nums">
+                            {wl.hoursPerWeek} hrs/week
+                          </div>
+                        </td>
+                        <td className="p-3.5 text-center">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-bold uppercase border ${
+                              fac.status === "Active"
+                                ? "bg-[var(--erp-success-soft)] text-[var(--erp-success-ink)] border-[var(--erp-success-border)]"
+                                : "bg-[var(--erp-bg-subtle)] text-erp-muted border-erp-border"
+                            }`}
+                          >
+                            {fac.status}
+                          </span>
+                        </td>
+                        <td className="p-3.5 text-right whitespace-nowrap space-x-1">
+                          <button
+                            type="button"
+                            onClick={() => setHistoryFacultyId(fac.id)}
+                            className="erp-btn px-2 py-1 text-erp-muted hover:text-erp-primary hover:bg-[var(--erp-bg-hover)] inline-flex items-center gap-1 text-xs font-medium"
+                          >
+                            <History className="w-3.5 h-3.5" /> Salary History
+                          </button>
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={() => openEditFaculty(fac)}
+                              className="erp-btn px-2 py-1 text-erp-muted hover:text-erp-primary hover:bg-[var(--erp-bg-hover)] inline-flex items-center gap-1 text-xs font-medium"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" /> Edit
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                ) : (
+                  <tr>
+                    <td colSpan={6} className="p-8 text-center text-erp-muted">
+                      No faculty profiles created yet.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* ================= TAB 2: BATCH ASSIGNMENTS ================= */}
+      {innerTab === "assignments" && (
+        <div className="space-y-5">
+          {/* Workload Overview Strip */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="erp-kpi-card p-4">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-erp-muted">
+                Active Trainers Assigned
+              </div>
+              <div className="text-xl font-bold font-mono tabular-nums text-erp-ink mt-1">
+                {new Set(trainerAssignments.filter((a) => a.status === "Active").map((a) => a.facultyId)).size} /{" "}
+                {facultyProfiles.filter((f) => f.status === "Active").length}
+              </div>
+            </div>
+            <div className="erp-kpi-card p-4">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-erp-muted">
+                Active Batch Assignments
+              </div>
+              <div className="text-xl font-bold font-mono tabular-nums text-erp-primary mt-1">
+                {trainerAssignments.filter((a) => a.status === "Active").length}
+              </div>
+            </div>
+            <div className="erp-kpi-card p-4">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-erp-muted">
+                Scheduled Weekly Teaching Hours
+              </div>
+              <div className="text-xl font-bold font-mono tabular-nums text-[var(--erp-success-ink)] mt-1">
+                {trainerAssignments
+                  .filter((a) => a.status === "Active")
+                  .reduce((sum, a) => sum + Number(a.hoursPerWeek || 0), 0)}{" "}
+                hrs/wk
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 erp-card p-5">
+            <div>
+              <h4 className="text-sm font-bold text-erp-ink">Trainer &harr; Batch Mapping (Many-to-Many)</h4>
+              <p className="text-xs text-erp-muted">
+                Assign multiple trainers per batch (Lead, Lab Mentor, Reviewer) or multiple batches to one trainer.
+              </p>
+            </div>
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => setShowAssignForm((prev) => !prev)}
+                className="erp-btn-primary px-4 py-2 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <Link2 className="w-4 h-4" /> Assign Trainer to Batch
+              </button>
+            )}
+          </div>
+
+          {showAssignForm && canEdit && (
+            <form onSubmit={handleSubmitAssignment} className="erp-card p-6 space-y-4">
+              <h4 className="text-sm font-bold text-erp-primary border-b border-erp-border pb-2">
+                New Trainer-Batch Assignment
+              </h4>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase">Trainer *</label>
+                  <select
+                    required
+                    value={aFacultyId}
+                    onChange={(e) => setAFacultyId(e.target.value)}
+                    className="erp-input w-full px-3 py-2 text-sm"
+                  >
+                    <option value="">-- Choose Trainer --</option>
+                    {facultyProfiles
+                      .filter((f) => f.status === "Active")
+                      .map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.name} ({f.specialization})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase">Target Batch *</label>
+                  <select
+                    required
+                    value={aBatchId}
+                    onChange={(e) => setABatchId(e.target.value)}
+                    className="erp-input w-full px-3 py-2 text-sm"
+                  >
+                    <option value="">-- Choose Batch --</option>
+                    {batches.map((b) => {
+                      const c = courses.find((cr) => cr.id === b.courseId);
+                      return (
+                        <option key={b.id} value={b.id}>
+                          {b.name} ({c?.code || "Course"})
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase">Subject / Role *</label>
+                  <input
+                    type="text"
+                    required
+                    value={aSubjectRole}
+                    onChange={(e) => setASubjectRole(e.target.value)}
+                    placeholder="e.g. Lead Instructor / Lab Mentor"
+                    className="erp-input w-full px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase">Hours / Week</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={168}
+                    value={aHoursPerWeek}
+                    onChange={(e) => setAHoursPerWeek(e.target.value)}
+                    className="erp-input w-full px-3 py-2 text-sm font-mono tabular-nums"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase">Start Date *</label>
+                  <input
+                    type="date"
+                    required
+                    value={aStartDate}
+                    onChange={(e) => setAStartDate(e.target.value)}
+                    className="erp-input w-full px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase">End Date (Optional)</label>
+                  <input
+                    type="date"
+                    value={aEndDate}
+                    onChange={(e) => setAEndDate(e.target.value)}
+                    className="erp-input w-full px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAssignForm(false)}
+                  className="erp-btn-secondary px-4 py-2 text-xs font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingAssignment}
+                  className="erp-btn-primary px-5 py-2 text-xs font-semibold disabled:opacity-50"
+                >
+                  {savingAssignment ? "Assigning..." : "Save Batch Assignment"}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Assignment Filters */}
+          <div className="erp-subcard grid grid-cols-1 md:grid-cols-3 gap-3 p-3.5">
+            <select
+              value={filterAssignFaculty}
+              onChange={(e) => setFilterAssignFaculty(e.target.value)}
+              className="erp-input px-3 py-2 text-xs"
+            >
+              <option value="all">👤 All Trainers</option>
+              {facultyProfiles.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </select>
+            <select
+              value={filterAssignBatch}
+              onChange={(e) => setFilterAssignBatch(e.target.value)}
+              className="erp-input px-3 py-2 text-xs"
+            >
+              <option value="all">👥 All Batches</option>
+              {batches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+            <select
+              value={filterAssignStatus}
+              onChange={(e) => setFilterAssignStatus(e.target.value)}
+              className="erp-input px-3 py-2 text-xs"
+            >
+              <option value="all">🚦 All Assignment Statuses</option>
+              <option value="Active">Active</option>
+              <option value="Completed">Completed</option>
+            </select>
+          </div>
+
+          <div className="erp-table-wrap overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="erp-table-head text-[10px] uppercase tracking-wider font-bold">
+                  <th className="p-3.5">Trainer</th>
+                  <th className="p-3.5">Batch &amp; Course</th>
+                  <th className="p-3.5">Subject / Role</th>
+                  <th className="p-3.5 text-center">Weekly Load</th>
+                  <th className="p-3.5">Timeline</th>
+                  <th className="p-3.5 text-center">Status</th>
+                  {canEdit && <th className="p-3.5 text-right">Actions</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {filteredAssignments.length > 0 ? (
+                  filteredAssignments.map((asg) => {
+                    const fac = facultyProfiles.find((f) => f.id === asg.facultyId);
+                    const batch = batches.find((b) => b.id === asg.batchId);
+                    const course = courses.find((c) => c.id === asg.courseId);
+                    return (
+                      <tr key={asg.id} className="erp-table-row text-erp-ink">
+                        <td className="p-3.5 font-bold text-erp-ink">{fac?.name || asg.facultyId}</td>
+                        <td className="p-3.5">
+                          <div className="font-semibold text-erp-ink">{batch?.name || asg.batchId}</div>
+                          <div className="text-[10px] font-mono text-erp-primary">
+                            {course ? `${course.code} · ${course.name}` : asg.courseId}
+                          </div>
+                        </td>
+                        <td className="p-3.5">{asg.subjectRole}</td>
+                        <td className="p-3.5 text-center font-mono tabular-nums">
+                          {asg.hoursPerWeek !== undefined ? `${asg.hoursPerWeek} hrs/wk` : "—"}
+                        </td>
+                        <td className="p-3.5 font-mono text-[11px] text-erp-muted">
+                          {asg.startDate} {asg.endDate ? `→ ${asg.endDate}` : "→ Ongoing"}
+                        </td>
+                        <td className="p-3.5 text-center">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-bold uppercase border ${
+                              asg.status === "Active"
+                                ? "bg-[var(--erp-primary-soft)] text-erp-primary border-[var(--erp-primary-soft-border)]"
+                                : "bg-[var(--erp-success-soft)] text-[var(--erp-success-ink)] border-[var(--erp-success-border)]"
+                            }`}
+                          >
+                            {asg.status}
+                          </span>
+                        </td>
+                        {canEdit && (
+                          <td className="p-3.5 text-right whitespace-nowrap space-x-1.5">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const nextStatus = asg.status === "Active" ? "Completed" : "Active";
+                                await onUpdateAssignment(asg.id, { status: nextStatus });
+                                showNotice(`Marked assignment as ${nextStatus}.`);
+                              }}
+                              className="erp-btn px-2 py-1 text-[11px] font-semibold bg-[var(--erp-bg-subtle)] hover:bg-[var(--erp-bg-hover)] border border-erp-border text-erp-ink"
+                            >
+                              {asg.status === "Active" ? "Mark Completed" : "Reactivate"}
+                            </button>
+
+                            {confirmDeleteAssignId === asg.id ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] bg-[var(--erp-danger-soft)] border border-[var(--erp-danger-border)] px-2 py-0.5 rounded-md">
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await onDeleteAssignment(
+                                      asg.id,
+                                      `${fac?.name || asg.facultyId} @ ${batch?.name || asg.batchId}`
+                                    );
+                                    setConfirmDeleteAssignId(null);
+                                  }}
+                                  className="text-[var(--erp-danger-ink)] font-bold underline"
+                                >
+                                  Remove
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteAssignId(null)}
+                                  className="text-erp-muted underline"
+                                >
+                                  No
+                                </button>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteAssignId(asg.id)}
+                                className="erp-btn p-1.5 text-erp-muted hover:text-[var(--erp-danger-ink)] hover:bg-[var(--erp-danger-soft)] inline-flex"
+                                title="Remove Assignment"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })
+                ) : (
+                  <tr>
+                    <td colSpan={canEdit ? 7 : 6} className="p-8 text-center text-erp-muted">
+                      No batch assignments match your current filters.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* ================= TAB 3: PAYROLL ================= */}
+      {innerTab === "payroll" && (
+        <div className="space-y-5">
+          {/* KPI Summary Strip */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="erp-kpi-card p-4">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-erp-muted">
+                Total Net Payable (Filtered)
+              </div>
+              <div className="text-xl font-bold font-mono tabular-nums text-erp-ink mt-1">
+                {formatINRFromPaise(payrollSummaryKpis.totalPayable)}
+              </div>
+            </div>
+            <div className="erp-kpi-card p-4">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-erp-muted">
+                Disbursed / Paid
+              </div>
+              <div className="text-xl font-bold font-mono tabular-nums text-[var(--erp-success-ink)] mt-1">
+                {formatINRFromPaise(payrollSummaryKpis.totalPaid)}
+              </div>
+            </div>
+            <div className="erp-kpi-card p-4">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-erp-muted">
+                Pending Payout
+              </div>
+              <div className="text-xl font-bold font-mono tabular-nums text-[var(--erp-warning-ink)] mt-1">
+                {formatINRFromPaise(payrollSummaryKpis.totalPending)}
+              </div>
+            </div>
+          </div>
+
+          {/* Generate Payroll & Filter Controls */}
+          <div className="erp-card p-5 space-y-4">
+            <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 border-b border-erp-border pb-4">
+              <div>
+                <h4 className="text-sm font-bold text-erp-ink">Monthly Faculty Payroll Desk</h4>
+                <p className="text-xs text-erp-muted">
+                  Generate monthly payroll for active trainers, adjust lectures/bonuses, mark paid, and sync to Expenses.
+                </p>
+              </div>
+
+              {canEdit && (
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <input
+                    type="month"
+                    value={generateMonth}
+                    onChange={(e) => setGenerateMonth(e.target.value)}
+                    className="erp-input px-3 py-2 text-xs font-mono"
+                  />
+                  <button
+                    type="button"
+                    disabled={generatingPayroll}
+                    onClick={handleGeneratePayrollClick}
+                    className="erp-btn-primary px-4 py-2 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
+                  >
+                    <DollarSign className="w-4 h-4" />
+                    <span>{generatingPayroll ? "Generating..." : "Generate Payroll"}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <select
+                value={filterPayrollMonth}
+                onChange={(e) => setFilterPayrollMonth(e.target.value)}
+                className="erp-input px-3 py-2 text-xs font-mono"
+              >
+                <option value="all">📅 All Payroll Months</option>
+                {availablePayrollMonths.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={filterPayrollTrainer}
+                onChange={(e) => setFilterPayrollTrainer(e.target.value)}
+                className="erp-input px-3 py-2 text-xs"
+              >
+                <option value="all">👤 All Trainers</option>
+                {facultyProfiles.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={filterPayrollStatus}
+                onChange={(e) => setFilterPayrollStatus(e.target.value)}
+                className="erp-input px-3 py-2 text-xs"
+              >
+                <option value="all">🚦 All Statuses</option>
+                <option value="Pending">Pending</option>
+                <option value="Paid">Paid</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Payroll Table */}
+          <div className="erp-table-wrap overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="erp-table-head text-[10px] uppercase tracking-wider font-bold">
+                  <th className="p-3.5">Trainer &amp; Month</th>
+                  <th className="p-3.5">Base / Lectures</th>
+                  <th className="p-3.5 text-right">Bonus</th>
+                  <th className="p-3.5 text-right">Deductions &amp; Adv</th>
+                  <th className="p-3.5 text-right">Net Payable</th>
+                  <th className="p-3.5 text-center">Status</th>
+                  <th className="p-3.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredPayrolls.length > 0 ? (
+                  filteredPayrolls.map((p) => {
+                    const fac = facultyProfiles.find((f) => f.id === p.facultyId);
+                    const trainerName = fac?.name || p.facultyName || p.facultyId;
+                    const dedTotal = addPaise(p.deductions, p.advanceAdjusted);
+                    return (
+                      <tr key={p.id} className="erp-table-row text-erp-ink">
+                        <td className="p-3.5">
+                          <div className="font-bold text-erp-ink text-sm">{trainerName}</div>
+                          <div className="flex items-center gap-1.5 mt-0.5">
+                            <span className="font-mono text-[11px] font-bold text-erp-primary">{p.month}</span>
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--erp-bg-subtle)] border border-erp-border text-erp-muted">
+                              {p.salaryType}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="p-3.5 font-mono tabular-nums">
+                          {p.salaryType === "Per Lecture" ? (
+                            <div>
+                              <div className="font-semibold">
+                                {p.lecturesTaken} lec &times; {formatINRFromPaise(p.ratePerLecture)}
+                              </div>
+                              <div className="text-[10px] text-erp-muted">
+                                = {formatINRFromPaise(p.lecturesTaken * safePaise(p.ratePerLecture))}
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="font-semibold">{formatINRFromPaise(p.baseAmount)}</div>
+                          )}
+                        </td>
+                        <td className="p-3.5 text-right font-mono tabular-nums text-[var(--erp-success-ink)]">
+                          +{formatINRFromPaise(p.bonus)}
+                        </td>
+                        <td className="p-3.5 text-right font-mono tabular-nums text-[var(--erp-danger-ink)]">
+                          -{formatINRFromPaise(dedTotal)}
+                        </td>
+                        <td className="p-3.5 text-right font-mono tabular-nums font-extrabold text-sm text-erp-ink">
+                          {formatINRFromPaise(p.netPayable)}
+                        </td>
+                        <td className="p-3.5 text-center">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-bold uppercase border ${
+                              p.status === "Paid"
+                                ? "bg-[var(--erp-success-soft)] text-[var(--erp-success-ink)] border-[var(--erp-success-border)]"
+                                : "bg-[var(--erp-warning-soft)] text-[var(--erp-warning-ink)] border-[var(--erp-warning-border)]"
+                            }`}
+                          >
+                            {p.status}
+                          </span>
+                          {p.status === "Paid" && p.paymentDate && (
+                            <div className="text-[10px] font-mono text-erp-muted mt-0.5">
+                              {p.paymentDate} &middot; {p.paymentMode}
+                            </div>
+                          )}
+                        </td>
+                        <td className="p-3.5 text-right whitespace-nowrap space-x-1">
+                          {canEdit && p.status === "Pending" && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => openEditPayroll(p)}
+                                className="erp-btn px-2 py-1 text-erp-muted hover:text-erp-primary hover:bg-[var(--erp-bg-hover)] inline-flex items-center gap-1 text-xs font-medium"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" /> Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openMarkPaidModal(p)}
+                                className="erp-btn px-2.5 py-1 bg-[var(--erp-success-soft)] text-[var(--erp-success-ink)] border border-[var(--erp-success-border)] rounded-[8px] text-[11px] font-bold hover:opacity-90 inline-flex items-center gap-1"
+                              >
+                                <CreditCard className="w-3.5 h-3.5" /> Mark Paid
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setSlipPayroll(p)}
+                            className="erp-btn px-2 py-1 text-erp-muted hover:text-erp-primary hover:bg-[var(--erp-bg-hover)] inline-flex items-center gap-1 text-xs font-medium"
+                          >
+                            <FileText className="w-3.5 h-3.5" /> Slip
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                ) : (
+                  <tr>
+                    <td colSpan={7} className="p-8 text-center text-erp-muted">
+                      No payroll records found. Choose a month and click Generate Payroll to begin.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: EDIT PAYROLL */}
+      {editingPayroll && (
+        <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <form onSubmit={handleSavePayrollEdit} className="erp-card w-full max-w-lg p-6 space-y-4">
+            <div className="flex justify-between items-center border-b border-erp-border pb-3">
+              <div>
+                <h4 className="text-base font-bold text-erp-ink">
+                  Edit Payroll &middot; {editingPayroll.facultyName || editingPayroll.facultyId}
+                </h4>
+                <p className="text-xs text-erp-muted font-mono">
+                  Month: {editingPayroll.month} ({editingPayroll.salaryType})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingPayroll(null)}
+                className="text-erp-muted hover:text-erp-ink text-xl font-mono"
+              >
+                &times;
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              {editingPayroll.salaryType === "Per Lecture" ? (
+                <>
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-semibold uppercase text-erp-muted">Lectures Taken</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={editLectures}
+                      onChange={(e) => setEditLectures(e.target.value)}
+                      className="erp-input w-full px-3 py-2 font-mono tabular-nums"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-semibold uppercase text-erp-muted">Rate / Lecture (INR)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={editRateRupees}
+                      onChange={(e) => setEditRateRupees(e.target.value)}
+                      className="erp-input w-full px-3 py-2 font-mono tabular-nums"
+                    />
+                  </div>
+                </>
+              ) : (
+                <div className="col-span-2 space-y-1">
+                  <label className="text-[10px] font-semibold uppercase text-erp-muted">Base Amount (INR)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={editBaseRupees}
+                    onChange={(e) => setEditBaseRupees(e.target.value)}
+                    className="erp-input w-full px-3 py-2 font-mono tabular-nums"
+                  />
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <label className="text-[10px] font-semibold uppercase text-erp-muted">Bonus (INR)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={editBonusRupees}
+                  onChange={(e) => setEditBonusRupees(e.target.value)}
+                  className="erp-input w-full px-3 py-2 font-mono tabular-nums"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[10px] font-semibold uppercase text-erp-muted">Deductions (INR)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={editDeductionsRupees}
+                  onChange={(e) => setEditDeductionsRupees(e.target.value)}
+                  className="erp-input w-full px-3 py-2 font-mono tabular-nums"
+                />
+              </div>
+
+              <div className="col-span-2 space-y-1">
+                <label className="text-[10px] font-semibold uppercase text-erp-muted">Advance Adjusted (INR)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={editAdvanceRupees}
+                  onChange={(e) => setEditAdvanceRupees(e.target.value)}
+                  className="erp-input w-full px-3 py-2 font-mono tabular-nums"
+                />
+              </div>
+
+              <div className="col-span-2 space-y-1">
+                <label className="text-[10px] font-semibold uppercase text-erp-muted">Remarks</label>
+                <input
+                  type="text"
+                  maxLength={500}
+                  value={editRemarks}
+                  onChange={(e) => setEditRemarks(e.target.value)}
+                  className="erp-input w-full px-3 py-2"
+                />
+              </div>
+            </div>
+
+            <div className="erp-subcard p-3 flex justify-between items-center">
+              <span className="text-xs font-semibold text-erp-muted">Calculated Net Payable:</span>
+              <span className="text-base font-bold font-mono tabular-nums text-erp-primary">
+                {formatINRFromPaise(editPreviewNetPaise)}
+              </span>
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingPayroll(null)}
+                className="erp-btn-secondary px-4 py-2 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingPayrollEdit}
+                className="erp-btn-primary px-4 py-2 text-xs font-semibold disabled:opacity-50"
+              >
+                {savingPayrollEdit ? "Saving..." : "Save Payroll"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* MODAL: MARK AS PAID (CREATES LINKED TRAINER SALARIES EXPENSE) */}
+      {markingPaidPayroll && (
+        <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <form onSubmit={handleConfirmMarkPaid} className="erp-card w-full max-w-md p-6 space-y-4">
+            <div className="flex justify-between items-center border-b border-erp-border pb-3">
+              <div>
+                <h4 className="text-base font-bold text-erp-ink">Disburse Trainer Payroll</h4>
+                <p className="text-xs text-erp-muted">
+                  {markingPaidPayroll.facultyName || markingPaidPayroll.facultyId} &middot;{" "}
+                  {markingPaidPayroll.month}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMarkingPaidPayroll(null)}
+                className="text-erp-muted hover:text-erp-ink text-xl font-mono"
+              >
+                &times;
+              </button>
+            </div>
+
+            <div className="erp-subcard p-3.5 flex justify-between items-center">
+              <span className="text-xs font-semibold text-erp-muted">Net Payout Amount:</span>
+              <span className="text-lg font-extrabold font-mono tabular-nums text-[var(--erp-success-ink)]">
+                {formatINRFromPaise(markingPaidPayroll.netPayable)}
+              </span>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div className="space-y-1">
+                <label className="text-[10px] font-semibold uppercase text-erp-muted">Payment Date *</label>
+                <input
+                  type="date"
+                  required
+                  value={payDate}
+                  onChange={(e) => setPayDate(e.target.value)}
+                  className="erp-input w-full px-3 py-2"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-semibold uppercase text-erp-muted">Payment Mode *</label>
+                <select
+                  value={payMode}
+                  onChange={(e) => setPayMode(e.target.value as any)}
+                  className="erp-input w-full px-3 py-2"
+                >
+                  <option value="Bank Transfer">Bank Transfer</option>
+                  <option value="UPI">UPI</option>
+                  <option value="Cash">Cash</option>
+                  <option value="Card">Card</option>
+                  <option value="Cheque">Cheque</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-semibold uppercase text-erp-muted">
+                  Transaction Ref / UTR
+                </label>
+                <input
+                  type="text"
+                  value={payTxnRef}
+                  onChange={(e) => setPayTxnRef(e.target.value)}
+                  placeholder="e.g. NEFT-98234102"
+                  className="erp-input w-full px-3 py-2 font-mono"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-semibold uppercase text-erp-muted">Remarks</label>
+                <input
+                  type="text"
+                  maxLength={500}
+                  value={payRemarks}
+                  onChange={(e) => setPayRemarks(e.target.value)}
+                  className="erp-input w-full px-3 py-2"
+                />
+              </div>
+            </div>
+
+            <div className="text-[11px] text-erp-muted bg-[var(--erp-primary-soft)] border border-[var(--erp-primary-soft-border)] rounded-[10px] p-2.5">
+              Confirming payment automatically logs a linked Expense entry under{" "}
+              <strong className="text-erp-ink">Trainer Salaries</strong>.
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setMarkingPaidPayroll(null)}
+                className="erp-btn-secondary px-4 py-2 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingMarkPaid}
+                className="erp-btn-primary px-4 py-2 text-xs font-semibold disabled:opacity-50"
+              >
+                {savingMarkPaid ? "Processing..." : "Confirm Paid & Post Expense"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* MODAL: SALARY SLIP */}
+      {slipPayroll && (
+        <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="erp-card w-full max-w-xl p-6 space-y-5">
+            {(() => {
+              const fac = facultyProfiles.find((f) => f.id === slipPayroll.facultyId);
+              const trainerName = fac?.name || slipPayroll.facultyName || "Trainer";
+              const grossBase =
+                slipPayroll.salaryType === "Per Lecture"
+                  ? Math.max(0, slipPayroll.lecturesTaken) * safePaise(slipPayroll.ratePerLecture)
+                  : safePaise(slipPayroll.baseAmount);
+              return (
+                <>
+                  <div className="flex justify-between items-start border-b border-erp-border pb-4">
+                    <div>
+                      <div className="text-base font-bold text-erp-primary">
+                        {settings?.instituteName || "BugSpotter ERP"}
+                      </div>
+                      <div className="text-[11px] text-erp-muted">
+                        Faculty Salary Slip &middot; Period {slipPayroll.month}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSlipPayroll(null)}
+                      className="text-erp-muted hover:text-erp-ink text-xl font-mono"
+                    >
+                      &times;
+                    </button>
+                  </div>
+
+                  <div className="erp-subcard p-4 grid grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <span className="text-[10px] uppercase text-erp-muted block">Trainer</span>
+                      <span className="font-bold text-erp-ink">{trainerName}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] uppercase text-erp-muted block">Salary Structure</span>
+                      <span className="font-semibold text-erp-ink">{slipPayroll.salaryType}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] uppercase text-erp-muted block">Payment Status</span>
+                      <span className="font-bold text-erp-ink">{slipPayroll.status}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] uppercase text-erp-muted block">Bank / UPI</span>
+                      <span className="font-mono text-erp-ink">{fac?.bankAccountOrUpi || "On File"}</span>
+                    </div>
+                  </div>
+
+                  <div className="erp-table-wrap overflow-hidden">
+                    <table className="w-full text-xs border-collapse">
+                      <thead>
+                        <tr className="erp-table-head text-[10px] uppercase font-bold">
+                          <th className="p-3">Pay Component</th>
+                          <th className="p-3 text-right">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody className="text-erp-ink">
+                        <tr className="erp-table-row">
+                          <td className="p-3">
+                            {slipPayroll.salaryType === "Per Lecture"
+                              ? `Lectures (${slipPayroll.lecturesTaken} × ${formatINRFromPaise(
+                                  slipPayroll.ratePerLecture
+                                )})`
+                              : `Base Pay (${slipPayroll.salaryType})`}
+                          </td>
+                          <td className="p-3 text-right font-mono tabular-nums">
+                            {formatINRFromPaise(grossBase)}
+                          </td>
+                        </tr>
+                        <tr className="erp-table-row">
+                          <td className="p-3">Bonus / Incentives</td>
+                          <td className="p-3 text-right font-mono tabular-nums text-[var(--erp-success-ink)]">
+                            + {formatINRFromPaise(slipPayroll.bonus)}
+                          </td>
+                        </tr>
+                        <tr className="erp-table-row">
+                          <td className="p-3">Deductions</td>
+                          <td className="p-3 text-right font-mono tabular-nums text-[var(--erp-danger-ink)]">
+                            - {formatINRFromPaise(slipPayroll.deductions)}
+                          </td>
+                        </tr>
+                        <tr className="erp-table-row">
+                          <td className="p-3">Advance Adjusted</td>
+                          <td className="p-3 text-right font-mono tabular-nums text-[var(--erp-danger-ink)]">
+                            - {formatINRFromPaise(slipPayroll.advanceAdjusted)}
+                          </td>
+                        </tr>
+                        <tr className="bg-[var(--erp-primary-soft)] font-bold">
+                          <td className="p-3 text-erp-ink">Net Payable</td>
+                          <td className="p-3 text-right font-mono tabular-nums text-sm text-erp-primary">
+                            {formatINRFromPaise(slipPayroll.netPayable)}
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="text-[11px] text-erp-muted flex flex-wrap justify-between gap-2">
+                    <span>
+                      Mode: {slipPayroll.paymentMode || "Pending"} &middot; Ref:{" "}
+                      {slipPayroll.transactionRef || "—"}
+                    </span>
+                    {slipPayroll.linkedExpenseId && (
+                      <span className="font-mono">Expense Ref: {slipPayroll.linkedExpenseId}</span>
+                    )}
+                  </div>
+
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadSlipHtml(slipPayroll)}
+                      className="erp-btn-secondary px-3.5 py-2 text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <Download className="w-3.5 h-3.5" /> Download Slip
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => window.print()}
+                      className="erp-btn-primary px-3.5 py-2 text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <Printer className="w-3.5 h-3.5" /> Print Slip
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: PER-TRAINER SALARY HISTORY */}
+      {historyFaculty && (
+        <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="erp-card w-full max-w-2xl p-6 space-y-4 max-h-[85vh] overflow-y-auto">
+            <div className="flex justify-between items-center border-b border-erp-border pb-3">
+              <div>
+                <h4 className="text-base font-bold text-erp-ink">
+                  Salary History &middot; {historyFaculty.name}
+                </h4>
+                <p className="text-xs text-erp-muted">
+                  {historyFaculty.salaryType} &middot; {historyFaculty.specialization}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHistoryFacultyId(null)}
+                className="text-erp-muted hover:text-erp-ink text-xl font-mono"
+              >
+                &times;
+              </button>
+            </div>
+
+            <div className="erp-table-wrap overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="erp-table-head text-[10px] uppercase font-bold">
+                    <th className="p-3">Month</th>
+                    <th className="p-3 text-right">Net Payable</th>
+                    <th className="p-3 text-center">Status</th>
+                    <th className="p-3">Payment Details</th>
+                    <th className="p-3 text-right">Slip</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {historyPayrolls.length > 0 ? (
+                    historyPayrolls.map((hp) => (
+                      <tr key={hp.id} className="erp-table-row text-erp-ink">
+                        <td className="p-3 font-mono font-bold">{hp.month}</td>
+                        <td className="p-3 text-right font-mono tabular-nums font-bold">
+                          {formatINRFromPaise(hp.netPayable)}
+                        </td>
+                        <td className="p-3 text-center">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold border ${
+                              hp.status === "Paid"
+                                ? "bg-[var(--erp-success-soft)] text-[var(--erp-success-ink)] border-[var(--erp-success-border)]"
+                                : "bg-[var(--erp-warning-soft)] text-[var(--erp-warning-ink)] border-[var(--erp-warning-border)]"
+                            }`}
+                          >
+                            {hp.status}
+                          </span>
+                        </td>
+                        <td className="p-3 text-erp-muted text-[11px] font-mono">
+                          {hp.status === "Paid"
+                            ? `${hp.paymentDate || ""} · ${hp.paymentMode || ""} · ${hp.transactionRef || "—"}`
+                            : "Awaiting payout"}
+                        </td>
+                        <td className="p-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setHistoryFacultyId(null);
+                              setSlipPayroll(hp);
+                            }}
+                            className="text-erp-primary hover:underline font-semibold"
+                          >
+                            View Slip
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={5} className="p-6 text-center text-erp-muted">
+                        No payroll history generated yet for {historyFaculty.name}.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -134,7 +134,7 @@
         "date": { "type": "string", "maxLength": 40 },
         "category": {
           "type": "string",
-          "enum": ["Rent", "Office Rent", "Salaries", "Marketing", "Utilities", "Electricity", "Internet", "Cloud & Software", "Software Subscription", "Office Supplies", "Travel", "Miscellaneous"]
+          "enum": ["Rent", "Office Rent", "Salaries", "Trainer Salaries", "Marketing", "Utilities", "Electricity", "Internet", "Cloud & Software", "Software Subscription", "Office Supplies", "Travel", "Miscellaneous"]
         },
         "amount": { "type": "number" },
         "vendor": { "type": "string", "minLength": 1, "maxLength": 160 },
@@ -145,6 +145,7 @@
         "status": { "type": "string", "enum": ["Paid", "Pending"] },
         "uploadedBill": { "type": "string", "maxLength": 200 },
         "addedBy": { "type": "string", "maxLength": 160 },
+        "linkedPayrollId": { "type": "string", "maxLength": 128 },
         "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -180,7 +181,7 @@
           "enum": ["login", "logout", "register", "role change", "status change", "Create", "Update", "Delete", "Payment", "Restore", "Export"]
         },
         "timestamp": { "type": "string", "format": "date-time" },
-        "category": { "type": "string", "enum": ["Auth", "Student", "Course", "Batch", "Fees", "Expense", "Settings", "Export"] },
+        "category": { "type": "string", "enum": ["Auth", "Student", "Attendance", "Course", "Batch", "Faculty", "Payroll", "Fees", "Expense", "Settings", "Export"] },
         "description": { "type": "string", "minLength": 1, "maxLength": 600 },
         "userEmail": { "type": "string", "maxLength": 160 },
         "userRole": { "type": "string", "maxLength": 60 },
@@ -190,7 +191,7 @@
     },
     "InstituteSettings": {
       "title": "InstituteSettings",
-      "description": "Global institute corporate, billing, GST, and UI preference settings.",
+      "description": "Global institute corporate, billing, GST, attendance thresholds, and UI preference settings.",
       "type": "object",
       "properties": {
         "instituteName": { "type": "string", "minLength": 1, "maxLength": 200 },
@@ -203,6 +204,8 @@
         "gracePeriodDays": { "type": "number" },
         "taxRate": { "type": "number" },
         "showDemoSwitcher": { "type": "boolean" },
+        "attendanceGreenThreshold": { "type": "number" },
+        "attendanceAmberThreshold": { "type": "number" },
         "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -264,6 +267,102 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["seeded", "version", "seededByUid", "seededAt", "updatedAt"]
+    },
+    "StudentAttendanceSummary": {
+      "title": "StudentAttendanceSummary",
+      "description": "Monthly attendance summary record per student (keyed as studentId_YYYY-MM).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "batchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "month": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "totalClasses": { "type": "number" },
+        "attendedClasses": { "type": "number" },
+        "absentClasses": { "type": "number" },
+        "leaves": { "type": "number" },
+        "attendancePercentage": { "type": "number" },
+        "remarks": { "type": "string", "maxLength": 500 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentId", "batchId", "courseId", "month", "totalClasses", "attendedClasses", "absentClasses", "leaves", "attendancePercentage", "updatedBy", "updatedByUid", "createdAt", "updatedAt"]
+    },
+    "FacultyProfile": {
+      "title": "FacultyProfile",
+      "description": "Trainer / faculty profile and payroll configuration with salaries in integer paise.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "phone": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "specialization": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "status": { "type": "string", "enum": ["Active", "Inactive"] },
+        "salaryType": { "type": "string", "enum": ["Fixed Monthly", "Per Lecture", "Per Batch"] },
+        "baseSalary": { "type": "number" },
+        "ratePerLecture": { "type": "number" },
+        "joiningDate": { "type": "string", "maxLength": 40 },
+        "bankAccountOrUpi": { "type": "string", "maxLength": 160 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "email", "phone", "specialization", "status", "salaryType", "baseSalary", "ratePerLecture", "joiningDate", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "TrainerBatchAssignment": {
+      "title": "TrainerBatchAssignment",
+      "description": "Many-to-many assignment linking a faculty trainer to a batch and course.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "facultyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "batchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "subjectRole": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "hoursPerWeek": { "type": "number" },
+        "startDate": { "type": "string", "maxLength": 40 },
+        "endDate": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["Active", "Completed"] },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "facultyId", "batchId", "courseId", "subjectRole", "startDate", "status", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "TrainerPayroll": {
+      "title": "TrainerPayroll",
+      "description": "Monthly trainer payroll record in integer paise linked to expense disbursement.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "facultyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "facultyName": { "type": "string", "maxLength": 120 },
+        "month": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "salaryType": { "type": "string", "enum": ["Fixed Monthly", "Per Lecture", "Per Batch"] },
+        "baseAmount": { "type": "number" },
+        "lecturesTaken": { "type": "number" },
+        "ratePerLecture": { "type": "number" },
+        "bonus": { "type": "number" },
+        "deductions": { "type": "number" },
+        "advanceAdjusted": { "type": "number" },
+        "netPayable": { "type": "number" },
+        "status": { "type": "string", "enum": ["Pending", "Paid"] },
+        "paymentDate": { "type": "string", "maxLength": 40 },
+        "paymentMode": { "type": "string", "enum": ["UPI", "Cash", "Bank Transfer", "Card", "Cheque"] },
+        "transactionRef": { "type": "string", "maxLength": 120 },
+        "remarks": { "type": "string", "maxLength": 500 },
+        "linkedExpenseId": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "facultyId", "month", "salaryType", "baseAmount", "lecturesTaken", "ratePerLecture", "bonus", "deductions", "advanceAdjusted", "netPayable", "status", "updatedBy", "updatedByUid", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -282,6 +381,22 @@
     "/students/{studentId}": {
       "schema": { "$ref": "#/entities/Student" },
       "description": "Enrolled student records containing fee structure and bounded installment schedules."
+    },
+    "/studentAttendanceSummary/{recordId}": {
+      "schema": { "$ref": "#/entities/StudentAttendanceSummary" },
+      "description": "Monthly student attendance summary records (one document per student per month)."
+    },
+    "/facultyProfiles/{facultyId}": {
+      "schema": { "$ref": "#/entities/FacultyProfile" },
+      "description": "Faculty/trainer profiles and salary configurations."
+    },
+    "/trainerBatchAssignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/TrainerBatchAssignment" },
+      "description": "Many-to-many trainer-to-batch assignments with subject role and weekly hours."
+    },
+    "/trainerPayroll/{payrollId}": {
+      "schema": { "$ref": "#/entities/TrainerPayroll" },
+      "description": "Monthly trainer payroll entries linked to Trainer Salaries expense records."
     },
     "/payments/{paymentId}": {
       "schema": { "$ref": "#/entities/FeePayment" },

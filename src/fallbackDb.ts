@@ -9,11 +9,15 @@ import {
   Notification,
   User,
   RolePermissions,
-  ExportHistoryRecord
+  ExportHistoryRecord,
+  StudentAttendanceSummary,
+  FacultyProfile,
+  TrainerBatchAssignment,
+  TrainerPayroll
 } from "./types";
 import { hashPassword } from "./utils/authSecurity";
 
-export const CURRENT_DATA_VERSION = 3;
+export const CURRENT_DATA_VERSION = 4;
 
 export const defaultExportHistory: ExportHistoryRecord[] = [];
 
@@ -236,7 +240,9 @@ export const defaultSettings: InstituteSettings = {
   discountPolicy: "Maximum up to 15% on direct counselor approval. Regular reference programs apply.",
   gracePeriodDays: 5,
   taxRate: 18,
-  showDemoSwitcher: true
+  showDemoSwitcher: true,
+  attendanceGreenThreshold: 85,
+  attendanceAmberThreshold: 75
 };
 
 export const defaultLogs: AuditLog[] = [
@@ -376,5 +382,183 @@ export const defaultPermissions: RolePermissions[] = [
     courseWrite: false,
     collectFees: false,
     auditLogs: false
+  }
+];
+
+export const defaultFacultyProfiles: FacultyProfile[] = [
+  {
+    id: "fac-1",
+    name: "Nisha Patel",
+    email: "nisha.patel@bugspotter.in",
+    phone: "+91 98220 11223",
+    specialization: "MERN Stack & Cloud Architecture",
+    status: "Active",
+    salaryType: "Fixed Monthly",
+    baseSalary: 4500000, // ₹45,000
+    ratePerLecture: 0,
+    joiningDate: "2026-01-15",
+    bankAccountOrUpi: "nisha.patel@okicici",
+    notes: "Lead Full-Stack Mentor for evening cohorts."
+  },
+  {
+    id: "fac-2",
+    name: "Sumit Kumar",
+    email: "sumit.kumar@bugspotter.in",
+    phone: "+91 98220 44556",
+    specialization: "Java Enterprise & Spring Microservices",
+    status: "Active",
+    salaryType: "Per Lecture",
+    baseSalary: 0,
+    ratePerLecture: 150000, // ₹1,500 per lecture
+    joiningDate: "2026-02-01",
+    bankAccountOrUpi: "sumit.kumar@hdfcbank",
+    notes: "Visiting principal architect for morning Java cohorts."
+  }
+];
+
+export const defaultTrainerAssignments: TrainerBatchAssignment[] = [
+  {
+    id: "tba-1",
+    facultyId: "fac-1",
+    batchId: "batch-1",
+    courseId: "course-1",
+    subjectRole: "Lead Instructor",
+    hoursPerWeek: 10,
+    startDate: "2026-05-10",
+    status: "Active"
+  },
+  {
+    id: "tba-2",
+    facultyId: "fac-2",
+    batchId: "batch-2",
+    courseId: "course-2",
+    subjectRole: "Core Java & Spring Lead",
+    hoursPerWeek: 12,
+    startDate: "2026-04-12",
+    status: "Active"
+  }
+];
+
+export const defaultAttendanceSummaries: StudentAttendanceSummary[] = [
+  {
+    id: "student-1_2026-03",
+    studentId: "student-1",
+    batchId: "batch-1",
+    courseId: "course-1",
+    month: "2026-03",
+    totalClasses: 22,
+    attendedClasses: 19,
+    absentClasses: 3,
+    leaves: 1,
+    attendancePercentage: 86.36,
+    remarks: "Consistent participation in foundational labs.",
+    updatedBy: "admin@bugspotter.in"
+  },
+  {
+    id: "student-1_2026-04",
+    studentId: "student-1",
+    batchId: "batch-1",
+    courseId: "course-1",
+    month: "2026-04",
+    totalClasses: 20,
+    attendedClasses: 16,
+    absentClasses: 4,
+    leaves: 2,
+    attendancePercentage: 80.0,
+    remarks: "Approved leave during mid-month semester exams.",
+    updatedBy: "admin@bugspotter.in"
+  },
+  {
+    id: "student-1_2026-05",
+    studentId: "student-1",
+    batchId: "batch-1",
+    courseId: "course-1",
+    month: "2026-05",
+    totalClasses: 24,
+    attendedClasses: 17,
+    absentClasses: 7,
+    leaves: 1,
+    attendancePercentage: 70.83,
+    remarks: "Needs follow-up on evening cohort regularity.",
+    updatedBy: "admin@bugspotter.in"
+  },
+  {
+    id: "student-2_2026-03",
+    studentId: "student-2",
+    batchId: "batch-1",
+    courseId: "course-1",
+    month: "2026-03",
+    totalClasses: 22,
+    attendedClasses: 21,
+    absentClasses: 1,
+    leaves: 0,
+    attendancePercentage: 95.45,
+    remarks: "Excellent regularity and lab completion.",
+    updatedBy: "admin@bugspotter.in"
+  },
+  {
+    id: "student-2_2026-04",
+    studentId: "student-2",
+    batchId: "batch-1",
+    courseId: "course-1",
+    month: "2026-04",
+    totalClasses: 20,
+    attendedClasses: 18,
+    absentClasses: 2,
+    leaves: 1,
+    attendancePercentage: 90.0,
+    remarks: "Maintained strong attendance.",
+    updatedBy: "admin@bugspotter.in"
+  },
+  {
+    id: "student-2_2026-05",
+    studentId: "student-2",
+    batchId: "batch-1",
+    courseId: "course-1",
+    month: "2026-05",
+    totalClasses: 24,
+    attendedClasses: 22,
+    absentClasses: 2,
+    leaves: 0,
+    attendancePercentage: 91.67,
+    remarks: "Top cohort attendance.",
+    updatedBy: "admin@bugspotter.in"
+  }
+];
+
+export const defaultTrainerPayrolls: TrainerPayroll[] = [
+  {
+    id: "fac-1_2026-05",
+    facultyId: "fac-1",
+    facultyName: "Nisha Patel",
+    month: "2026-05",
+    salaryType: "Fixed Monthly",
+    baseAmount: 4500000,
+    lecturesTaken: 0,
+    ratePerLecture: 0,
+    bonus: 250000, // ₹2,500 cohort milestone bonus
+    deductions: 0,
+    advanceAdjusted: 0,
+    netPayable: 4750000, // ₹47,500
+    status: "Pending",
+    remarks: "May evening cohort instruction + capstone review.",
+    updatedBy: "admin@bugspotter.in"
+  },
+  {
+    id: "fac-2_2026-05",
+    facultyId: "fac-2",
+    facultyName: "Sumit Kumar",
+    month: "2026-05",
+    salaryType: "Per Lecture",
+    baseAmount: 0,
+    lecturesTaken: 18,
+    ratePerLecture: 150000, // ₹1,500 * 18 = ₹27,000
+    bonus: 0,
+    deductions: 0,
+    advanceAdjusted: 0,
+    netPayable: 2700000,
+    status: "Pending",
+    remarks: "18 morning Java Enterprise sessions delivered.",
+    updatedBy: "admin@bugspotter.in"
   }
 ];

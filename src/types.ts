@@ -130,6 +130,7 @@ export interface Expense {
   category:
     | "Rent"
     | "Salaries"
+    | "Trainer Salaries"
     | "Marketing"
     | "Electricity"
     | "Internet"
@@ -149,6 +150,7 @@ export interface Expense {
   status: "Paid" | "Pending";
   uploadedBill?: string;
   addedBy?: string;
+  linkedPayrollId?: string;
   createdByUid?: string;
 }
 
@@ -168,7 +170,18 @@ export interface AuditLog {
     | "Restore"
     | "Export";
   timestamp: string;
-  category?: "Student" | "Course" | "Batch" | "Fees" | "Expense" | "Settings" | "Auth" | "Export";
+  category?:
+    | "Student"
+    | "Attendance"
+    | "Course"
+    | "Batch"
+    | "Faculty"
+    | "Payroll"
+    | "Fees"
+    | "Expense"
+    | "Settings"
+    | "Auth"
+    | "Export";
   description?: string;
   userEmail?: string;
   userRole?: UserRole | string;
@@ -196,6 +209,86 @@ export interface InstituteSettings {
   gracePeriodDays: number;
   taxRate: number;
   showDemoSwitcher?: boolean;
+  attendanceGreenThreshold?: number;
+  attendanceAmberThreshold?: number;
+}
+
+export interface StudentAttendanceSummary {
+  id: string; // `${studentId}_${month}`
+  studentId: string;
+  batchId: string;
+  courseId: string;
+  month: string; // YYYY-MM
+  totalClasses: number;
+  attendedClasses: number;
+  absentClasses: number;
+  leaves: number;
+  attendancePercentage: number;
+  remarks?: string;
+  updatedBy: string;
+  updatedByUid?: string;
+  createdAt?: any;
+  updatedAt?: any;
+}
+
+export type SalaryType = "Fixed Monthly" | "Per Lecture" | "Per Batch";
+
+export interface FacultyProfile {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  specialization: string;
+  status: "Active" | "Inactive";
+  salaryType: SalaryType;
+  baseSalary: number; // Integer paise
+  ratePerLecture: number; // Integer paise
+  joiningDate: string; // YYYY-MM-DD
+  bankAccountOrUpi?: string;
+  notes?: string;
+  createdByUid?: string;
+  createdAt?: any;
+  updatedAt?: any;
+}
+
+export interface TrainerBatchAssignment {
+  id: string;
+  facultyId: string;
+  batchId: string;
+  courseId: string;
+  subjectRole: string;
+  hoursPerWeek?: number;
+  startDate: string;
+  endDate?: string;
+  status: "Active" | "Completed";
+  createdByUid?: string;
+  createdAt?: any;
+  updatedAt?: any;
+}
+
+export interface TrainerPayroll {
+  id: string; // `${facultyId}_${month}`
+  facultyId: string;
+  facultyName?: string;
+  month: string; // YYYY-MM
+  salaryType: SalaryType;
+  baseAmount: number; // Integer paise
+  lecturesTaken: number;
+  ratePerLecture: number; // Integer paise
+  bonus: number; // Integer paise
+  deductions: number; // Integer paise
+  advanceAdjusted: number; // Integer paise
+  netPayable: number; // Integer paise
+  status: "Pending" | "Paid";
+  paymentDate?: string;
+  paymentMode?: "Cash" | "Bank Transfer" | "UPI" | "Cheque" | "Card";
+  transactionRef?: string;
+  remarks?: string;
+  linkedExpenseId?: string;
+  updatedBy: string;
+  updatedByUid?: string;
+  createdAt?: any;
+  updatedAt?: any;
 }
 
 export interface DashboardMetrics {

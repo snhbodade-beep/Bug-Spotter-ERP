@@ -46,7 +46,11 @@ import {
   ExportHistoryRecord,
   ExportModuleId,
   ExportScope,
-  ExportFilters
+  ExportFilters,
+  StudentAttendanceSummary,
+  FacultyProfile,
+  TrainerBatchAssignment,
+  TrainerPayroll
 } from "./types";
 import { canUserExport, isModuleAllowedForRole } from "./export/exportConfig";
 import { defaultPermissions } from "./fallbackDb";
@@ -103,7 +107,17 @@ import {
   updateExpenseDoc,
   updateSettingsDoc,
   updateStudentDoc,
-  updateUserRoleOrStatus
+  updateUserRoleOrStatus,
+  upsertStudentAttendanceSummaryDoc,
+  bulkUpsertStudentAttendanceDocs,
+  createFacultyProfileDoc,
+  updateFacultyProfileDoc,
+  createTrainerBatchAssignmentDoc,
+  updateTrainerBatchAssignmentDoc,
+  deleteTrainerBatchAssignmentDoc,
+  generateTrainerPayrollForMonthDocs,
+  updateTrainerPayrollDoc,
+  markTrainerPayrollPaidDoc
 } from "./services/erpFirestore";
 import DashboardOverview from "./components/DashboardOverview";
 import StudentModule from "./components/StudentModule";
@@ -192,6 +206,10 @@ export default function App() {
   const [users, setUsers] = useState<User[]>([]);
   const [permissionsMatrix, setPermissionsMatrix] = useState<RolePermissions[]>(defaultPermissions);
   const [exportHistory, setExportHistory] = useState<ExportHistoryRecord[]>([]);
+  const [attendanceSummaries, setAttendanceSummaries] = useState<StudentAttendanceSummary[]>([]);
+  const [facultyProfiles, setFacultyProfiles] = useState<FacultyProfile[]>([]);
+  const [trainerAssignments, setTrainerAssignments] = useState<TrainerBatchAssignment[]>([]);
+  const [trainerPayrolls, setTrainerPayrolls] = useState<TrainerPayroll[]>([]);
 
   // UI & Protected Routing State managers
   const [activeTab, setActiveTab] = useState<string>(() => parseHashRoute() || "dashboard");
@@ -265,6 +283,10 @@ export default function App() {
     setUsers(ws.users);
     setPermissionsMatrix(ws.permissionsMatrix);
     setExportHistory(ws.exportHistory);
+    setAttendanceSummaries(ws.attendanceSummaries);
+    setFacultyProfiles(ws.facultyProfiles);
+    setTrainerAssignments(ws.trainerAssignments);
+    setTrainerPayrolls(ws.trainerPayrolls);
   }, []);
 
   const clearWorkspaceState = useCallback(() => {
@@ -279,6 +301,10 @@ export default function App() {
     setUsers([]);
     setPermissionsMatrix(defaultPermissions);
     setExportHistory([]);
+    setAttendanceSummaries([]);
+    setFacultyProfiles([]);
+    setTrainerAssignments([]);
+    setTrainerPayrolls([]);
   }, []);
 
   const reloadDataForUser = useCallback(
@@ -760,6 +786,103 @@ export default function App() {
     } catch (err) {
       setAsyncError(err instanceof Error ? err : new Error(String(err)));
     }
+  };
+
+  const handleSaveAttendanceSummary = async (payload: any) => {
+    if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
+      throw new Error("Only Admin or Super Admin can record student attendance summaries.");
+    }
+    await upsertStudentAttendanceSummaryDoc(currentUser, payload);
+    await reloadData();
+  };
+
+  const handleBulkSaveAttendance = async (month: string, batchName: string, entries: any[]) => {
+    if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
+      throw new Error("Only Admin or Super Admin can bulk update attendance.");
+    }
+    const count = await bulkUpsertStudentAttendanceDocs(currentUser, month, batchName, entries);
+    await reloadData();
+    return count;
+  };
+
+  const handleCreateFaculty = async (payload: any) => {
+    if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
+      throw new Error("Only Admin or Super Admin can create faculty profiles.");
+    }
+    await createFacultyProfileDoc(currentUser, payload);
+    await reloadData();
+  };
+
+  const handleUpdateFaculty = async (id: string, payload: any) => {
+    if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
+      throw new Error("Only Admin or Super Admin can update faculty profiles.");
+    }
+    await updateFacultyProfileDoc(currentUser, id, payload);
+    await reloadData();
+  };
+
+  const handleCreateAssignment = async (payload: any) => {
+    if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
+      throw new Error("Only Admin or Super Admin can assign trainers to batches.");
+    }
+    await createTrainerBatchAssignmentDoc(currentUser, payload);
+    await reloadData();
+  };
+
+  const handleUpdateAssignment = async (id: string, payload: any) => {
+    if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
+      throw new Error("Only Admin or Super Admin can update batch assignments.");
+    }
+    await updateTrainerBatchAssignmentDoc(currentUser, id, payload);
+    await reloadData();
+  };
+
+  const handleDeleteAssignment = async (id: string, label?: string) => {
+    if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
+      throw new Error("Only Admin or Super Admin can remove batch assignments.");
+    }
+    await deleteTrainerBatchAssignmentDoc(currentUser, id, label);
+    await reloadData();
+  };
+
+  const handleGeneratePayroll = async (month: string) => {
+    if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
+      throw new Error("Only Admin or Super Admin can generate trainer payroll.");
+    }
+    const res = await generateTrainerPayrollForMonthDocs(
+      currentUser,
+      month,
+      facultyProfiles,
+      trainerAssignments
+    );
+    await reloadData();
+    return res;
+  };
+
+  const handleUpdatePayroll = async (payroll: TrainerPayroll, patch: any) => {
+    if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
+      throw new Error("Only Admin or Super Admin can edit payroll.");
+    }
+    await updateTrainerPayrollDoc(currentUser, payroll, patch);
+    await reloadData();
+  };
+
+  const handleMarkPayrollPaid = async (
+    payroll: TrainerPayroll,
+    facultyName: string,
+    paymentInfo: {
+      paymentDate: string;
+      paymentMode: "UPI" | "Cash" | "Bank Transfer" | "Card" | "Cheque";
+      transactionRef?: string;
+      remarks?: string;
+    }
+  ) => {
+    if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
+      throw new Error("Only Admin or Super Admin can mark payroll as paid.");
+    }
+    const res = await markTrainerPayrollPaidDoc(currentUser, payroll, facultyName, paymentInfo);
+    await reloadData();
+    return res;
   };
 
   const handleUpdateSettings = async (payload: any) => {
@@ -1911,9 +2034,13 @@ export default function App() {
                   students={students}
                   courses={courses}
                   batches={batches}
+                  attendanceSummaries={attendanceSummaries}
+                  settings={settings}
                   onAddStudent={handleAddStudent}
                   onUpdateStudent={handleUpdateStudent}
                   onDeleteStudent={handleDeleteStudent}
+                  onSaveAttendanceSummary={handleSaveAttendanceSummary}
+                  onBulkSaveAttendance={handleBulkSaveAttendance}
                   canWrite={canCreate}
                   canDelete={canCreate}
                   draftUserEmail={currentUser.email}
@@ -1930,9 +2057,21 @@ export default function App() {
                   currentUser={currentUser}
                   courses={courses}
                   batches={batches}
+                  facultyProfiles={facultyProfiles}
+                  trainerAssignments={trainerAssignments}
+                  trainerPayrolls={trainerPayrolls}
+                  settings={settings}
                   onAddCourse={handleAddCourse}
                   onAddBatch={handleAddBatch}
                   onUpdateBatch={handleUpdateBatch}
+                  onCreateFaculty={handleCreateFaculty}
+                  onUpdateFaculty={handleUpdateFaculty}
+                  onCreateAssignment={handleCreateAssignment}
+                  onUpdateAssignment={handleUpdateAssignment}
+                  onDeleteAssignment={handleDeleteAssignment}
+                  onGeneratePayroll={handleGeneratePayroll}
+                  onUpdatePayroll={handleUpdatePayroll}
+                  onMarkPayrollPaid={handleMarkPayrollPaid}
                   viewMode="courses"
                   canWrite={canCreate}
                   draftUserEmail={currentUser.email}
@@ -1949,9 +2088,21 @@ export default function App() {
                   currentUser={currentUser}
                   courses={courses}
                   batches={batches}
+                  facultyProfiles={facultyProfiles}
+                  trainerAssignments={trainerAssignments}
+                  trainerPayrolls={trainerPayrolls}
+                  settings={settings}
                   onAddCourse={handleAddCourse}
                   onAddBatch={handleAddBatch}
                   onUpdateBatch={handleUpdateBatch}
+                  onCreateFaculty={handleCreateFaculty}
+                  onUpdateFaculty={handleUpdateFaculty}
+                  onCreateAssignment={handleCreateAssignment}
+                  onUpdateAssignment={handleUpdateAssignment}
+                  onDeleteAssignment={handleDeleteAssignment}
+                  onGeneratePayroll={handleGeneratePayroll}
+                  onUpdatePayroll={handleUpdatePayroll}
+                  onMarkPayrollPaid={handleMarkPayrollPaid}
                   viewMode="batches"
                   canWrite={canCreate}
                   draftUserEmail={currentUser.email}

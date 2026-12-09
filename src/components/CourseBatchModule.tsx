@@ -6,20 +6,54 @@ import {
   User,
   ChevronRight,
   BookOpen,
-  Download
+  Download,
+  Briefcase
 } from "lucide-react";
-import { Course, Batch, ExportFilters, ExportModuleId, ExportScope, User as UserProfile } from "../types";
+import {
+  Course,
+  Batch,
+  ExportFilters,
+  ExportModuleId,
+  ExportScope,
+  FacultyProfile,
+  InstituteSettings,
+  TrainerBatchAssignment,
+  TrainerPayroll,
+  User as UserProfile
+} from "../types";
 import { formatINRFromPaise, toPaise } from "../utils/money";
 import { clearFormDraft, loadFormDraft, saveFormDraft } from "../utils/authSecurity";
-import { canEditRecord } from "../utils/rbac";
+import { canEditRecord, isAdminOrSuperRole } from "../utils/rbac";
+import FacultyManagementPanel from "./FacultyManagementPanel";
 
 interface CourseBatchModuleProps {
   currentUser?: UserProfile | null;
   courses: Course[];
   batches: Batch[];
+  facultyProfiles?: FacultyProfile[];
+  trainerAssignments?: TrainerBatchAssignment[];
+  trainerPayrolls?: TrainerPayroll[];
+  settings?: InstituteSettings | null;
   onAddCourse: (payload: any) => void;
   onAddBatch: (payload: any) => void;
   onUpdateBatch: (id: string, payload: any) => void;
+  onCreateFaculty?: (payload: any) => Promise<void>;
+  onUpdateFaculty?: (id: string, payload: any) => Promise<void>;
+  onCreateAssignment?: (payload: any) => Promise<void>;
+  onUpdateAssignment?: (id: string, payload: any) => Promise<void>;
+  onDeleteAssignment?: (id: string, label?: string) => Promise<void>;
+  onGeneratePayroll?: (month: string) => Promise<{ createdCount: number; skippedCount: number }>;
+  onUpdatePayroll?: (payroll: TrainerPayroll, patch: any) => Promise<void>;
+  onMarkPayrollPaid?: (
+    payroll: TrainerPayroll,
+    facultyName: string,
+    paymentInfo: {
+      paymentDate: string;
+      paymentMode: "UPI" | "Cash" | "Bank Transfer" | "Card" | "Cheque";
+      transactionRef?: string;
+      remarks?: string;
+    }
+  ) => Promise<{ linkedExpenseId: string; expenseCreated: boolean }>;
   viewMode?: "courses" | "batches";
   canWrite?: boolean;
   draftUserEmail?: string | null;
@@ -39,15 +73,31 @@ export default function CourseBatchModule({
   currentUser,
   courses,
   batches,
+  facultyProfiles = [],
+  trainerAssignments = [],
+  trainerPayrolls = [],
+  settings,
   onAddCourse,
   onAddBatch,
   onUpdateBatch,
+  onCreateFaculty,
+  onUpdateFaculty,
+  onCreateAssignment,
+  onUpdateAssignment,
+  onDeleteAssignment,
+  onGeneratePayroll,
+  onUpdatePayroll,
+  onMarkPayrollPaid,
   viewMode = "courses",
   canWrite = true,
   draftUserEmail,
   onOpenExport
 }: CourseBatchModuleProps) {
-  const [activeTab, setActiveTab] = useState<"courses" | "batches">(viewMode);
+  const canViewFaculty =
+    isAdminOrSuperRole(currentUser?.role) || currentUser?.role === "READ_ONLY_MANAGEMENT";
+  const canEditFaculty = isAdminOrSuperRole(currentUser?.role);
+
+  const [activeTab, setActiveTab] = useState<"courses" | "batches" | "faculty">(viewMode);
   const [selectedCourseIds, setSelectedCourseIds] = useState<string[]>([]);
   const [selectedBatchIds, setSelectedBatchIds] = useState<string[]>([]);
 
@@ -249,7 +299,7 @@ export default function CourseBatchModule({
   return (
     <div id="course-batch-module" className="space-y-6">
       {/* Tab Selectors */}
-      <div className="flex gap-4 border-b border-erp-border">
+      <div className="flex flex-wrap gap-4 border-b border-erp-border">
         <button
           onClick={() => setActiveTab("courses")}
           className={`pb-3 text-sm font-semibold transition-all relative whitespace-nowrap ${
@@ -274,6 +324,20 @@ export default function CourseBatchModule({
             <Clock className="w-4 h-4" /> Batch Timetables ({batches.length})
           </span>
         </button>
+        {canViewFaculty && (
+          <button
+            onClick={() => setActiveTab("faculty")}
+            className={`pb-3 text-sm font-semibold transition-all relative whitespace-nowrap ${
+              activeTab === "faculty"
+                ? "text-erp-primary border-b-2 border-[var(--erp-primary)]"
+                : "text-erp-muted hover:text-erp-ink"
+            }`}
+          >
+            <span className="flex items-center gap-1.5 px-1">
+              <Briefcase className="w-4 h-4" /> Faculty Management ({facultyProfiles.length})
+            </span>
+          </button>
+        )}
       </div>
 
       {/* RENDER TAB: COURSES */}
@@ -797,6 +861,32 @@ export default function CourseBatchModule({
             </table>
           </div>
         </div>
+      )}
+
+      {/* RENDER TAB: FACULTY MANAGEMENT */}
+      {activeTab === "faculty" && canViewFaculty && (
+        <FacultyManagementPanel
+          facultyProfiles={facultyProfiles}
+          trainerAssignments={trainerAssignments}
+          trainerPayrolls={trainerPayrolls}
+          batches={batches}
+          courses={courses}
+          settings={settings}
+          canEdit={canEditFaculty}
+          onCreateFaculty={onCreateFaculty || (async () => {})}
+          onUpdateFaculty={onUpdateFaculty || (async () => {})}
+          onCreateAssignment={onCreateAssignment || (async () => {})}
+          onUpdateAssignment={onUpdateAssignment || (async () => {})}
+          onDeleteAssignment={onDeleteAssignment || (async () => {})}
+          onGeneratePayroll={
+            onGeneratePayroll || (async () => ({ createdCount: 0, skippedCount: 0 }))
+          }
+          onUpdatePayroll={onUpdatePayroll || (async () => {})}
+          onMarkPayrollPaid={
+            onMarkPayrollPaid ||
+            (async () => ({ linkedExpenseId: "", expenseCreated: false }))
+          }
+        />
       )}
     </div>
   );

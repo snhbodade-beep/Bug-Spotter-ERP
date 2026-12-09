@@ -101,7 +101,7 @@ export const ALLOWED_TABS_BY_ROLE: Record<UserRole, string[]> = {
     "exports",
     "notifications"
   ],
-  READ_ONLY_MANAGEMENT: ["dashboard", "reports"]
+  READ_ONLY_MANAGEMENT: ["dashboard", "students", "courses", "batches", "reports"]
 };
 
 export function canAccessTab(role: UserRole | undefined | null, tabId: string): boolean {
