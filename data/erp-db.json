@@ -1,0 +1,699 @@
+{
+  "courses": [
+    {
+      "id": "course-1",
+      "name": "Full-Stack Web Development (MERN)",
+      "code": "FS-MERN",
+      "duration": "6 Months",
+      "totalFee": 4500000,
+      "syllabus": [
+        "HTML5, CSS3, ES6+",
+        "React 19 & Next.js 15",
+        "Node.js & Express Architecture",
+        "PostgreSQL & Prisma",
+        "Tailwind CSS & Shadcn UI",
+        "Cloud Infrastructure & CI/CD"
+      ],
+      "active": true
+    },
+    {
+      "id": "course-2",
+      "name": "Java Enterprise Architecture & Spring Boot",
+      "code": "JAVA-EE",
+      "duration": "4 Months",
+      "totalFee": 3500000,
+      "syllabus": [
+        "Java Core & Advanced Patterns",
+        "Spring MVC & Hibernate ORM",
+        "Microservices Architecture",
+        "Docker, Kubernetes & AWS Deployment",
+        "GraphQL & REST API Design",
+        "Testing with JUnit & Mockito"
+      ],
+      "active": true
+    },
+    {
+      "id": "course-3",
+      "name": "Automated QA & Software Testing Engineering",
+      "code": "QA-AUTO",
+      "duration": "3 Months",
+      "totalFee": 2800000,
+      "syllabus": [
+        "Manual Testing Methodologies",
+        "Selenium WebDriver with Java",
+        "Cypress & playwright for Modern JS",
+        "API Automated Testing using Postman",
+        "Performance Testing with JMeter",
+        "Agile & Jira Workflows"
+      ],
+      "active": true
+    },
+    {
+      "id": "course-4",
+      "name": "Python Essentials & Practical Machine Learning",
+      "code": "PY-ML",
+      "duration": "4 Months",
+      "totalFee": 4000000,
+      "syllabus": [
+        "Python Programming Fundamentals",
+        "Data Science Stack (Pandas, Numpy)",
+        "Supervised & Unsupervised Models",
+        "Deep Learning with TensorFlow/PyTorch",
+        "Retrieval-Augmented Generation (RAG)",
+        "MLOps & Model API Deployment"
+      ],
+      "active": true
+    }
+  ],
+  "batches": [
+    {
+      "id": "batch-1",
+      "name": "MERN Ninja - Evening Cohort",
+      "courseId": "course-1",
+      "trainer": "Nisha Patel",
+      "startDate": "2026-05-10",
+      "timings": "06:30 PM - 08:30 PM",
+      "status": "Active",
+      "maxSeats": 25,
+      "filledSeats": 3
+    },
+    {
+      "id": "batch-2",
+      "name": "Java Masters - Morning Accelerator",
+      "courseId": "course-2",
+      "trainer": "Sumit Kumar",
+      "startDate": "2026-04-12",
+      "timings": "08:30 AM - 10:30 AM",
+      "status": "Active",
+      "maxSeats": 30,
+      "filledSeats": 2
+    },
+    {
+      "id": "batch-3",
+      "name": "QA Automated Testing - Weekend Special",
+      "courseId": "course-3",
+      "trainer": "Rahul Verma",
+      "startDate": "2026-06-15",
+      "timings": "10:00 AM - 02:00 PM",
+      "status": "Upcoming",
+      "maxSeats": 20,
+      "filledSeats": 1
+    }
+  ],
+  "students": [
+    {
+      "id": "student-1",
+      "name": "Abhishek Sharma",
+      "email": "abhishek.sharma@example.com",
+      "phone": "+91 98765 43210",
+      "courseId": "course-1",
+      "batchId": "batch-1",
+      "registrationDate": "2026-05-08",
+      "status": "Active",
+      "notes": "Requires flexible hours for project submissions.",
+      "paymentScheme": "Installments",
+      "totalFee": 4500000,
+      "discount": 500000,
+      "netPayable": 4000000,
+      "installments": [
+        {
+          "id": "inst-1-1",
+          "dueDate": "2026-05-10",
+          "amount": 2000000,
+          "status": "Paid",
+          "paidDate": "2026-05-09",
+          "paymentMethod": "UPI",
+          "transactionId": "TXN586392150",
+          "receiptNumber": "REC-2026-001"
+        },
+        {
+          "id": "inst-1-2",
+          "dueDate": "2026-06-10",
+          "amount": 1000000,
+          "status": "Pending"
+        },
+        {
+          "id": "inst-1-3",
+          "dueDate": "2026-07-10",
+          "amount": 1000000,
+          "status": "Pending"
+        }
+      ]
+    },
+    {
+      "id": "student-2",
+      "name": "Priya Nair",
+      "email": "priya.nair@example.com",
+      "phone": "+91 87654 32109",
+      "courseId": "course-1",
+      "batchId": "batch-1",
+      "registrationDate": "2026-05-09",
+      "status": "Active",
+      "notes": "Referred by alum; eligible for special referral discount.",
+      "paymentScheme": "One-Time",
+      "totalFee": 4500000,
+      "discount": 700000,
+      "netPayable": 3800000,
+      "installments": [
+        {
+          "id": "inst-2-1",
+          "dueDate": "2026-05-09",
+          "amount": 3800000,
+          "status": "Paid",
+          "paidDate": "2026-05-09",
+          "paymentMethod": "Bank Transfer",
+          "transactionId": "TXN921834923",
+          "receiptNumber": "REC-2026-002"
+        }
+      ]
+    },
+    {
+      "id": "student-3",
+      "name": "Rohan Das",
+      "email": "rohan.das@example.com",
+      "phone": "+91 76543 21098",
+      "courseId": "course-2",
+      "batchId": "batch-2",
+      "registrationDate": "2026-04-10",
+      "status": "Active",
+      "notes": "Fast learner, working on Spring Cloud microservice lab.",
+      "paymentScheme": "Installments",
+      "totalFee": 3500000,
+      "discount": 300000,
+      "netPayable": 3200000,
+      "installments": [
+        {
+          "id": "inst-3-1",
+          "dueDate": "2026-04-12",
+          "amount": 1600000,
+          "status": "Paid",
+          "paidDate": "2026-04-12",
+          "paymentMethod": "UPI",
+          "transactionId": "TXN774129321",
+          "receiptNumber": "REC-2026-003"
+        },
+        {
+          "id": "inst-3-2",
+          "dueDate": "2026-05-12",
+          "amount": 1600000,
+          "status": "Overdue"
+        }
+      ]
+    },
+    {
+      "id": "student-4",
+      "name": "Siddharth Deshmukh",
+      "email": "siddharth.d@example.com",
+      "phone": "+91 99887 76655",
+      "courseId": "course-2",
+      "batchId": "batch-2",
+      "registrationDate": "2026-04-11",
+      "status": "Active",
+      "notes": "Corporate sponsorship. Outstanding paperwork.",
+      "paymentScheme": "One-Time",
+      "totalFee": 3500000,
+      "discount": 500000,
+      "netPayable": 3000000,
+      "installments": [
+        {
+          "id": "inst-4-1",
+          "dueDate": "2026-04-12",
+          "amount": 3000000,
+          "status": "Paid",
+          "paidDate": "2026-04-11",
+          "paymentMethod": "Card",
+          "transactionId": "TXN348912781",
+          "receiptNumber": "REC-2026-004"
+        }
+      ]
+    },
+    {
+      "id": "student-5",
+      "name": "Meera Iyer",
+      "email": "meera.iyer@example.com",
+      "phone": "+91 88990 01122",
+      "courseId": "course-3",
+      "batchId": "batch-3",
+      "registrationDate": "2026-05-25",
+      "status": "Active",
+      "notes": "Enrolled in weekend QA stream.",
+      "paymentScheme": "Installments",
+      "totalFee": 2800000,
+      "discount": 0,
+      "netPayable": 2800000,
+      "installments": [
+        {
+          "id": "inst-5-1",
+          "dueDate": "2026-06-15",
+          "amount": 1400000,
+          "status": "Pending"
+        },
+        {
+          "id": "inst-5-2",
+          "dueDate": "2026-07-15",
+          "amount": 1400000,
+          "status": "Pending"
+        }
+      ]
+    },
+    {
+      "id": "student-6",
+      "name": "Karan Johar",
+      "email": "karan.j@example.com",
+      "phone": "+91 77665 54433",
+      "courseId": "course-1",
+      "batchId": "batch-1",
+      "registrationDate": "2026-05-10",
+      "status": "DropOut",
+      "notes": "Relocated out of state. Cancelled enrollment after Day 2.",
+      "paymentScheme": "Installments",
+      "totalFee": 4500000,
+      "discount": 1500000,
+      "netPayable": 3000000,
+      "installments": [
+        {
+          "id": "inst-6-1",
+          "dueDate": "2026-05-10",
+          "amount": 1500000,
+          "status": "Paid",
+          "paidDate": "2026-05-10",
+          "paymentMethod": "UPI",
+          "transactionId": "TXN112233990",
+          "receiptNumber": "REC-2026-005"
+        },
+        {
+          "id": "inst-6-2",
+          "dueDate": "2026-06-10",
+          "amount": 1500000,
+          "status": "Pending"
+        }
+      ]
+    }
+  ],
+  "expenses": [
+    {
+      "id": "exp-1",
+      "category": "Office Rent",
+      "description": "May Month rent for Bug Spotter main training campus",
+      "amount": 5500000,
+      "date": "2026-05-01",
+      "paidTo": "Dynamic Realties Ltd.",
+      "paymentMethod": "Bank Transfer",
+      "referenceNumber": "TXN_EXP_599182",
+      "status": "Paid"
+    },
+    {
+      "id": "exp-2",
+      "category": "Salaries",
+      "description": "Trainer salary - Sumit Kumar (Java Spring Boot Expert)",
+      "amount": 7200000,
+      "date": "2026-05-28",
+      "paidTo": "Sumit Kumar",
+      "paymentMethod": "Bank Transfer",
+      "referenceNumber": "TXN_SAL_2812",
+      "status": "Paid"
+    },
+    {
+      "id": "exp-3",
+      "category": "Salaries",
+      "description": "Trainer salary - Nisha Patel (Full-Stack Lecturer)",
+      "amount": 6800000,
+      "date": "2026-05-28",
+      "paidTo": "Nisha Patel",
+      "paymentMethod": "Bank Transfer",
+      "referenceNumber": "TXN_SAL_2813",
+      "status": "Paid"
+    },
+    {
+      "id": "exp-4",
+      "category": "Cloud & Software",
+      "description": "AWS Lab environments + Cloud DB licenses for student projects",
+      "amount": 1480000,
+      "date": "2026-05-15",
+      "paidTo": "Amazon Web Services",
+      "paymentMethod": "Bank Transfer",
+      "referenceNumber": "AWS-MAY-39912",
+      "status": "Paid"
+    },
+    {
+      "id": "exp-5",
+      "category": "Marketing",
+      "description": "Google Ads & Instagram Campaign for MERN New Batches",
+      "amount": 2500000,
+      "date": "2026-05-05",
+      "paidTo": "Meta & Google Ads Agency",
+      "paymentMethod": "UPI",
+      "referenceNumber": "TXM-MKT-99120",
+      "status": "Paid"
+    },
+    {
+      "id": "exp-6",
+      "category": "Utilities",
+      "description": "High-speed broadband (2 lines) and electricity charges for server lab",
+      "amount": 980000,
+      "date": "2026-05-20",
+      "paidTo": "Tata Communications & MSEDCL",
+      "paymentMethod": "UPI",
+      "referenceNumber": "TXN_UTI_4881",
+      "status": "Paid"
+    }
+  ],
+  "payments": [
+    {
+      "id": "pay-1",
+      "studentId": "student-1",
+      "studentName": "Abhishek Sharma",
+      "courseName": "Full-Stack Web Development (MERN)",
+      "amountPaid": 2000000,
+      "paymentDate": "2026-05-09",
+      "paymentMethod": "UPI",
+      "receiptNumber": "REC-2026-001",
+      "transactionId": "TXN586392150",
+      "notes": "Admission advance installment."
+    },
+    {
+      "id": "pay-2",
+      "studentId": "student-2",
+      "studentName": "Priya Nair",
+      "courseName": "Full-Stack Web Development (MERN)",
+      "amountPaid": 3800000,
+      "paymentDate": "2026-05-09",
+      "paymentMethod": "Bank Transfer",
+      "receiptNumber": "REC-2026-002",
+      "transactionId": "TXN921834923",
+      "notes": "One-time complete course fee payment with special referral discount applied."
+    },
+    {
+      "id": "pay-3",
+      "studentId": "student-3",
+      "studentName": "Rohan Das",
+      "courseName": "Java Enterprise Architecture & Spring Boot",
+      "amountPaid": 1600000,
+      "paymentDate": "2026-04-12",
+      "paymentMethod": "UPI",
+      "receiptNumber": "REC-2026-003",
+      "transactionId": "TXN774129321",
+      "notes": "Java Masters first installment."
+    },
+    {
+      "id": "pay-4",
+      "studentId": "student-4",
+      "studentName": "Siddharth Deshmukh",
+      "courseName": "Java Enterprise Architecture & Spring Boot",
+      "amountPaid": 3000000,
+      "paymentDate": "2026-04-11",
+      "paymentMethod": "Card",
+      "receiptNumber": "REC-2026-004",
+      "transactionId": "TXN348912781",
+      "notes": "One-Time payment."
+    },
+    {
+      "id": "pay-5",
+      "studentId": "student-6",
+      "studentName": "Karan Johar",
+      "courseName": "Full-Stack Web Development (MERN)",
+      "amountPaid": 1500000,
+      "paymentDate": "2026-05-10",
+      "paymentMethod": "UPI",
+      "receiptNumber": "REC-2026-005",
+      "transactionId": "TXN112233990",
+      "notes": "Initial installment processed prior to cancellation request."
+    }
+  ],
+  "settings": {
+    "instituteName": "Bug Spotter Institute (Main Campus)",
+    "logoPlaceholder": "🐞 BUG SPOTTER ERP",
+    "address": "Bug Spotter Tower, Suite 404, IT Park Zone, Pune, Maharashtra 411057",
+    "phone": "+91 20 4400 9988",
+    "email": "billing@bugspotter.in",
+    "gstNumber": "27AAACB3489G1Z8",
+    "discountPolicy": "Maximum up to 15% on direct counselor approval. Regular reference programs apply.",
+    "gracePeriodDays": 5,
+    "taxRate": 18,
+    "showDemoSwitcher": true
+  },
+  "logs": [
+    {
+      "id": "log-1796719596180-297",
+      "timestamp": "2026-12-08T08:46:36.180Z",
+      "category": "Auth",
+      "action": "Login",
+      "description": "Demo role switch sign-in: Master Super Admin (Super Admin).",
+      "userEmail": "superadmin@bugspotter.in",
+      "userRole": "Super Admin"
+    },
+    {
+      "id": "log-1796451532811-704",
+      "timestamp": "2026-12-05T06:18:52.811Z",
+      "category": "Auth",
+      "action": "Logout",
+      "description": "Operator signed out before session timeout: Executive Director (Read-Only) (Read-Only Management).",
+      "userEmail": "management@bugspotter.in",
+      "userRole": "Read-Only Management"
+    },
+    {
+      "id": "log-1796451532633-590",
+      "timestamp": "2026-12-05T06:18:52.633Z",
+      "category": "Auth",
+      "action": "Login",
+      "description": "Demo role switch sign-in: Executive Director (Read-Only) (Read-Only Management).",
+      "userEmail": "management@bugspotter.in",
+      "userRole": "Read-Only Management"
+    },
+    {
+      "id": "log-1796451532466-282",
+      "timestamp": "2026-12-05T06:18:52.466Z",
+      "category": "Auth",
+      "action": "Logout",
+      "description": "Operator signed out before session timeout: Fee Collector Contributor (Contributor).",
+      "userEmail": "contributor@bugspotter.in",
+      "userRole": "Contributor"
+    },
+    {
+      "id": "log-1796451532302-963",
+      "timestamp": "2026-12-05T06:18:52.302Z",
+      "category": "Auth",
+      "action": "Login",
+      "description": "Demo role switch sign-in: Fee Collector Contributor (Contributor).",
+      "userEmail": "contributor@bugspotter.in",
+      "userRole": "Contributor"
+    },
+    {
+      "id": "log-1796451532113-847",
+      "timestamp": "2026-12-05T06:18:52.113Z",
+      "category": "Auth",
+      "action": "Logout",
+      "description": "Operator signed out before session timeout: Admin Officer (Admin).",
+      "userEmail": "admin@bugspotter.in",
+      "userRole": "Admin"
+    },
+    {
+      "id": "log-1796451531924-856",
+      "timestamp": "2026-12-05T06:18:51.924Z",
+      "category": "Auth",
+      "action": "Login",
+      "description": "Demo role switch sign-in: Admin Officer (Admin).",
+      "userEmail": "admin@bugspotter.in",
+      "userRole": "Admin"
+    },
+    {
+      "id": "log-1796451531743-730",
+      "timestamp": "2026-12-05T06:18:51.743Z",
+      "category": "Auth",
+      "action": "Logout",
+      "description": "Operator signed out before session timeout: Master Super Admin (Super Admin).",
+      "userEmail": "superadmin@bugspotter.in",
+      "userRole": "Super Admin"
+    },
+    {
+      "id": "log-1796451531580-554",
+      "timestamp": "2026-12-05T06:18:51.580Z",
+      "category": "Auth",
+      "action": "Login",
+      "description": "Demo role switch sign-in: Master Super Admin (Super Admin).",
+      "userEmail": "superadmin@bugspotter.in",
+      "userRole": "Super Admin"
+    },
+    {
+      "id": "log-1796397606866-784",
+      "timestamp": "2026-12-04T15:20:06.866Z",
+      "category": "Auth",
+      "action": "Login",
+      "description": "Demo role switch sign-in: Executive Director (Read-Only) (Read-Only Management).",
+      "userEmail": "management@bugspotter.in",
+      "userRole": "Read-Only Management"
+    },
+    {
+      "id": "log-1796397599953-961",
+      "timestamp": "2026-12-04T15:19:59.953Z",
+      "category": "Auth",
+      "action": "Login",
+      "description": "Demo role switch sign-in: Executive Director (Read-Only) (Read-Only Management).",
+      "userEmail": "management@bugspotter.in",
+      "userRole": "Read-Only Management"
+    },
+    {
+      "id": "log-1",
+      "timestamp": "2026-05-08T09:30:00Z",
+      "category": "Course",
+      "action": "Create",
+      "description": "New course added: Full-Stack Web Development (MERN) with Code FS-MERN",
+      "userEmail": "billing@bugspotter.in",
+      "userRole": "Admin"
+    },
+    {
+      "id": "log-2",
+      "timestamp": "2026-05-10T11:15:00Z",
+      "category": "Student",
+      "action": "Create",
+      "description": "Registered student Priya Nair in MERN Evening Cohort",
+      "userEmail": "counselor@bugspotter.in",
+      "userRole": "Counselor"
+    },
+    {
+      "id": "log-3",
+      "timestamp": "2026-05-10T11:20:00Z",
+      "category": "Fees",
+      "action": "Payment",
+      "description": "Generated Receipt REC-2026-002 for Priya Nair (Amount: ₹38,000)",
+      "userEmail": "billing@bugspotter.in",
+      "userRole": "Accountant"
+    }
+  ],
+  "notifications": [
+    {
+      "id": "notif-1",
+      "title": "Overdue Installment Found",
+      "message": "Rohan Das has an overdue Spring Boot installment of ₹16,000 (Due date was 2026-05-12).",
+      "type": "warning",
+      "timestamp": "2026-06-01T10:00:00Z",
+      "read": false
+    },
+    {
+      "id": "notif-2",
+      "title": "GST Filing Alert",
+      "message": "Monthly tax report for May 2026 is generated and ready for auditor review.",
+      "type": "info",
+      "timestamp": "2026-06-02T08:00:00Z",
+      "read": false
+    },
+    {
+      "id": "notif-3",
+      "title": "Successful Backup",
+      "message": "Bug Spotter Cloud Database Backup was successfully finalized at 02:00 AM.",
+      "type": "success",
+      "timestamp": "2026-06-02T02:00:00Z",
+      "read": true
+    }
+  ],
+  "users": [
+    {
+      "id": "user-sa",
+      "name": "Master Super Admin",
+      "email": "superadmin@bugspotter.in",
+      "mobile": "+91 99999 88888",
+      "role": "Super Admin",
+      "status": "Active",
+      "passwordHash": "$2b$10$BJ89tyI652R4v4IuNWtCQe4aGjfXlbLkIU54/iWvyqffdRVsuw1fG",
+      "createdDate": "2026-05-01",
+      "twoFactorEnabled": false,
+      "failedAttempts": 0,
+      "lockedUntil": null
+    },
+    {
+      "id": "user-ad",
+      "name": "Admin Officer",
+      "email": "admin@bugspotter.in",
+      "mobile": "+91 99999 77777",
+      "role": "Admin",
+      "status": "Active",
+      "passwordHash": "$2b$10$kET4/2fhheSQnynIw5yYeuLr/Wb4hDzttlrxB4dcclXdtvuDAwmem",
+      "createdDate": "2026-05-02",
+      "twoFactorEnabled": false,
+      "failedAttempts": 0,
+      "lockedUntil": null
+    },
+    {
+      "id": "user-co",
+      "name": "Fee Collector Contributor",
+      "email": "contributor@bugspotter.in",
+      "mobile": "+91 99999 66666",
+      "role": "Contributor",
+      "status": "Active",
+      "passwordHash": "$2b$10$bDvL.3.LzLhrfD0qfSY4muzOt/3cNHmstj1IY7rZm/8YKME6ud7aO",
+      "createdDate": "2026-05-03",
+      "twoFactorEnabled": false,
+      "failedAttempts": 0,
+      "lockedUntil": null
+    },
+    {
+      "id": "user-ro",
+      "name": "Executive Director (Read-Only)",
+      "email": "management@bugspotter.in",
+      "mobile": "+91 99999 55555",
+      "role": "Read-Only Management",
+      "status": "Active",
+      "passwordHash": "$2b$10$wEd9Rg26/O5aeF8ZJqEWEuIg424xHronbrS.pJYxBNGF3mxqU0kTq",
+      "createdDate": "2026-05-04",
+      "twoFactorEnabled": false,
+      "failedAttempts": 0,
+      "lockedUntil": null
+    }
+  ],
+  "permissions": [
+    {
+      "role": "Super Admin",
+      "userManagement": true,
+      "globalSettings": true,
+      "fullFinancials": true,
+      "studentWrite": true,
+      "studentDelete": true,
+      "expenseWrite": true,
+      "courseWrite": true,
+      "collectFees": true,
+      "auditLogs": true
+    },
+    {
+      "role": "Admin",
+      "userManagement": false,
+      "globalSettings": false,
+      "fullFinancials": true,
+      "studentWrite": true,
+      "studentDelete": false,
+      "expenseWrite": true,
+      "courseWrite": true,
+      "collectFees": true,
+      "auditLogs": true
+    },
+    {
+      "role": "Contributor",
+      "userManagement": false,
+      "globalSettings": false,
+      "fullFinancials": false,
+      "studentWrite": false,
+      "studentDelete": false,
+      "expenseWrite": true,
+      "courseWrite": false,
+      "collectFees": true,
+      "auditLogs": false
+    },
+    {
+      "role": "Read-Only Management",
+      "userManagement": false,
+      "globalSettings": false,
+      "fullFinancials": true,
+      "studentWrite": false,
+      "studentDelete": false,
+      "expenseWrite": false,
+      "courseWrite": false,
+      "collectFees": false,
+      "auditLogs": true
+    }
+  ],
+  "resetTokens": {},
+  "authLockouts": {},
+  "dataVersion": 3,
+  "migratedAt": "2026-12-04T15:19:51.976Z",
+  "migratedFromBackupFile": "erp-db.backup-v1-1796397591850.json",
+  "exportHistory": []
+}

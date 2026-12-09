@@ -1,0 +1,270 @@
+export type UserRole =
+  | "Super Admin"
+  | "Admin"
+  | "Contributor"
+  | "Read-Only Management"
+  | "Counselor"
+  | "Accountant";
+
+export interface User {
+  id: string;
+  name: string;
+  email: string;
+  mobile: string;
+  role: "Super Admin" | "Admin" | "Contributor" | "Read-Only Management";
+  status: "Active" | "Disabled";
+  password?: string; // Cleartext only for creation/transmission
+  passwordHash?: string;
+  createdDate: string;
+  twoFactorEnabled: boolean;
+  twoFactorSecret?: string;
+  failedAttempts?: number;
+  lockedUntil?: number | null;
+}
+
+export interface RolePermissions {
+  role: "Super Admin" | "Admin" | "Contributor" | "Read-Only Management";
+  userManagement: boolean;
+  globalSettings: boolean;
+  fullFinancials: boolean;
+  studentWrite: boolean;
+  studentDelete: boolean;
+  expenseWrite: boolean;
+  courseWrite: boolean;
+  collectFees: boolean;
+  auditLogs: boolean;
+}
+
+export interface Course {
+  id: string;
+  name: string;
+  code: string;
+  duration: string; // e.g. "3 Months", "6 Months"
+  totalFee: number; // Integer paise
+  syllabus: string[];
+  active: boolean;
+  description?: string;
+  trainer?: string;
+  discountRules?: string;
+  status?: "Active" | "Inactive";
+}
+
+export interface Batch {
+  id: string;
+  name: string;
+  courseId: string;
+  trainer: string;
+  startDate: string;
+  timings: string;
+  status: "Active" | "Upcoming" | "Completed";
+  maxSeats: number;
+  filledSeats: number;
+}
+
+export interface Student {
+  id: string;
+  studentIdAuto?: string;
+  name: string;
+  email: string;
+  phone: string;
+  alternateNumber?: string;
+  address?: string;
+  city?: string;
+  dob?: string;
+  gender?: string;
+  qualification?: string;
+  college?: string;
+  academicStatus?: string;
+  joiningDate?: string;
+  trainer?: string;
+  courseId: string;
+  batchId: string;
+  registrationDate: string;
+  status: "Active" | "Completed" | "Dropped" | "Hold" | "DropOut";
+  notes?: string;
+  paymentScheme: "One-Time" | "Installments";
+  totalFee: number; // Integer paise
+  discount: number; // Integer paise
+  discountType?: "Manual" | "Scholarship" | "Referral";
+  netPayable: number; // Integer paise
+  installments: Installment[];
+
+  documentPhotoStatus?: "Pending" | "Uploaded";
+  documentIdProofStatus?: "Pending" | "Uploaded";
+  documentAdmissionFormStatus?: "Pending" | "Uploaded";
+}
+
+export interface Installment {
+  id: string;
+  installmentNumber?: number;
+  dueDate: string;
+  amount: number; // Integer paise
+  status: "Paid" | "Pending" | "Partial" | "Overdue";
+  paidDate?: string;
+  paymentMethod?: "Cash" | "Card" | "UPI" | "Bank Transfer" | "Cheque";
+  transactionId?: string;
+  receiptNumber?: string;
+  amountPaidSoFar?: number; // Integer paise
+}
+
+export interface FeePayment {
+  id: string;
+  studentId: string;
+  studentName: string;
+  courseName: string;
+  amountPaid: number; // Integer paise
+  paymentDate: string;
+  paymentMethod: "Cash" | "Card" | "UPI" | "Bank Transfer" | "Cheque";
+  receiptNumber: string;
+  transactionId?: string;
+  notes?: string;
+}
+
+export interface Expense {
+  id: string;
+  date: string;
+  category:
+    | "Rent"
+    | "Salaries"
+    | "Marketing"
+    | "Electricity"
+    | "Internet"
+    | "Software Subscription"
+    | "Office Supplies"
+    | "Travel"
+    | "Miscellaneous"
+    | "Office Rent"
+    | "Cloud & Software"
+    | "Utilities";
+  amount: number; // Integer paise
+  vendor: string;
+  paidTo: string;
+  description: string;
+  paymentMethod: "Cash" | "Bank Transfer" | "UPI" | "Cheque" | "Card";
+  referenceNumber?: string;
+  status: "Paid" | "Pending";
+  uploadedBill?: string;
+  addedBy?: string;
+}
+
+export interface AuditLog {
+  id: string;
+  timestamp: string;
+  category: "Student" | "Course" | "Batch" | "Fees" | "Expense" | "Settings" | "Auth" | "Export";
+  action:
+    | "Create"
+    | "Update"
+    | "Delete"
+    | "Payment"
+    | "Restore"
+    | "Login"
+    | "Failed Login"
+    | "Lockout"
+    | "Logout"
+    | "Password Reset"
+    | "Export";
+  description: string;
+  userEmail: string;
+  userRole: UserRole | "Unknown";
+}
+
+export interface Notification {
+  id: string;
+  title: string;
+  message: string;
+  type: "info" | "warning" | "success";
+  timestamp: string;
+  read: boolean;
+}
+
+export interface InstituteSettings {
+  instituteName: string;
+  logoPlaceholder: string;
+  address: string;
+  phone: string;
+  email: string;
+  gstNumber: string;
+  discountPolicy: string;
+  gracePeriodDays: number;
+  taxRate: number;
+  showDemoSwitcher?: boolean;
+}
+
+export interface DashboardMetrics {
+  totalRevenue: number;
+  collectedFees: number;
+  pendingFees: number;
+  totalExpenses: number;
+  netIncome: number;
+  activeStudents: number;
+  totalCoursesCount: number;
+  totalBatchesCount: number;
+}
+
+export type ExportModuleId =
+  | "activity_logs"
+  | "audit_records"
+  | "payments"
+  | "students"
+  | "batches"
+  | "courses"
+  | "users"
+  | "reports";
+
+export type ExportFormat = "xlsx" | "pdf" | "csv";
+
+export type ExportScope = "all" | "filtered" | "selected";
+
+export interface ExportFilters {
+  dateFrom?: string;
+  dateTo?: string;
+  status?: string;
+  batchId?: string;
+  courseId?: string;
+  paymentStatus?: string;
+  studentQuery?: string;
+}
+
+export interface ExportRequestPayload {
+  modules: ExportModuleId[];
+  format: ExportFormat;
+  scope: ExportScope;
+  filters?: ExportFilters;
+  selectedIdsByModule?: Partial<Record<ExportModuleId, string[]>>;
+  selectedColumnsByModule?: Partial<Record<ExportModuleId, string[]>>;
+  includeSensitive?: boolean;
+}
+
+export interface ExportHistoryRecord {
+  id: string;
+  requestedByEmail: string;
+  requestedByName: string;
+  requestedByRole: UserRole | string;
+  modules: ExportModuleId[];
+  format: ExportFormat;
+  scope: ExportScope;
+  filters: ExportFilters;
+  selectedColumnsByModule: Partial<Record<ExportModuleId, string[]>>;
+  includeSensitive: boolean;
+  rowCount: number;
+  status: "queued" | "processing" | "completed" | "failed";
+  progress: number;
+  isBackground: boolean;
+  fileName: string;
+  mimeType: string;
+  createdAt: string;
+  completedAt?: string;
+  error?: string;
+}
+
+export interface ExportPreviewResult {
+  totalRows: number;
+  moduleCounts: Record<string, number>;
+  isBackground: boolean;
+  asyncThreshold: number;
+  bundleType: "single" | "workbook" | "zip";
+  sampleModule: ExportModuleId;
+  sampleColumns: Array<{ key: string; label: string; sensitive?: boolean }>;
+  sampleRows: Array<Record<string, any>>;
+  maskedFieldsNotice: string[];
+}

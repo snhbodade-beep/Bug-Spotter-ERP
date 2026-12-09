@@ -1,0 +1,289 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ==========================================================================
+   Bug Spotter ERP — Global Design Tokens
+   Change colors, radii, shadows, and typography from this single file.
+   ========================================================================== */
+:root {
+  /* Light Mode Palette */
+  --erp-primary: #3730A3;
+  --erp-primary-hover: #312E81;
+  --erp-primary-end: #6366F1;
+  --erp-primary-soft: rgba(55, 48, 163, 0.08);
+  --erp-primary-soft-border: rgba(55, 48, 163, 0.20);
+
+  --erp-accent: #34D399;
+  --erp-accent-ink: #065F46;
+  --erp-accent-soft: rgba(52, 211, 153, 0.14);
+  --erp-accent-border: rgba(16, 185, 129, 0.28);
+
+  --erp-bg-page: #F8F7FF;
+  --erp-bg-card: #FFFFFF;
+  --erp-bg-subtle: #F3F1FE;
+  --erp-bg-hover: #ECE9FD;
+  --erp-bg-input: #FFFFFF;
+
+  --erp-border: #E5E3F5;
+  --erp-border-strong: #D2CEEE;
+  --erp-shadow-card: 0 4px 20px rgba(55, 48, 163, 0.08);
+  --erp-shadow-card-hover: 0 10px 28px rgba(55, 48, 163, 0.13);
+
+  --erp-text-primary: #1E1B4B;
+  --erp-text-secondary: #6B7280;
+  --erp-text-muted: #6B7280;
+
+  --erp-warning: #F59E0B;
+  --erp-warning-soft: rgba(245, 158, 11, 0.12);
+  --erp-warning-border: rgba(245, 158, 11, 0.28);
+  --erp-warning-ink: #92400E;
+
+  --erp-danger: #F43F5E;
+  --erp-danger-soft: rgba(244, 63, 94, 0.10);
+  --erp-danger-border: rgba(244, 63, 94, 0.26);
+  --erp-danger-ink: #BE123C;
+
+  --erp-success: #10B981;
+  --erp-success-soft: rgba(16, 185, 129, 0.12);
+  --erp-success-border: rgba(16, 185, 129, 0.26);
+  --erp-success-ink: #047857;
+
+  /* Chart Palette (Light) */
+  --erp-chart-primary: #3730A3;
+  --erp-chart-indigo: #6366F1;
+  --erp-chart-accent: #34D399;
+  --erp-chart-success: #10B981;
+  --erp-chart-warning: #F59E0B;
+  --erp-chart-danger: #F43F5E;
+  --erp-chart-grid: #E5E3F5;
+  --erp-chart-axis: #6B7280;
+
+  /* Radii */
+  --erp-radius-card: 16px;
+  --erp-radius-btn: 10px;
+  --erp-radius-input: 10px;
+}
+
+.dark {
+  /* Dark Mode Palette */
+  --erp-primary: #8B5CF6;
+  --erp-primary-hover: #7C3AED;
+  --erp-primary-end: #6366F1;
+  --erp-primary-soft: rgba(139, 92, 246, 0.16);
+  --erp-primary-soft-border: rgba(139, 92, 246, 0.34);
+
+  --erp-accent: #22D3EE;
+  --erp-accent-ink: #67E8F9;
+  --erp-accent-soft: rgba(34, 211, 238, 0.14);
+  --erp-accent-border: rgba(34, 211, 238, 0.30);
+
+  --erp-bg-page: #0F172A;
+  --erp-bg-card: #1E293B;
+  --erp-bg-subtle: #162032;
+  --erp-bg-hover: #283548;
+  --erp-bg-input: #0F172A;
+
+  --erp-border: #334155;
+  --erp-border-strong: #475569;
+  --erp-shadow-card: 0 4px 20px rgba(2, 6, 23, 0.35);
+  --erp-shadow-card-hover: 0 10px 28px rgba(2, 6, 23, 0.48);
+
+  --erp-text-primary: #F1F5F9;
+  --erp-text-secondary: #94A3B8;
+  --erp-text-muted: #94A3B8;
+
+  --erp-warning: #F59E0B;
+  --erp-warning-soft: rgba(245, 158, 11, 0.16);
+  --erp-warning-border: rgba(245, 158, 11, 0.34);
+  --erp-warning-ink: #FCD34D;
+
+  --erp-danger: #F43F5E;
+  --erp-danger-soft: rgba(244, 63, 94, 0.16);
+  --erp-danger-border: rgba(244, 63, 94, 0.34);
+  --erp-danger-ink: #FDA4AF;
+
+  --erp-success: #10B981;
+  --erp-success-soft: rgba(16, 185, 129, 0.16);
+  --erp-success-border: rgba(16, 185, 129, 0.34);
+  --erp-success-ink: #6EE7B7;
+
+  /* Chart Palette (Dark) */
+  --erp-chart-primary: #8B5CF6;
+  --erp-chart-indigo: #6366F1;
+  --erp-chart-accent: #22D3EE;
+  --erp-chart-success: #34D399;
+  --erp-chart-warning: #F59E0B;
+  --erp-chart-danger: #F43F5E;
+  --erp-chart-grid: #334155;
+  --erp-chart-axis: #94A3B8;
+}
+
+@theme inline {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-erp-primary: var(--erp-primary);
+  --color-erp-primary-end: var(--erp-primary-end);
+  --color-erp-accent: var(--erp-accent);
+  --color-erp-page: var(--erp-bg-page);
+  --color-erp-card: var(--erp-bg-card);
+  --color-erp-subtle: var(--erp-bg-subtle);
+  --color-erp-border: var(--erp-border);
+  --color-erp-ink: var(--erp-text-primary);
+  --color-erp-muted: var(--erp-text-secondary);
+  --color-erp-warning: var(--erp-warning);
+  --color-erp-danger: var(--erp-danger);
+  --color-erp-success: var(--erp-success);
+
+  --radius-card: var(--erp-radius-card);
+  --radius-btn: var(--erp-radius-btn);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--erp-bg-page);
+    color: var(--erp-text-primary);
+    transition: background-color 200ms ease, color 200ms ease;
+  }
+
+  body {
+    background-color: var(--erp-bg-page);
+    color: var(--erp-text-primary);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    transition: background-color 200ms ease, color 200ms ease;
+  }
+
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    transition-duration: 200ms;
+    transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+}
+
+@layer components {
+  .erp-card {
+    background-color: var(--erp-bg-card);
+    border: 1px solid var(--erp-border);
+    border-radius: var(--erp-radius-card);
+    box-shadow: var(--erp-shadow-card);
+    transition: background-color 200ms ease, border-color 200ms ease, box-shadow 200ms ease, transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .erp-kpi-card {
+    background-color: var(--erp-bg-card);
+    border: 1px solid var(--erp-border);
+    border-radius: var(--erp-radius-card);
+    box-shadow: var(--erp-shadow-card);
+    transition: background-color 200ms ease, border-color 200ms ease, box-shadow 200ms ease, transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .erp-kpi-card:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--erp-shadow-card-hover);
+    border-color: var(--erp-primary-soft-border);
+  }
+
+  .erp-subcard {
+    background-color: var(--erp-bg-subtle);
+    border: 1px solid var(--erp-border);
+    border-radius: 12px;
+    transition: background-color 200ms ease, border-color 200ms ease;
+  }
+
+  .erp-btn {
+    border-radius: var(--erp-radius-btn);
+    transition: all 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .erp-btn-primary {
+    background: linear-gradient(135deg, var(--erp-primary) 0%, var(--erp-primary-end) 100%);
+    color: #FFFFFF;
+    border-radius: var(--erp-radius-btn);
+    box-shadow: 0 4px 14px rgba(55, 48, 163, 0.22);
+    transition: all 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .erp-btn-primary:hover:not(:disabled) {
+    filter: brightness(1.06);
+    transform: translateY(-1px);
+    box-shadow: 0 6px 18px rgba(55, 48, 163, 0.30);
+  }
+
+  .erp-btn-primary:active:not(:disabled) {
+    transform: translateY(0);
+  }
+
+  .erp-btn-secondary {
+    background-color: var(--erp-bg-subtle);
+    color: var(--erp-text-primary);
+    border: 1px solid var(--erp-border);
+    border-radius: var(--erp-radius-btn);
+    transition: all 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .erp-btn-secondary:hover:not(:disabled) {
+    background-color: var(--erp-bg-hover);
+    border-color: var(--erp-border-strong);
+  }
+
+  .erp-sidebar-active {
+    background: linear-gradient(135deg, #3730A3 0%, #6366F1 100%);
+    color: #FFFFFF;
+    border-radius: var(--erp-radius-btn);
+    box-shadow: 0 6px 16px rgba(55, 48, 163, 0.24);
+  }
+
+  .erp-input {
+    background-color: var(--erp-bg-input);
+    border: 1px solid var(--erp-border);
+    color: var(--erp-text-primary);
+    border-radius: var(--erp-radius-input);
+    transition: border-color 200ms ease, box-shadow 200ms ease, background-color 200ms ease;
+  }
+
+  .erp-input:focus {
+    outline: none;
+    border-color: var(--erp-primary);
+    box-shadow: 0 0 0 3px var(--erp-primary-soft);
+  }
+
+  .erp-table-wrap {
+    background-color: var(--erp-bg-card);
+    border: 1px solid var(--erp-border);
+    border-radius: 14px;
+    overflow: hidden;
+  }
+
+  .erp-table-head {
+    background-color: var(--erp-bg-subtle);
+    border-bottom: 1px solid var(--erp-border);
+    color: var(--erp-text-secondary);
+  }
+
+  .erp-table-row {
+    border-bottom: 1px solid var(--erp-border);
+    transition: background-color 150ms ease;
+  }
+
+  .erp-table-row:last-child {
+    border-bottom: none;
+  }
+
+  .erp-table-row:hover {
+    background-color: var(--erp-bg-subtle);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

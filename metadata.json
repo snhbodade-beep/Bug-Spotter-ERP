@@ -1,0 +1,8 @@
+{
+  "name": "Remix Remix: Remix: Bug Spotter ERP",
+  "description": "Enterprise-grade Fees, Expense \u0026 Revenue Management System for Bug Spotter Software Training Institute, with automated installment tracking, expense analytics, reporting, and AI-driven business insights.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

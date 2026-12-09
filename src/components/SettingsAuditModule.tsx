@@ -1,0 +1,594 @@
+import React, { useState, useEffect, useRef } from "react";
+import {
+  Settings,
+  Activity,
+  Save,
+  RotateCcw,
+  ShieldCheck,
+  Search,
+  Database,
+  CheckCircle2
+} from "lucide-react";
+import { AuditLog, InstituteSettings } from "../types";
+import PrismaErModule from "./PrismaErModule";
+import {
+  clearFormDraft,
+  loadFormDraft,
+  saveFormDraft,
+  setDemoSwitcherVisibilityPref
+} from "../utils/authSecurity";
+
+interface SettingsAuditModuleProps {
+  settings: InstituteSettings;
+  logs: AuditLog[];
+  onUpdateSettings: (payload: any) => void;
+  onResetDatabase: () => void;
+  canEditSettings?: boolean;
+  draftUserEmail?: string | null;
+}
+
+const DRAFT_KEY = "settings-form";
+
+export default function SettingsAuditModule({
+  settings,
+  logs,
+  onUpdateSettings,
+  onResetDatabase,
+  canEditSettings = true,
+  draftUserEmail
+}: SettingsAuditModuleProps) {
+  const [activeSubTab, setActiveSubTab] = useState<"settings" | "logs" | "schema">("settings");
+
+  // Search for audit logs
+  const [auditSearch, setAuditSearch] = useState("");
+  const [selectedCategoryFilter, setSelectedCategoryFilter] = useState("all");
+
+  // Form states
+  const [instName, setInstName] = useState(settings.instituteName);
+  const [instAddr, setInstAddr] = useState(settings.address);
+  const [instPhone, setInstPhone] = useState(settings.phone);
+  const [instEmail, setInstEmail] = useState(settings.email);
+  const [instGst, setInstGst] = useState(settings.gstNumber);
+  const [instPolicy, setInstPolicy] = useState(settings.discountPolicy);
+  const [instGrace, setInstGrace] = useState(settings.gracePeriodDays);
+  const [instTax, setInstTax] = useState(settings.taxRate);
+  const [showDemoSwitcherFlag, setShowDemoSwitcherFlag] = useState<boolean>(
+    settings.showDemoSwitcher !== undefined ? settings.showDemoSwitcher : true
+  );
+
+  const [saveNotice, setSaveNotice] = useState("");
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+
+  const draftInitializedRef = useRef(false);
+  const hasRestoredDraftRef = useRef(false);
+
+  // Restore unsaved draft first, otherwise sync with props
+  useEffect(() => {
+    if (!draftUserEmail) {
+      draftInitializedRef.current = true;
+      return;
+    }
+    const saved = loadFormDraft(draftUserEmail, DRAFT_KEY);
+    if (saved) {
+      hasRestoredDraftRef.current = true;
+      if (saved.instName !== undefined) setInstName(saved.instName);
+      if (saved.instAddr !== undefined) setInstAddr(saved.instAddr);
+      if (saved.instPhone !== undefined) setInstPhone(saved.instPhone);
+      if (saved.instEmail !== undefined) setInstEmail(saved.instEmail);
+      if (saved.instGst !== undefined) setInstGst(saved.instGst);
+      if (saved.instPolicy !== undefined) setInstPolicy(saved.instPolicy);
+      if (saved.instGrace !== undefined) setInstGrace(saved.instGrace);
+      if (saved.instTax !== undefined) setInstTax(saved.instTax);
+      if (saved.showDemoSwitcherFlag !== undefined) setShowDemoSwitcherFlag(saved.showDemoSwitcherFlag);
+    }
+    draftInitializedRef.current = true;
+  }, [draftUserEmail]);
+
+  useEffect(() => {
+    if (hasRestoredDraftRef.current) return;
+    setInstName(settings.instituteName);
+    setInstAddr(settings.address);
+    setInstPhone(settings.phone);
+    setInstEmail(settings.email);
+    setInstGst(settings.gstNumber);
+    setInstPolicy(settings.discountPolicy);
+    setInstGrace(settings.gracePeriodDays);
+    setInstTax(settings.taxRate);
+    setShowDemoSwitcherFlag(settings.showDemoSwitcher !== undefined ? settings.showDemoSwitcher : true);
+  }, [settings]);
+
+  // Auto-save unsaved changes when dirty
+  const isDirty =
+    instName !== settings.instituteName ||
+    instAddr !== settings.address ||
+    instPhone !== settings.phone ||
+    instEmail !== settings.email ||
+    instGst !== settings.gstNumber ||
+    instPolicy !== settings.discountPolicy ||
+    Number(instGrace) !== Number(settings.gracePeriodDays) ||
+    Number(instTax) !== Number(settings.taxRate) ||
+    showDemoSwitcherFlag !== (settings.showDemoSwitcher !== undefined ? settings.showDemoSwitcher : true);
+
+  useEffect(() => {
+    if (!draftInitializedRef.current || !draftUserEmail || !canEditSettings) return;
+    if (isDirty) {
+      saveFormDraft(draftUserEmail, DRAFT_KEY, {
+        instName,
+        instAddr,
+        instPhone,
+        instEmail,
+        instGst,
+        instPolicy,
+        instGrace,
+        instTax,
+        showDemoSwitcherFlag
+      });
+    } else {
+      clearFormDraft(draftUserEmail, DRAFT_KEY);
+    }
+  }, [
+    draftUserEmail,
+    canEditSettings,
+    isDirty,
+    instName,
+    instAddr,
+    instPhone,
+    instEmail,
+    instGst,
+    instPolicy,
+    instGrace,
+    instTax,
+    showDemoSwitcherFlag
+  ]);
+
+  useEffect(() => {
+    const handleFlush = () => {
+      if (draftUserEmail && canEditSettings && isDirty) {
+        saveFormDraft(draftUserEmail, DRAFT_KEY, {
+          instName,
+          instAddr,
+          instPhone,
+          instEmail,
+          instGst,
+          instPolicy,
+          instGrace,
+          instTax,
+          showDemoSwitcherFlag
+        });
+      }
+    };
+    window.addEventListener("bugspotter:flush-drafts", handleFlush);
+    return () => window.removeEventListener("bugspotter:flush-drafts", handleFlush);
+  }, [
+    draftUserEmail,
+    canEditSettings,
+    isDirty,
+    instName,
+    instAddr,
+    instPhone,
+    instEmail,
+    instGst,
+    instPolicy,
+    instGrace,
+    instTax,
+    showDemoSwitcherFlag
+  ]);
+
+  const handleSaveSettings = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canEditSettings) return;
+    setDemoSwitcherVisibilityPref(showDemoSwitcherFlag);
+    onUpdateSettings({
+      instituteName: instName,
+      address: instAddr,
+      phone: instPhone,
+      email: instEmail,
+      gstNumber: instGst,
+      discountPolicy: instPolicy,
+      gracePeriodDays: Number(instGrace),
+      taxRate: Number(instTax),
+      showDemoSwitcher: showDemoSwitcherFlag
+    });
+    hasRestoredDraftRef.current = false;
+    clearFormDraft(draftUserEmail, DRAFT_KEY);
+    setSaveNotice("Institute corporate settings successfully updated.");
+    setTimeout(() => setSaveNotice(""), 4500);
+  };
+
+  const handleConfirmReset = () => {
+    if (!canEditSettings) return;
+    setConfirmResetOpen(false);
+    clearFormDraft(draftUserEmail, DRAFT_KEY);
+    onResetDatabase();
+    setSaveNotice("Factory sample dataset restored.");
+    setTimeout(() => setSaveNotice(""), 4500);
+  };
+
+  const filteredLogs = logs.filter((log) => {
+    const matchesSearch =
+      log.description.toLowerCase().includes(auditSearch.toLowerCase()) ||
+      log.userEmail.toLowerCase().includes(auditSearch.toLowerCase());
+
+    const matchesCategory = selectedCategoryFilter === "all" || log.category === selectedCategoryFilter;
+
+    return matchesSearch && matchesCategory;
+  });
+
+  return (
+    <div id="settings-audit" className="space-y-6">
+      {/* Tab Selectors */}
+      <div className="flex flex-wrap gap-2 border-b border-erp-border pb-3">
+        <button
+          onClick={() => setActiveSubTab("settings")}
+          className={`px-3.5 py-2 text-xs font-semibold transition-all rounded-[10px] ${
+            activeSubTab === "settings"
+              ? "erp-sidebar-active"
+              : "text-erp-muted hover:text-erp-ink hover:bg-[var(--erp-bg-hover)]"
+          }`}
+        >
+          <span className="flex items-center gap-1.5">
+            <Settings className="w-4 h-4" /> Global Corporate Settings
+          </span>
+        </button>
+        <button
+          onClick={() => setActiveSubTab("logs")}
+          className={`px-3.5 py-2 text-xs font-semibold transition-all rounded-[10px] tabular-nums ${
+            activeSubTab === "logs"
+              ? "erp-sidebar-active"
+              : "text-erp-muted hover:text-erp-ink hover:bg-[var(--erp-bg-hover)]"
+          }`}
+        >
+          <span className="flex items-center gap-1.5">
+            <Activity className="w-4 h-4" /> Chronological Audit Logs ({logs.length})
+          </span>
+        </button>
+        <button
+          onClick={() => setActiveSubTab("schema")}
+          className={`px-3.5 py-2 text-xs font-semibold transition-all rounded-[10px] ${
+            activeSubTab === "schema"
+              ? "erp-sidebar-active"
+              : "text-erp-muted hover:text-erp-ink hover:bg-[var(--erp-bg-hover)]"
+          }`}
+        >
+          <span className="flex items-center gap-1.5">
+            <Database className="w-4 h-4" /> PostgreSQL Schema &amp; Prisma ER Map
+          </span>
+        </button>
+      </div>
+
+      {/* RENDER VIEW: SETTINGS */}
+      {activeSubTab === "settings" && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-8 erp-card p-6">
+            {!canEditSettings && (
+              <div className="mb-4 bg-[var(--erp-warning-soft)] border border-[var(--erp-warning-border)] text-[var(--erp-warning-ink)] px-3.5 py-2.5 rounded-[10px] text-xs font-medium">
+                Read-only mode: Modifying institute settings or resetting data requires Super Admin clearance.
+              </div>
+            )}
+
+            {saveNotice && (
+              <div className="mb-4 bg-[var(--erp-success-soft)] border border-[var(--erp-success-border)] text-[var(--erp-success-ink)] px-3.5 py-2.5 rounded-[10px] text-xs font-semibold flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-[var(--erp-success)] shrink-0" />
+                <span>{saveNotice}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSaveSettings} className="space-y-5">
+              <div className="border-b border-erp-border pb-3 mb-2">
+                <h3 className="text-base font-bold text-erp-ink">Institute Billing &amp; Invoicing Config</h3>
+                <p className="text-xs text-erp-muted">
+                  Configure tax rates, discount guidelines, corporate address, GSTIN, and demo controls.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-1 md:col-span-2">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase tracking-wider">
+                    Institute Corporate Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    disabled={!canEditSettings}
+                    value={instName}
+                    onChange={(e) => setInstName(e.target.value)}
+                    className="erp-input w-full text-sm px-3 py-2 disabled:opacity-60"
+                  />
+                </div>
+
+                <div className="space-y-1 md:col-span-2">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase tracking-wider">
+                    Campus Physical Address
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    disabled={!canEditSettings}
+                    value={instAddr}
+                    onChange={(e) => setInstAddr(e.target.value)}
+                    className="erp-input w-full text-sm px-3 py-2 disabled:opacity-60"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase tracking-wider">
+                    Academic Billing Support Phone
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    disabled={!canEditSettings}
+                    value={instPhone}
+                    onChange={(e) => setInstPhone(e.target.value)}
+                    className="erp-input w-full text-sm px-3 py-2 font-mono tabular-nums disabled:opacity-60"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase tracking-wider">
+                    Finances Support Email
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    disabled={!canEditSettings}
+                    value={instEmail}
+                    onChange={(e) => setInstEmail(e.target.value)}
+                    className="erp-input w-full text-sm px-3 py-2 disabled:opacity-60"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase tracking-wider">
+                    GSTIN Number (Tax Registration)
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    disabled={!canEditSettings}
+                    value={instGst}
+                    onChange={(e) => setInstGst(e.target.value)}
+                    className="erp-input w-full text-sm px-3 py-2 font-mono uppercase disabled:opacity-60"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase tracking-wider">
+                    Installments Grace Days
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    disabled={!canEditSettings}
+                    value={instGrace}
+                    onChange={(e) => setInstGrace(Number(e.target.value))}
+                    className="erp-input w-full text-sm px-3 py-2 font-mono tabular-nums disabled:opacity-60"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase tracking-wider">
+                    CGST+SGST Tax Class (%)
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    disabled={!canEditSettings}
+                    value={instTax}
+                    onChange={(e) => setInstTax(Number(e.target.value))}
+                    className="erp-input w-full text-sm px-3 py-2 font-mono tabular-nums disabled:opacity-60"
+                  />
+                </div>
+
+                {/* Demo Switcher visibility flag */}
+                <div className="erp-subcard space-y-1 flex flex-col justify-center px-3.5 py-2.5">
+                  <label className="flex items-center gap-2 text-xs font-semibold text-erp-ink cursor-pointer">
+                    <input
+                      type="checkbox"
+                      disabled={!canEditSettings}
+                      checked={showDemoSwitcherFlag}
+                      onChange={(e) => setShowDemoSwitcherFlag(e.target.checked)}
+                      className="rounded border-erp-border accent-[var(--erp-primary)]"
+                    />
+                    <span>Show Demo Login Switcher</span>
+                  </label>
+                  <span className="text-[10px] text-erp-muted">
+                    Uncheck to hide the 4-role Demo Switcher on login &amp; header for non-demo production use (or set
+                    VITE_SHOW_DEMO_SWITCHER=false).
+                  </span>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-erp-muted uppercase tracking-wider">
+                  Standard Corporate Discount Policy Memo
+                </label>
+                <textarea
+                  disabled={!canEditSettings}
+                  value={instPolicy}
+                  onChange={(e) => setInstPolicy(e.target.value)}
+                  className="erp-input w-full text-sm p-3 h-24 disabled:opacity-60"
+                />
+              </div>
+
+              {canEditSettings && (
+                <div className="flex justify-end pt-2">
+                  <button
+                    type="submit"
+                    className="erp-btn-primary px-5 py-2 text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <Save className="w-4 h-4" /> Commit Changes to Database
+                  </button>
+                </div>
+              )}
+            </form>
+          </div>
+
+          <div className="lg:col-span-4 space-y-6">
+            <div className="erp-card p-5 space-y-4">
+              <div className="flex items-center gap-2.5 text-erp-ink">
+                <div className="p-2 bg-[var(--erp-success-soft)] text-[var(--erp-success)] rounded-[10px] shrink-0">
+                  <ShieldCheck className="w-4 h-4" />
+                </div>
+                <h4 className="text-sm font-bold text-erp-ink">ERP System Integrity</h4>
+              </div>
+
+              <ul className="space-y-2.5 text-xs text-erp-muted">
+                <li className="flex items-center gap-2">
+                  <span className="w-2 h-2 bg-[var(--erp-success)] rounded-full inline-block shrink-0"></span>
+                  <span>Money Engine: Exact integer paise</span>
+                </li>
+                <li className="flex items-center gap-2">
+                  <span className="w-2 h-2 bg-[var(--erp-success)] rounded-full inline-block shrink-0"></span>
+                  <span>Database link: versioned JSON active</span>
+                </li>
+                <li className="flex items-center gap-2">
+                  <span className="w-2 h-2 bg-[var(--erp-success)] rounded-full inline-block shrink-0"></span>
+                  <span>Auth Guard: 5-attempt lockout &amp; RBAC</span>
+                </li>
+              </ul>
+            </div>
+
+            <div className="erp-card p-5 border-[var(--erp-danger-border)] space-y-4">
+              <div className="flex items-center gap-2.5 text-erp-ink">
+                <div className="p-2 bg-[var(--erp-danger-soft)] text-[var(--erp-danger)] rounded-[10px] shrink-0">
+                  <Database className="w-4 h-4" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-erp-ink">ERP Demo Reset</h4>
+                  <p className="text-[10px] text-erp-muted">Restore factory sample files.</p>
+                </div>
+              </div>
+
+              <p className="text-xs text-erp-muted leading-relaxed">
+                Archive current snapshot to a backup key and reload the standard cohort demo database.
+              </p>
+
+              {!confirmResetOpen ? (
+                <button
+                  type="button"
+                  disabled={!canEditSettings}
+                  onClick={() => setConfirmResetOpen(true)}
+                  className="erp-btn w-full py-2 bg-[var(--erp-danger-soft)] hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed border border-[var(--erp-danger-border)] text-[var(--erp-danger-ink)] text-xs font-bold transition-all inline-flex items-center justify-center gap-1.5"
+                >
+                  <RotateCcw className="w-4 h-4 text-[var(--erp-danger)]" />
+                  <span>Factory Snapshot Reset</span>
+                </button>
+              ) : (
+                <div className="p-3 bg-[var(--erp-danger-soft)] border border-[var(--erp-danger-border)] rounded-[10px] space-y-2.5 text-xs">
+                  <p className="text-[var(--erp-danger-ink)] font-semibold">
+                    Archive existing data to backup and restore factory sample dataset?
+                  </p>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmResetOpen(false)}
+                      className="erp-btn-secondary px-3 py-1 text-xs font-semibold"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleConfirmReset}
+                      className="px-3 py-1 bg-[var(--erp-danger)] text-white rounded-[8px] font-bold hover:opacity-90"
+                    >
+                      Confirm Reset
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* RENDER VIEW: AUDIT LOGS */}
+      {activeSubTab === "logs" && (
+        <div className="erp-card p-6 space-y-4">
+          <div className="border-b border-erp-border pb-4 flex flex-col md:flex-row justify-between items-start md:items-center gap-2">
+            <div>
+              <h3 className="text-base font-bold text-erp-ink">Sequential System Registry</h3>
+              <p className="text-xs text-erp-muted">
+                Strict transactional tracking log of authentication, student registration, invoicing, settings updates,
+                and expense logs.
+              </p>
+            </div>
+          </div>
+
+          <div className="erp-subcard grid grid-cols-1 md:grid-cols-2 gap-3 p-3.5 text-xs">
+            <div className="relative">
+              <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-erp-muted">
+                <Search className="w-3.5 h-3.5" />
+              </span>
+              <input
+                type="text"
+                placeholder="Query description words or emails..."
+                value={auditSearch}
+                onChange={(e) => setAuditSearch(e.target.value)}
+                className="erp-input w-full pl-9 pr-3 py-2 text-xs"
+              />
+            </div>
+
+            <select
+              value={selectedCategoryFilter}
+              onChange={(e) => setSelectedCategoryFilter(e.target.value)}
+              className="erp-input px-3 py-2 text-xs"
+            >
+              <option value="all">📁 Filter by Module Type (All)</option>
+              <option value="Auth">Auth &amp; Security</option>
+              <option value="Student">Student module</option>
+              <option value="Course">Course module</option>
+              <option value="Batch">Batch module</option>
+              <option value="Fees">Fees &amp; Billing</option>
+              <option value="Expense">Expense book</option>
+              <option value="Settings">System settings</option>
+            </select>
+          </div>
+
+          <div className="erp-table-wrap overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="erp-table-head font-bold uppercase tracking-wider text-[10px]">
+                  <th className="p-3.5">Temporal Timestamp</th>
+                  <th className="p-3.5 text-center">Entity / Action</th>
+                  <th className="p-3.5">Audit Log Detail</th>
+                  <th className="p-3.5 text-right">Executor Account</th>
+                </tr>
+              </thead>
+              <tbody className="text-erp-ink font-mono">
+                {filteredLogs.length > 0 ? (
+                  filteredLogs.map((log) => (
+                    <tr key={log.id} className="erp-table-row">
+                      <td className="p-3.5 text-erp-muted whitespace-nowrap tabular-nums">
+                        {new Date(log.timestamp).toLocaleString()}
+                      </td>
+                      <td className="p-3.5 text-center">
+                        <span className="px-2 py-0.5 rounded-md text-[9px] font-bold uppercase bg-[var(--erp-primary-soft)] text-erp-primary border border-[var(--erp-primary-soft-border)]">
+                          {log.category}
+                        </span>
+                        <span className="block text-[9px] text-erp-muted uppercase mt-1 font-sans">{log.action}</span>
+                      </td>
+                      <td className="p-3.5 text-erp-ink font-sans break-words max-w-sm">{log.description}</td>
+                      <td className="p-3.5 text-right text-erp-muted whitespace-nowrap">
+                        <div className="font-semibold text-erp-ink">{log.userEmail}</div>
+                        <div className="text-[10px] text-erp-primary font-sans">{log.userRole}</div>
+                      </td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={4} className="p-8 text-center text-erp-muted font-sans">
+                      No matching audit records indexed.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {activeSubTab === "schema" && <PrismaErModule />}
+    </div>
+  );
+}
