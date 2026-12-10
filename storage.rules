@@ -1,0 +1,37 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdminClaim() {
+      return isSignedIn() && request.auth.token.role in ['SUPER_ADMIN', 'ADMIN'];
+    }
+
+    match /teachers/{teacherId}/photo/{fileName} {
+      allow read: if isSignedIn() && (request.auth.uid == teacherId || isAdminClaim());
+      allow write: if isSignedIn()
+        && request.auth.uid == teacherId
+        && request.resource.size <= 2 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    match /teachers/{teacherId}/resume/{fileName} {
+      allow read: if isSignedIn() && (request.auth.uid == teacherId || isAdminClaim());
+      allow write: if isSignedIn()
+        && request.auth.uid == teacherId
+        && request.resource.size <= 5 * 1024 * 1024
+        && (
+          request.resource.contentType == 'application/pdf'
+          || request.resource.contentType == 'application/msword'
+          || request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        );
+    }
+  }
+}

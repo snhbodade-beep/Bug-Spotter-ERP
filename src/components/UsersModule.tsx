@@ -10,7 +10,7 @@ import {
   Clock,
   ShieldCheck
 } from "lucide-react";
-import { ExportFilters, ExportScope, User, UserRole } from "../types";
+import { AccountStatus, ExportFilters, ExportScope, User, UserRole } from "../types";
 import { CANONICAL_ROLES, formatTimestampReadable, ROLE_META } from "../utils/rbac";
 
 interface UsersModuleProps {
@@ -19,7 +19,7 @@ interface UsersModuleProps {
   canManageUsers: boolean;
   onUpdateUserRoleOrStatus: (
     targetUser: User,
-    payload: { role?: UserRole; status?: "active" | "disabled" }
+    payload: { role?: UserRole; status?: AccountStatus }
   ) => Promise<{ success?: boolean; error?: string }>;
   onOpenExport?: (opts: {
     scope?: ExportScope;
@@ -206,6 +206,8 @@ export default function UsersModule({
                           className={`text-[10px] px-2 py-0.5 rounded-md font-bold uppercase tracking-wider inline-block border ${
                             usr.status === "active"
                               ? "bg-[var(--erp-success-soft)] text-[var(--erp-success-ink)] border-[var(--erp-success-border)]"
+                              : usr.status === "pending"
+                              ? "bg-[var(--erp-warning-soft)] text-[var(--erp-warning-ink)] border-[var(--erp-warning-border)]"
                               : "bg-[var(--erp-danger-soft)] text-[var(--erp-danger-ink)] border-[var(--erp-danger-border)]"
                           }`}
                         >
@@ -268,28 +270,34 @@ export default function UsersModule({
                       </select>
                     </div>
 
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => handleToggleStatus(usr)}
-                      className={`w-full py-2 px-3 rounded-[10px] text-xs font-semibold inline-flex items-center justify-center gap-1.5 border transition-all cursor-pointer disabled:opacity-50 ${
-                        usr.status === "active"
-                          ? "bg-[var(--erp-danger-soft)] text-[var(--erp-danger-ink)] border-[var(--erp-danger-border)] hover:brightness-95"
-                          : "bg-[var(--erp-success-soft)] text-[var(--erp-success-ink)] border-[var(--erp-success-border)] hover:brightness-95"
-                      }`}
-                    >
-                      {usr.status === "active" ? (
-                        <>
-                          <UserX className="w-3.5 h-3.5" />
-                          <span>{isBusy ? "Updating..." : "Disable User"}</span>
-                        </>
-                      ) : (
-                        <>
-                          <UserCheck className="w-3.5 h-3.5" />
-                          <span>{isBusy ? "Updating..." : "Enable User"}</span>
-                        </>
-                      )}
-                    </button>
+                    {usr.status === "pending" ? (
+                      <div className="p-2 rounded-[8px] bg-[var(--erp-warning-soft)] border border-[var(--erp-warning-border)] text-[var(--erp-warning-ink)] text-[11px] font-medium text-center">
+                        Pending Trainer Request &mdash; approve &amp; assign batches in Courses/Batches &rarr; Faculty Management &rarr; Requests &amp; Access.
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleToggleStatus(usr)}
+                        className={`w-full py-2 px-3 rounded-[10px] text-xs font-semibold inline-flex items-center justify-center gap-1.5 border transition-all cursor-pointer disabled:opacity-50 ${
+                          usr.status === "active"
+                            ? "bg-[var(--erp-danger-soft)] text-[var(--erp-danger-ink)] border-[var(--erp-danger-border)] hover:brightness-95"
+                            : "bg-[var(--erp-success-soft)] text-[var(--erp-success-ink)] border-[var(--erp-success-border)] hover:brightness-95"
+                        }`}
+                      >
+                        {usr.status === "active" ? (
+                          <>
+                            <UserX className="w-3.5 h-3.5" />
+                            <span>{isBusy ? "Updating..." : "Disable User"}</span>
+                          </>
+                        ) : (
+                          <>
+                            <UserCheck className="w-3.5 h-3.5" />
+                            <span>{isBusy ? "Updating..." : "Enable User"}</span>
+                          </>
+                        )}
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -328,6 +336,7 @@ export default function UsersModule({
                 <th className="p-3.5 text-center">ADMIN</th>
                 <th className="p-3.5 text-center">CONTRIBUTOR</th>
                 <th className="p-3.5 text-center">READ_ONLY_MANAGEMENT</th>
+                <th className="p-3.5 text-center">TEACHER</th>
               </tr>
             </thead>
             <tbody className="text-erp-muted">
@@ -336,6 +345,7 @@ export default function UsersModule({
                 <td className="p-3.5 text-center">
                   <Check className="w-4 h-4 text-[var(--erp-success)] mx-auto" />
                 </td>
+                <td className="p-3.5 text-center">—</td>
                 <td className="p-3.5 text-center">—</td>
                 <td className="p-3.5 text-center">—</td>
                 <td className="p-3.5 text-center">—</td>
@@ -348,6 +358,7 @@ export default function UsersModule({
                 <td className="p-3.5 text-center">—</td>
                 <td className="p-3.5 text-center">—</td>
                 <td className="p-3.5 text-center">—</td>
+                <td className="p-3.5 text-center">—</td>
               </tr>
               <tr className="erp-table-row">
                 <td className="p-3.5 font-semibold text-erp-ink">View Users Directory &amp; Full Audit Logs</td>
@@ -357,6 +368,7 @@ export default function UsersModule({
                 <td className="p-3.5 text-center">
                   <Check className="w-4 h-4 text-[var(--erp-success)] mx-auto" />
                 </td>
+                <td className="p-3.5 text-center">—</td>
                 <td className="p-3.5 text-center">—</td>
                 <td className="p-3.5 text-center">—</td>
               </tr>
@@ -372,6 +384,7 @@ export default function UsersModule({
                   <Check className="w-4 h-4 text-[var(--erp-success)] mx-auto" />
                 </td>
                 <td className="p-3.5 text-center">—</td>
+                <td className="p-3.5 text-center">—</td>
               </tr>
               <tr className="erp-table-row">
                 <td className="p-3.5 font-semibold text-erp-ink">Edit &amp; Delete Existing Records</td>
@@ -379,6 +392,7 @@ export default function UsersModule({
                 <td className="p-3.5 text-center font-semibold text-erp-ink">Any Record</td>
                 <td className="p-3.5 text-center font-semibold text-[var(--erp-success-ink)]">Own Records Only</td>
                 <td className="p-3.5 text-center">—</td>
+                <td className="p-3.5 text-center font-semibold text-[var(--erp-warning-ink)]">Assigned Batches Only</td>
               </tr>
               <tr className="erp-table-row">
                 <td className="p-3.5 font-semibold text-erp-ink">View Dashboards &amp; Financial Reports</td>
@@ -394,6 +408,7 @@ export default function UsersModule({
                 <td className="p-3.5 text-center">
                   <Check className="w-4 h-4 text-[var(--erp-success)] mx-auto" />
                 </td>
+                <td className="p-3.5 text-center font-semibold text-[var(--erp-warning-ink)]">No Finance / Own Batches</td>
               </tr>
             </tbody>
           </table>

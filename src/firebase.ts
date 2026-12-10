@@ -18,6 +18,8 @@ import {
   doc,
   getDocFromServer
 } from "firebase/firestore";
+import { getFunctions, httpsCallable } from "firebase/functions";
+import { getDownloadURL, getStorage, ref, uploadBytes } from "firebase/storage";
 import firebaseConfig from "../firebase-applet-config.json";
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
@@ -25,6 +27,8 @@ const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 // CRITICAL: Always pass the provisioned named database ID from firebase-applet-config.json
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+export const storage = getStorage(app);
+export const functions = getFunctions(app, "asia-east1");
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: "select_account" });
 
@@ -183,3 +187,73 @@ export function sanitizeStr(val: unknown, maxLen: number): string {
 export function isValidFirestoreId(id: string): boolean {
   return typeof id === "string" && id.length >= 1 && id.length <= 128 && /^[a-zA-Z0-9_-]+$/.test(id);
 }
+
+export async function getAuthCustomClaims(forceRefresh = false): Promise<Record<string, any>> {
+  const user = auth.currentUser;
+  if (!user) return {};
+  try {
+    const res = await user.getIdTokenResult(forceRefresh);
+    return (res.claims || {}) as Record<string, any>;
+  } catch {
+    return {};
+  }
+}
+
+export { httpsCallable };
+
+export async function uploadTeacherAsset(
+  uid: string,
+  kind: "photo" | "resume",
+  file: File
+): Promise<{ url: string; fileName: string; storageUploaded: boolean }> {
+  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120) || `${kind}-${Date.now()}`;
+  const isPhoto = kind === "photo";
+  const maxBytes = isPhoto ? 2 * 1024 * 1024 : 5 * 1024 * 1024;
+  if (file.size > maxBytes) {
+    throw new Error(
+      isPhoto ? "Profile photo must be 2 MB or smaller." : "Resume file must be 5 MB or smaller."
+    );
+  }
+
+  if (isPhoto && !file.type.startsWith("image/")) {
+    throw new Error("Profile photo must be an image file (PNG, JPG, WEBP).");
+  }
+
+  if (!isPhoto) {
+    const allowedDocs = [
+      "application/pdf",
+      "application/msword",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    ];
+    const extOk = /\.(pdf|doc|docx)$/i.test(file.name);
+    if (!allowedDocs.includes(file.type) && !extOk) {
+      throw new Error("Resume must be a PDF, DOC, or DOCX document.");
+    }
+  }
+
+  try {
+    const path = `teachers/${uid}/${kind}/${Date.now()}_${safeName}`;
+    const storageRef = ref(storage, path);
+    const uploadPromise = uploadBytes(storageRef, file, {
+      contentType: file.type || (isPhoto ? "image/png" : "application/pdf")
+    }).then(() => getDownloadURL(storageRef));
+
+    const timeoutPromise = new Promise<string>((_, reject) =>
+      setTimeout(() => reject(new Error("Storage upload timed out")), 10000)
+    );
+    const downloadUrl = await Promise.race([uploadPromise, timeoutPromise]);
+    return {
+      url: downloadUrl.slice(0, 990),
+      fileName: safeName,
+      storageUploaded: true
+    };
+  } catch {
+    // Graceful fallback if Firebase Storage bucket CORS/setup isn't initialized in preview
+    return {
+      url: "",
+      fileName: safeName,
+      storageUploaded: false
+    };
+  }
+}
+

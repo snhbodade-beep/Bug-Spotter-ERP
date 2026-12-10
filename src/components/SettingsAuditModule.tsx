@@ -7,9 +7,12 @@ import {
   ShieldCheck,
   Search,
   Database,
-  CheckCircle2
+  CheckCircle2,
+  Phone,
+  AlertTriangle
 } from "lucide-react";
 import { AuditLog, InstituteSettings } from "../types";
+import type { StudentPhoneMigrationResult } from "../services/erpFirestore";
 import PrismaErModule from "./PrismaErModule";
 import {
   clearFormDraft,
@@ -24,6 +27,7 @@ interface SettingsAuditModuleProps {
   logs: AuditLog[];
   onUpdateSettings: (payload: any) => void;
   onResetDatabase: () => void;
+  onMigrateStudentPhones?: () => Promise<StudentPhoneMigrationResult>;
   canEditSettings?: boolean;
   draftUserEmail?: string | null;
 }
@@ -35,6 +39,7 @@ export default function SettingsAuditModule({
   logs,
   onUpdateSettings,
   onResetDatabase,
+  onMigrateStudentPhones,
   canEditSettings = true,
   draftUserEmail
 }: SettingsAuditModuleProps) {
@@ -59,12 +64,19 @@ export default function SettingsAuditModule({
   const [attAmberThreshold, setAttAmberThreshold] = useState(
     Number(settings.attendanceAmberThreshold ?? 75)
   );
+  const [attEditWindowDays, setAttEditWindowDays] = useState(
+    Number(settings.attendanceEditWindowDays ?? 7)
+  );
   const [showDemoSwitcherFlag, setShowDemoSwitcherFlag] = useState<boolean>(
     settings.showDemoSwitcher !== undefined ? settings.showDemoSwitcher : true
   );
 
   const [saveNotice, setSaveNotice] = useState("");
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [migratingPhones, setMigratingPhones] = useState(false);
+  const [phoneMigrationResult, setPhoneMigrationResult] =
+    useState<StudentPhoneMigrationResult | null>(null);
+  const [phoneMigrationError, setPhoneMigrationError] = useState("");
 
   const draftInitializedRef = useRef(false);
   const hasRestoredDraftRef = useRef(false);
@@ -88,6 +100,7 @@ export default function SettingsAuditModule({
       if (saved.instTax !== undefined) setInstTax(saved.instTax);
       if (saved.attGreenThreshold !== undefined) setAttGreenThreshold(Number(saved.attGreenThreshold));
       if (saved.attAmberThreshold !== undefined) setAttAmberThreshold(Number(saved.attAmberThreshold));
+      if (saved.attEditWindowDays !== undefined) setAttEditWindowDays(Number(saved.attEditWindowDays));
       if (saved.showDemoSwitcherFlag !== undefined) setShowDemoSwitcherFlag(saved.showDemoSwitcherFlag);
     }
     draftInitializedRef.current = true;
@@ -105,6 +118,7 @@ export default function SettingsAuditModule({
     setInstTax(settings.taxRate);
     setAttGreenThreshold(Number(settings.attendanceGreenThreshold ?? 85));
     setAttAmberThreshold(Number(settings.attendanceAmberThreshold ?? 75));
+    setAttEditWindowDays(Number(settings.attendanceEditWindowDays ?? 7));
     setShowDemoSwitcherFlag(settings.showDemoSwitcher !== undefined ? settings.showDemoSwitcher : true);
   }, [settings]);
 
@@ -120,6 +134,7 @@ export default function SettingsAuditModule({
     Number(instTax) !== Number(settings.taxRate) ||
     Number(attGreenThreshold) !== Number(settings.attendanceGreenThreshold ?? 85) ||
     Number(attAmberThreshold) !== Number(settings.attendanceAmberThreshold ?? 75) ||
+    Number(attEditWindowDays) !== Number(settings.attendanceEditWindowDays ?? 7) ||
     showDemoSwitcherFlag !== (settings.showDemoSwitcher !== undefined ? settings.showDemoSwitcher : true);
 
   useEffect(() => {
@@ -136,6 +151,7 @@ export default function SettingsAuditModule({
         instTax,
         attGreenThreshold,
         attAmberThreshold,
+        attEditWindowDays,
         showDemoSwitcherFlag
       });
     } else {
@@ -155,6 +171,7 @@ export default function SettingsAuditModule({
     instTax,
     attGreenThreshold,
     attAmberThreshold,
+    attEditWindowDays,
     showDemoSwitcherFlag
   ]);
 
@@ -172,6 +189,7 @@ export default function SettingsAuditModule({
           instTax,
           attGreenThreshold,
           attAmberThreshold,
+          attEditWindowDays,
           showDemoSwitcherFlag
         });
       }
@@ -192,6 +210,7 @@ export default function SettingsAuditModule({
     instTax,
     attGreenThreshold,
     attAmberThreshold,
+    attEditWindowDays,
     showDemoSwitcherFlag
   ]);
 
@@ -200,8 +219,10 @@ export default function SettingsAuditModule({
     if (!canEditSettings) return;
     const cleanGreen = Math.min(100, Math.max(1, Math.round(Number(attGreenThreshold || 85))));
     const cleanAmber = Math.min(cleanGreen, Math.max(0, Math.round(Number(attAmberThreshold || 75))));
+    const cleanWindowDays = Math.min(90, Math.max(1, Math.round(Number(attEditWindowDays || 7))));
     setAttGreenThreshold(cleanGreen);
     setAttAmberThreshold(cleanAmber);
+    setAttEditWindowDays(cleanWindowDays);
     setDemoSwitcherVisibilityPref(showDemoSwitcherFlag);
     onUpdateSettings({
       instituteName: instName,
@@ -214,6 +235,7 @@ export default function SettingsAuditModule({
       taxRate: Number(instTax),
       attendanceGreenThreshold: cleanGreen,
       attendanceAmberThreshold: cleanAmber,
+      attendanceEditWindowDays: cleanWindowDays,
       showDemoSwitcher: showDemoSwitcherFlag
     });
     hasRestoredDraftRef.current = false;
@@ -229,6 +251,20 @@ export default function SettingsAuditModule({
     onResetDatabase();
     setSaveNotice("Factory sample dataset restored.");
     setTimeout(() => setSaveNotice(""), 4500);
+  };
+
+  const handleRunPhoneMigration = async () => {
+    if (!canEditSettings || !onMigrateStudentPhones || migratingPhones) return;
+    setMigratingPhones(true);
+    setPhoneMigrationError("");
+    try {
+      const result = await onMigrateStudentPhones();
+      setPhoneMigrationResult(result);
+    } catch (err: any) {
+      setPhoneMigrationError(err?.message || "Failed to normalize student phone numbers.");
+    } finally {
+      setMigratingPhones(false);
+    }
   };
 
   const filteredLogs = logs.filter((log) => {
@@ -447,6 +483,25 @@ export default function SettingsAuditModule({
                   </span>
                 </div>
 
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase tracking-wider">
+                    Teacher Attendance Edit Window (Days)
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={1}
+                    max={90}
+                    disabled={!canEditSettings}
+                    value={attEditWindowDays}
+                    onChange={(e) => setAttEditWindowDays(Number(e.target.value))}
+                    className="erp-input w-full text-sm px-3 py-2 font-mono tabular-nums disabled:opacity-60"
+                  />
+                  <span className="text-[10px] text-erp-muted block">
+                    Days teachers can edit daily attendance without admin override
+                  </span>
+                </div>
+
                 {/* Demo Switcher visibility flag */}
                 <div className="erp-subcard space-y-1 flex flex-col justify-center px-3.5 py-2.5 md:col-span-2">
                   <label className="flex items-center gap-2 text-xs font-semibold text-erp-ink cursor-pointer">
@@ -514,6 +569,88 @@ export default function SettingsAuditModule({
                 </li>
               </ul>
             </div>
+
+            {onMigrateStudentPhones && (
+              <div className="erp-card p-5 space-y-3.5">
+                <div className="flex items-center gap-2.5 text-erp-ink">
+                  <div className="p-2 bg-[var(--erp-primary-soft)] text-erp-primary rounded-[10px] shrink-0">
+                    <Phone className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-bold text-erp-ink">Student Phone Normalization</h4>
+                    <p className="text-[10px] text-erp-muted">One-time safe format migration</p>
+                  </div>
+                </div>
+
+                <p className="text-xs text-erp-muted leading-relaxed">
+                  Normalizes valid existing student phone numbers to{" "}
+                  <code className="font-mono text-erp-ink">+91 XXXXX XXXXX</code>. Invalid records are never deleted
+                  and are listed below for review.
+                </p>
+
+                <button
+                  type="button"
+                  disabled={!canEditSettings || migratingPhones}
+                  onClick={handleRunPhoneMigration}
+                  className="erp-btn-secondary w-full py-2 text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                >
+                  <Phone className="w-3.5 h-3.5" />
+                  <span>{migratingPhones ? "Normalizing Phones..." : "Normalize Existing Student Phones"}</span>
+                </button>
+
+                {phoneMigrationError && (
+                  <div className="bg-[var(--erp-danger-soft)] border border-[var(--erp-danger-border)] text-[var(--erp-danger-ink)] px-3 py-2 rounded-[10px] text-xs font-medium">
+                    {phoneMigrationError}
+                  </div>
+                )}
+
+                {phoneMigrationResult && (
+                  <div className="erp-subcard p-3 space-y-2.5 text-xs">
+                    <div className="font-semibold text-erp-ink flex flex-wrap gap-2">
+                      <span className="text-[var(--erp-success-ink)]">
+                        Updated: {phoneMigrationResult.updatedCount}
+                      </span>
+                      <span className="text-erp-muted">·</span>
+                      <span className="text-erp-muted">
+                        Already valid: {phoneMigrationResult.alreadyValidCount}
+                      </span>
+                      <span className="text-erp-muted">·</span>
+                      <span
+                        className={
+                          phoneMigrationResult.failed.length > 0
+                            ? "text-[var(--erp-danger-ink)]"
+                            : "text-[var(--erp-success-ink)]"
+                        }
+                      >
+                        Failed: {phoneMigrationResult.failed.length}
+                      </span>
+                    </div>
+
+                    {phoneMigrationResult.failed.length > 0 && (
+                      <div className="space-y-1.5 max-h-48 overflow-y-auto border-t border-erp-border pt-2">
+                        <div className="text-[11px] font-bold text-[var(--erp-warning-ink)] flex items-center gap-1">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                          <span>Records left unchanged (failed validation):</span>
+                        </div>
+                        {phoneMigrationResult.failed.map((item) => (
+                          <div
+                            key={item.id}
+                            className="bg-erp-card border border-erp-border rounded-[8px] p-2 text-[11px] space-y-0.5"
+                          >
+                            <div className="font-semibold text-erp-ink flex justify-between gap-2">
+                              <span>{item.name}</span>
+                              <span className="font-mono text-erp-muted">{item.studentIdAuto}</span>
+                            </div>
+                            <div className="font-mono text-erp-muted">Current: {item.rawPhone || "(empty)"}</div>
+                            <div className="text-[var(--erp-danger-ink)]">{item.reason}</div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="erp-card p-5 border-[var(--erp-danger-border)] space-y-4">
               <div className="flex items-center gap-2.5 text-erp-ink">
@@ -607,6 +744,9 @@ export default function SettingsAuditModule({
               <option value="Course">Course module</option>
               <option value="Batch">Batch module</option>
               <option value="Faculty">Faculty &amp; Assignments</option>
+              <option value="Teacher">Teacher Onboarding &amp; Access</option>
+              <option value="Syllabus">Syllabus Progress</option>
+              <option value="Marks">Assessments &amp; Marks</option>
               <option value="Payroll">Trainer Payroll</option>
               <option value="Fees">Fees &amp; Billing</option>
               <option value="Expense">Expense book</option>

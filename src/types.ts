@@ -2,9 +2,12 @@ export type UserRole =
   | "SUPER_ADMIN"
   | "ADMIN"
   | "CONTRIBUTOR"
-  | "READ_ONLY_MANAGEMENT";
+  | "READ_ONLY_MANAGEMENT"
+  | "TEACHER";
 
 export type AuthProviderType = "password" | "google";
+
+export type AccountStatus = "active" | "disabled" | "pending" | "rejected";
 
 export interface User {
   id: string;
@@ -13,7 +16,9 @@ export interface User {
   email: string;
   mobile?: string;
   role: UserRole;
-  status: "active" | "disabled";
+  status: AccountStatus;
+  teacherId?: string;
+  inviteId?: string;
   createdAt?: any;
   lastLoginAt?: any;
   authProvider: AuthProviderType;
@@ -94,6 +99,10 @@ export interface Student {
   documentPhotoStatus?: "Pending" | "Uploaded";
   documentIdProofStatus?: "Pending" | "Uploaded";
   documentAdmissionFormStatus?: "Pending" | "Uploaded";
+  guardianName?: string;
+  guardianPhone?: string;
+  updatedBy?: string;
+  updatedAt?: any;
   createdByUid?: string;
 }
 
@@ -176,6 +185,9 @@ export interface AuditLog {
     | "Course"
     | "Batch"
     | "Faculty"
+    | "Teacher"
+    | "Syllabus"
+    | "Marks"
     | "Payroll"
     | "Fees"
     | "Expense"
@@ -211,6 +223,7 @@ export interface InstituteSettings {
   showDemoSwitcher?: boolean;
   attendanceGreenThreshold?: number;
   attendanceAmberThreshold?: number;
+  attendanceEditWindowDays?: number;
 }
 
 export interface StudentAttendanceSummary {
@@ -287,6 +300,169 @@ export interface TrainerPayroll {
   linkedExpenseId?: string;
   updatedBy: string;
   updatedByUid?: string;
+  createdAt?: any;
+  updatedAt?: any;
+}
+
+export type TeacherApprovalStatus = "Pending" | "Approved" | "Rejected";
+
+export interface TeacherProfile {
+  id: string; // Firebase Auth uid
+  uid: string;
+  name: string;
+  email: string;
+  phone: string;
+  qualification: string;
+  skills: string[];
+  experienceYears: number;
+  experienceSummary: string;
+  photoUrl?: string;
+  resumeUrl?: string;
+  resumeFileName?: string;
+  address?: string;
+  bankAccountOrUpi?: string;
+  approvalStatus: TeacherApprovalStatus;
+  active: boolean;
+  assignedBatchIds: string[];
+  facultyProfileId?: string;
+  inviteId?: string;
+  rejectionReason?: string;
+  salaryType?: SalaryType;
+  baseSalary?: number; // Integer paise (read-only for teacher)
+  ratePerLecture?: number; // Integer paise (read-only for teacher)
+  approvedByUid?: string;
+  approvedAt?: any;
+  createdAt?: any;
+  updatedAt?: any;
+}
+
+export interface TeacherInvite {
+  id: string;
+  email: string;
+  name: string;
+  inviteToken: string;
+  invitedByUid: string;
+  invitedByName: string;
+  status: "Pending" | "Accepted" | "Revoked";
+  acceptedByUid?: string;
+  acceptedAt?: any;
+  createdAt?: any;
+  updatedAt?: any;
+}
+
+export interface BatchAssignment {
+  id: string; // `${teacherId}_${batchId}`
+  teacherId: string;
+  teacherName: string;
+  batchId: string;
+  batchName: string;
+  courseId: string;
+  subjectRole: string;
+  hoursPerWeek?: number;
+  startDate: string;
+  endDate?: string;
+  status: "Active" | "Completed";
+  createdByUid: string;
+  createdAt?: any;
+  updatedAt?: any;
+}
+
+/** Fee-free student projection readable ONLY by active teachers for their assigned batches */
+export interface StudentRosterItem {
+  id: string;
+  studentIdAuto?: string;
+  name: string;
+  email: string;
+  phone: string;
+  courseId: string;
+  batchId: string;
+  status: "Active" | "Completed" | "Dropped" | "Hold" | "DropOut";
+  registrationDate: string;
+  updatedAt?: any;
+}
+
+/** Fee-free course & syllabus projection readable by active teachers */
+export interface CourseSyllabusItem {
+  id: string;
+  name: string;
+  code: string;
+  duration: string;
+  syllabus: string[];
+  active: boolean;
+  status: "Active" | "Inactive";
+  updatedAt?: any;
+}
+
+export interface TeacherPublicPolicy {
+  attendanceEditWindowDays: number;
+  updatedByUid?: string;
+  updatedAt?: any;
+}
+
+export type DailyAttendanceStatus = "Present" | "Absent" | "Late";
+
+export interface DailyAttendanceRecord {
+  id: string; // `${batchId}_${date}_${studentId}`
+  batchId: string;
+  courseId: string;
+  studentId: string;
+  studentName: string;
+  date: string; // YYYY-MM-DD
+  status: DailyAttendanceStatus;
+  remarks?: string;
+  markedByUid: string;
+  markedByName: string;
+  adminOverrideUntil?: string;
+  createdAt?: any;
+  updatedAt?: any;
+}
+
+export interface SyllabusTopicStatus {
+  topic: string;
+  covered: boolean;
+  coveredDate?: string;
+  coveredByUid?: string;
+  coveredByName?: string;
+  notes?: string;
+}
+
+export interface SyllabusProgressItem {
+  id: string; // `${batchId}_${courseId}`
+  batchId: string;
+  courseId: string;
+  topics: SyllabusTopicStatus[];
+  updatedByUid: string;
+  updatedAt?: any;
+}
+
+export interface AssessmentItem {
+  id: string;
+  batchId: string;
+  courseId: string;
+  title: string;
+  type: "Test" | "Assignment" | "Quiz" | "Project";
+  maxMarks: number;
+  date: string; // YYYY-MM-DD
+  description?: string;
+  createdByUid: string;
+  createdByName: string;
+  createdAt?: any;
+  updatedAt?: any;
+}
+
+export interface AssessmentMark {
+  id: string; // `${assessmentId}_${studentId}`
+  assessmentId: string;
+  batchId: string;
+  courseId: string;
+  studentId: string;
+  studentName: string;
+  marksObtained: number;
+  maxMarks: number;
+  percentage: number;
+  remarks?: string;
+  gradedByUid: string;
+  gradedByName: string;
   createdAt?: any;
   updatedAt?: any;
 }

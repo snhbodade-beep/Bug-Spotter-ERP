@@ -10,16 +10,21 @@ import {
   Briefcase
 } from "lucide-react";
 import {
-  Course,
   Batch,
+  BatchAssignment,
+  Course,
   ExportFilters,
   ExportModuleId,
   ExportScope,
   FacultyProfile,
   InstituteSettings,
+  SalaryType,
+  TeacherInvite,
+  TeacherProfile,
   TrainerBatchAssignment,
   TrainerPayroll,
-  User as UserProfile
+  User as UserProfile,
+  UserRole
 } from "../types";
 import { formatINRFromPaise, toPaise } from "../utils/money";
 import { clearFormDraft, loadFormDraft, saveFormDraft } from "../utils/authSecurity";
@@ -33,6 +38,9 @@ interface CourseBatchModuleProps {
   facultyProfiles?: FacultyProfile[];
   trainerAssignments?: TrainerBatchAssignment[];
   trainerPayrolls?: TrainerPayroll[];
+  teachers?: TeacherProfile[];
+  teacherInvites?: TeacherInvite[];
+  batchAssignments?: BatchAssignment[];
   settings?: InstituteSettings | null;
   onAddCourse: (payload: any) => void;
   onAddBatch: (payload: any) => void;
@@ -54,6 +62,30 @@ interface CourseBatchModuleProps {
       remarks?: string;
     }
   ) => Promise<{ linkedExpenseId: string; expenseCreated: boolean }>;
+  onCreateTeacherInvite?: (payload: { name: string; email: string }) => Promise<TeacherInvite>;
+  onRevokeTeacherInvite?: (invite: TeacherInvite) => Promise<void>;
+  onApproveTeacher?: (
+    teacher: TeacherProfile,
+    options: {
+      batchIds: string[];
+      subjectRole?: string;
+      hoursPerWeek?: number;
+      salaryType?: SalaryType;
+      baseSalary?: number;
+      ratePerLecture?: number;
+    }
+  ) => Promise<void>;
+  onRejectTeacher?: (teacher: TeacherProfile, rejectionReason: string) => Promise<void>;
+  onAssignTeacherBatches?: (
+    teacher: TeacherProfile,
+    batchIds: string[],
+    options?: { subjectRole?: string; hoursPerWeek?: number }
+  ) => Promise<void>;
+  onToggleTeacherActive?: (teacher: TeacherProfile, activate: boolean) => Promise<void>;
+  onResetTeacherRole?: (
+    teacher: TeacherProfile,
+    nextRole: Exclude<UserRole, "TEACHER">
+  ) => Promise<void>;
   viewMode?: "courses" | "batches";
   canWrite?: boolean;
   draftUserEmail?: string | null;
@@ -76,6 +108,9 @@ export default function CourseBatchModule({
   facultyProfiles = [],
   trainerAssignments = [],
   trainerPayrolls = [],
+  teachers = [],
+  teacherInvites = [],
+  batchAssignments = [],
   settings,
   onAddCourse,
   onAddBatch,
@@ -88,6 +123,13 @@ export default function CourseBatchModule({
   onGeneratePayroll,
   onUpdatePayroll,
   onMarkPayrollPaid,
+  onCreateTeacherInvite,
+  onRevokeTeacherInvite,
+  onApproveTeacher,
+  onRejectTeacher,
+  onAssignTeacherBatches,
+  onToggleTeacherActive,
+  onResetTeacherRole,
   viewMode = "courses",
   canWrite = true,
   draftUserEmail,
@@ -873,6 +915,10 @@ export default function CourseBatchModule({
           courses={courses}
           settings={settings}
           canEdit={canEditFaculty}
+          currentUserRole={currentUser?.role}
+          teachers={teachers}
+          teacherInvites={teacherInvites}
+          batchAssignments={batchAssignments}
           onCreateFaculty={onCreateFaculty || (async () => {})}
           onUpdateFaculty={onUpdateFaculty || (async () => {})}
           onCreateAssignment={onCreateAssignment || (async () => {})}
@@ -886,6 +932,13 @@ export default function CourseBatchModule({
             onMarkPayrollPaid ||
             (async () => ({ linkedExpenseId: "", expenseCreated: false }))
           }
+          onCreateTeacherInvite={onCreateTeacherInvite}
+          onRevokeTeacherInvite={onRevokeTeacherInvite}
+          onApproveTeacher={onApproveTeacher}
+          onRejectTeacher={onRejectTeacher}
+          onAssignTeacherBatches={onAssignTeacherBatches}
+          onToggleTeacherActive={onToggleTeacherActive}
+          onResetTeacherRole={onResetTeacherRole}
         />
       )}
     </div>

@@ -3,25 +3,37 @@ import {
   AlertTriangle,
   Briefcase,
   CheckCircle2,
+  Copy,
   CreditCard,
   DollarSign,
   Download,
   Edit3,
+  ExternalLink,
   FileText,
   History,
   Link2,
+  Mail,
   Plus,
   Printer,
-  Trash2
+  ShieldCheck,
+  Trash2,
+  UserCheck,
+  UserPlus,
+  UserX,
+  XCircle
 } from "lucide-react";
 import {
   Batch,
+  BatchAssignment,
   Course,
   FacultyProfile,
   InstituteSettings,
   SalaryType,
+  TeacherInvite,
+  TeacherProfile,
   TrainerBatchAssignment,
-  TrainerPayroll
+  TrainerPayroll,
+  UserRole
 } from "../types";
 import {
   addPaise,
@@ -40,6 +52,10 @@ interface FacultyManagementPanelProps {
   courses: Course[];
   settings?: InstituteSettings | null;
   canEdit: boolean;
+  currentUserRole?: UserRole;
+  teachers?: TeacherProfile[];
+  teacherInvites?: TeacherInvite[];
+  batchAssignments?: BatchAssignment[];
   onCreateFaculty: (payload: any) => Promise<void>;
   onUpdateFaculty: (id: string, payload: any) => Promise<void>;
   onCreateAssignment: (payload: any) => Promise<void>;
@@ -57,6 +73,30 @@ interface FacultyManagementPanelProps {
       remarks?: string;
     }
   ) => Promise<{ linkedExpenseId: string; expenseCreated: boolean }>;
+  onCreateTeacherInvite?: (payload: { name: string; email: string }) => Promise<TeacherInvite>;
+  onRevokeTeacherInvite?: (invite: TeacherInvite) => Promise<void>;
+  onApproveTeacher?: (
+    teacher: TeacherProfile,
+    options: {
+      batchIds: string[];
+      subjectRole?: string;
+      hoursPerWeek?: number;
+      salaryType?: SalaryType;
+      baseSalary?: number;
+      ratePerLecture?: number;
+    }
+  ) => Promise<void>;
+  onRejectTeacher?: (teacher: TeacherProfile, rejectionReason: string) => Promise<void>;
+  onAssignTeacherBatches?: (
+    teacher: TeacherProfile,
+    batchIds: string[],
+    options?: { subjectRole?: string; hoursPerWeek?: number }
+  ) => Promise<void>;
+  onToggleTeacherActive?: (teacher: TeacherProfile, activate: boolean) => Promise<void>;
+  onResetTeacherRole?: (
+    teacher: TeacherProfile,
+    nextRole: Exclude<UserRole, "TEACHER">
+  ) => Promise<void>;
 }
 
 const SALARY_TYPES: SalaryType[] = ["Fixed Monthly", "Per Lecture", "Per Batch"];
@@ -69,6 +109,10 @@ export default function FacultyManagementPanel({
   courses,
   settings,
   canEdit,
+  currentUserRole,
+  teachers = [],
+  teacherInvites = [],
+  batchAssignments = [],
   onCreateFaculty,
   onUpdateFaculty,
   onCreateAssignment,
@@ -76,9 +120,18 @@ export default function FacultyManagementPanel({
   onDeleteAssignment,
   onGeneratePayroll,
   onUpdatePayroll,
-  onMarkPayrollPaid
+  onMarkPayrollPaid,
+  onCreateTeacherInvite,
+  onRevokeTeacherInvite,
+  onApproveTeacher,
+  onRejectTeacher,
+  onAssignTeacherBatches,
+  onToggleTeacherActive,
+  onResetTeacherRole
 }: FacultyManagementPanelProps) {
-  const [innerTab, setInnerTab] = useState<"profile" | "assignments" | "payroll">("profile");
+  const [innerTab, setInnerTab] = useState<"profile" | "assignments" | "payroll" | "requests">(
+    "profile"
+  );
   const [bannerNotice, setBannerNotice] = useState("");
   const [bannerError, setBannerError] = useState("");
 
@@ -147,6 +200,33 @@ export default function FacultyManagementPanel({
   // Salary Slip & Trainer History Modals
   const [slipPayroll, setSlipPayroll] = useState<TrainerPayroll | null>(null);
   const [historyFacultyId, setHistoryFacultyId] = useState<string | null>(null);
+
+  // --- TEACHER REQUESTS, INVITES & ACCESS STATE ---
+  const [inviteName, setInviteName] = useState("");
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [creatingInvite, setCreatingInvite] = useState(false);
+  const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
+
+  const [approvingTeacher, setApprovingTeacher] = useState<TeacherProfile | null>(null);
+  const [approveBatchIds, setApproveBatchIds] = useState<string[]>([]);
+  const [approveSubjectRole, setApproveSubjectRole] = useState("Lead Instructor");
+  const [approveHoursPerWeek, setApproveHoursPerWeek] = useState("10");
+  const [approveSalaryType, setApproveSalaryType] = useState<SalaryType>("Fixed Monthly");
+  const [approveBaseRupees, setApproveBaseRupees] = useState("40000");
+  const [approveRateRupees, setApproveRateRupees] = useState("1500");
+  const [savingTeacherAction, setSavingTeacherAction] = useState(false);
+
+  const [rejectingTeacher, setRejectingTeacher] = useState<TeacherProfile | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
+
+  const [managingBatchesTeacher, setManagingBatchesTeacher] = useState<TeacherProfile | null>(null);
+  const [managedBatchIds, setManagedBatchIds] = useState<string[]>([]);
+  const [managedSubjectRole, setManagedSubjectRole] = useState("Lead Instructor");
+  const [managedHoursPerWeek, setManagedHoursPerWeek] = useState("10");
+  const [busyTeacherUid, setBusyTeacherUid] = useState<string | null>(null);
+  const [resetRoleTargets, setResetRoleTargets] = useState<
+    Record<string, Exclude<UserRole, "TEACHER">>
+  >({});
 
   const showNotice = (msg: string) => {
     setBannerError("");
@@ -530,9 +610,132 @@ export default function FacultyManagementPanel({
     [trainerPayrolls, historyFacultyId]
   );
 
+  const pendingTeachers = useMemo(
+    () => teachers.filter((t) => t.approvalStatus === "Pending"),
+    [teachers]
+  );
+  const reviewedTeachers = useMemo(
+    () => teachers.filter((t) => t.approvalStatus !== "Pending"),
+    [teachers]
+  );
+
+  const buildInviteUrl = (inv: TeacherInvite) => {
+    const origin =
+      typeof window !== "undefined" ? `${window.location.origin}${window.location.pathname}` : "";
+    const qs = new URLSearchParams({
+      invite: inv.id,
+      token: inv.inviteToken,
+      email: inv.email,
+      name: inv.name
+    }).toString();
+    return `${origin}#/join-trainer?${qs}`;
+  };
+
+  const handleCopyInviteLink = async (inv: TeacherInvite) => {
+    const url = buildInviteUrl(inv);
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedInviteId(inv.id);
+      setTimeout(() => setCopiedInviteId(null), 2500);
+    } catch {
+      showNotice(`Invite link: ${url}`);
+    }
+  };
+
+  const handleCreateInviteSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canEdit || !onCreateTeacherInvite) return;
+    setBannerError("");
+    if (!inviteName.trim() || !inviteEmail.trim()) {
+      showError("Provide both trainer name and email address.");
+      return;
+    }
+    setCreatingInvite(true);
+    try {
+      const created = await onCreateTeacherInvite({
+        name: inviteName.trim(),
+        email: inviteEmail.trim()
+      });
+      setInviteName("");
+      setInviteEmail("");
+      showNotice(`Created trainer invite link for ${created.name} (${created.email}).`);
+    } catch (err: any) {
+      showError(err?.message || "Failed to generate trainer invite.");
+    } finally {
+      setCreatingInvite(false);
+    }
+  };
+
+  const handleConfirmApprove = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canEdit || !approvingTeacher || !onApproveTeacher) return;
+    setSavingTeacherAction(true);
+    try {
+      const basePaise =
+        approveSalaryType === "Per Lecture" ? 0 : toPaise(approveBaseRupees || "0");
+      const ratePaise =
+        approveSalaryType === "Per Lecture" ? toPaise(approveRateRupees || "0") : 0;
+      await onApproveTeacher(approvingTeacher, {
+        batchIds: approveBatchIds,
+        subjectRole: approveSubjectRole.trim() || "Lead Instructor",
+        hoursPerWeek: Math.max(0, Number(approveHoursPerWeek || 10)),
+        salaryType: approveSalaryType,
+        baseSalary: basePaise,
+        ratePerLecture: ratePaise
+      });
+      showNotice(
+        `Approved ${approvingTeacher.name} (${approveBatchIds.length} batch(es) assigned).`
+      );
+      setApprovingTeacher(null);
+    } catch (err: any) {
+      showError(err?.message || "Failed to approve trainer application.");
+    } finally {
+      setSavingTeacherAction(false);
+    }
+  };
+
+  const handleConfirmReject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canEdit || !rejectingTeacher || !onRejectTeacher) return;
+    setSavingTeacherAction(true);
+    try {
+      await onRejectTeacher(
+        rejectingTeacher,
+        rejectReason.trim() || "Application declined by administrator."
+      );
+      showNotice(`Declined trainer application for ${rejectingTeacher.name}.`);
+      setRejectingTeacher(null);
+      setRejectReason("");
+    } catch (err: any) {
+      showError(err?.message || "Failed to reject trainer application.");
+    } finally {
+      setSavingTeacherAction(false);
+    }
+  };
+
+  const handleSaveManagedBatches = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canEdit || !managingBatchesTeacher || !onAssignTeacherBatches) return;
+    setSavingTeacherAction(true);
+    try {
+      await onAssignTeacherBatches(managingBatchesTeacher, managedBatchIds, {
+        subjectRole: managedSubjectRole.trim() || "Lead Instructor",
+        hoursPerWeek: Math.max(0, Number(managedHoursPerWeek || 10))
+      });
+      showNotice(
+        `Updated batch assignments for ${managingBatchesTeacher.name} (${managedBatchIds.length} active batch(es)).`
+      );
+      setManagingBatchesTeacher(null);
+    } catch (err: any) {
+      showError(err?.message || "Failed to update batch assignments.");
+    } finally {
+      setSavingTeacherAction(false);
+    }
+  };
+
   return (
     <div id="faculty-management-panel" className="space-y-6">
-      {/* Header + 3 Internal Tabs */}
+      {/* Header + 4 Internal Tabs */}
       <div className="erp-card p-5 space-y-4">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
           <div className="flex items-center gap-3">
@@ -544,12 +747,12 @@ export default function FacultyManagementPanel({
                 Faculty Management, Batch Workload &amp; Payroll
               </h3>
               <p className="text-xs text-erp-muted">
-                Manage trainer profiles, many-to-many batch assignments, monthly payroll, and automatic salary expenses.
+                Manage trainer profiles, many-to-many batch assignments, monthly payroll, and teacher onboarding approvals.
               </p>
             </div>
           </div>
 
-          <div className="flex bg-[var(--erp-bg-subtle)] border border-erp-border p-1 rounded-[10px] shrink-0">
+          <div className="flex flex-wrap bg-[var(--erp-bg-subtle)] border border-erp-border p-1 rounded-[10px] shrink-0 gap-1">
             <button
               type="button"
               onClick={() => setInnerTab("profile")}
@@ -583,6 +786,24 @@ export default function FacultyManagementPanel({
             >
               Payroll ({trainerPayrolls.length})
             </button>
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => setInnerTab("requests")}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-[8px] transition-all whitespace-nowrap inline-flex items-center gap-1.5 ${
+                  innerTab === "requests"
+                    ? "erp-sidebar-active"
+                    : "text-erp-muted hover:text-erp-ink"
+                }`}
+              >
+                <span>Requests &amp; Access</span>
+                {pendingTeachers.length > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-[var(--erp-warning)] text-white">
+                    {pendingTeachers.length}
+                  </span>
+                )}
+              </button>
+            )}
           </div>
         </div>
 
@@ -1426,6 +1647,433 @@ export default function FacultyManagementPanel({
         </div>
       )}
 
+      {/* ================= TAB 4: TEACHER REQUESTS, INVITES & ACCESS ================= */}
+      {innerTab === "requests" && canEdit && (
+        <div className="space-y-6">
+          {/* Invite Generator */}
+          <div className="erp-card p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-erp-border pb-3">
+              <div>
+                <h4 className="text-sm font-bold text-erp-ink flex items-center gap-2">
+                  <UserPlus className="w-4 h-4 text-erp-primary" />
+                  <span>Invite a Trainer / Instructor</span>
+                </h4>
+                <p className="text-xs text-erp-muted">
+                  Generate a direct Join-as-Trainer onboarding link. Invited trainers still wait in Pending status until approved with batch assignments.
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleCreateInviteSubmit} className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-erp-muted uppercase">Trainer Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={inviteName}
+                  onChange={(e) => setInviteName(e.target.value)}
+                  placeholder="e.g. Ananya Kulkarni"
+                  className="erp-input w-full px-3 py-2 text-xs"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-erp-muted uppercase">Trainer Email *</label>
+                <div className="relative">
+                  <Mail className="w-3.5 h-3.5 text-erp-muted absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="email"
+                    required
+                    value={inviteEmail}
+                    onChange={(e) => setInviteEmail(e.target.value)}
+                    placeholder="ananya@example.com"
+                    className="erp-input w-full pl-8 pr-3 py-2 text-xs"
+                  />
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={creatingInvite}
+                className="erp-btn-primary px-4 py-2 text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+              >
+                <Link2 className="w-3.5 h-3.5" />
+                <span>{creatingInvite ? "Creating Invite..." : "Generate Invite Link"}</span>
+              </button>
+            </form>
+
+            {teacherInvites.length > 0 && (
+              <div className="erp-table-wrap overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="erp-table-head text-[10px] uppercase tracking-wider font-bold">
+                      <th className="p-3">Invited Trainer</th>
+                      <th className="p-3 text-center">Status</th>
+                      <th className="p-3">Issued By</th>
+                      <th className="p-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {teacherInvites.map((inv) => (
+                      <tr key={inv.id} className="erp-table-row text-erp-ink">
+                        <td className="p-3">
+                          <div className="font-bold">{inv.name}</div>
+                          <div className="text-[11px] font-mono text-erp-muted">{inv.email}</div>
+                        </td>
+                        <td className="p-3 text-center">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${
+                              inv.status === "Accepted"
+                                ? "bg-[var(--erp-success-soft)] text-[var(--erp-success-ink)] border-[var(--erp-success-border)]"
+                                : inv.status === "Revoked"
+                                ? "bg-[var(--erp-danger-soft)] text-[var(--erp-danger-ink)] border-[var(--erp-danger-border)]"
+                                : "bg-[var(--erp-warning-soft)] text-[var(--erp-warning-ink)] border-[var(--erp-warning-border)]"
+                            }`}
+                          >
+                            {inv.status}
+                          </span>
+                        </td>
+                        <td className="p-3 text-[11px] text-erp-muted">
+                          {inv.invitedByName || inv.invitedByUid}
+                        </td>
+                        <td className="p-3 text-right whitespace-nowrap space-x-1.5">
+                          {inv.status === "Pending" && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleCopyInviteLink(inv)}
+                                className="erp-btn-secondary px-2.5 py-1 text-[11px] font-semibold inline-flex items-center gap-1"
+                              >
+                                <Copy className="w-3 h-3" />
+                                <span>{copiedInviteId === inv.id ? "Copied" : "Copy Link"}</span>
+                              </button>
+                              {onRevokeTeacherInvite && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      await onRevokeTeacherInvite(inv);
+                                      showNotice(`Revoked invite for ${inv.email}.`);
+                                    } catch (err: any) {
+                                      showError(err?.message || "Failed to revoke invite.");
+                                    }
+                                  }}
+                                  className="erp-btn px-2.5 py-1 text-[11px] font-semibold bg-[var(--erp-danger-soft)] text-[var(--erp-danger-ink)] border border-[var(--erp-danger-border)]"
+                                >
+                                  Revoke
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* Pending Trainer Applications */}
+          <div className="erp-card p-5 space-y-4">
+            <div className="flex justify-between items-center border-b border-erp-border pb-3">
+              <div>
+                <h4 className="text-sm font-bold text-erp-ink">
+                  Pending Trainer Applications ({pendingTeachers.length})
+                </h4>
+                <p className="text-xs text-erp-muted">
+                  Review credentials, qualifications, and resumes before approving portal access and assigning initial batches.
+                </p>
+              </div>
+            </div>
+
+            {pendingTeachers.length > 0 ? (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {pendingTeachers.map((t) => (
+                  <div key={t.uid} className="erp-subcard p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        {t.photoUrl ? (
+                          <img
+                            src={t.photoUrl}
+                            alt={t.name}
+                            className="w-11 h-11 rounded-[10px] object-cover border border-erp-border shrink-0"
+                          />
+                        ) : (
+                          <div className="w-11 h-11 rounded-[10px] bg-gradient-to-br from-[#3730A3] to-[#6366F1] text-white font-bold text-sm flex items-center justify-center shrink-0">
+                            {(t.name || "T").charAt(0).toUpperCase()}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="font-bold text-sm text-erp-ink truncate">{t.name}</div>
+                          <div className="text-[11px] font-mono text-erp-muted truncate">{t.email}</div>
+                          <div className="text-[11px] font-mono text-erp-muted">{t.phone}</div>
+                        </div>
+                      </div>
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-[var(--erp-warning-soft)] text-[var(--erp-warning-ink)] border border-[var(--erp-warning-border)] shrink-0">
+                        Pending
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-[11px] pt-1 border-t border-erp-border">
+                      <div>
+                        <span className="text-erp-muted block">Qualification</span>
+                        <span className="font-semibold text-erp-ink">{t.qualification || "—"}</span>
+                      </div>
+                      <div>
+                        <span className="text-erp-muted block">Experience</span>
+                        <span className="font-mono font-semibold text-erp-ink">
+                          {t.experienceYears} year(s)
+                        </span>
+                      </div>
+                    </div>
+
+                    {t.skills && t.skills.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {t.skills.map((skill, idx) => (
+                          <span
+                            key={idx}
+                            className="px-2 py-0.5 rounded text-[10px] font-semibold bg-[var(--erp-primary-soft)] text-erp-primary border border-[var(--erp-primary-soft-border)]"
+                          >
+                            {skill}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {(t.resumeUrl || t.resumeFileName) && (
+                      <div className="text-[11px] flex items-center gap-2 text-erp-muted">
+                        <FileText className="w-3.5 h-3.5 text-erp-primary shrink-0" />
+                        {t.resumeUrl ? (
+                          <a
+                            href={t.resumeUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-erp-primary hover:underline font-semibold inline-flex items-center gap-1"
+                          >
+                            <span>{t.resumeFileName || "View Uploaded Resume"}</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        ) : (
+                          <span className="font-mono">{t.resumeFileName}</span>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap gap-2 pt-2 border-t border-erp-border">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setApprovingTeacher(t);
+                          setApproveBatchIds(t.assignedBatchIds || []);
+                          setApproveSubjectRole("Lead Instructor");
+                          setApproveHoursPerWeek("10");
+                          setApproveSalaryType("Fixed Monthly");
+                          setApproveBaseRupees("40000");
+                          setApproveRateRupees("1500");
+                        }}
+                        className="flex-1 erp-btn-primary px-3 py-2 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                      >
+                        <UserCheck className="w-3.5 h-3.5" /> Approve &amp; Assign Batches
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRejectingTeacher(t);
+                          setRejectReason("");
+                        }}
+                        className="erp-btn px-3 py-2 text-xs font-semibold bg-[var(--erp-danger-soft)] text-[var(--erp-danger-ink)] border border-[var(--erp-danger-border)] inline-flex items-center gap-1.5"
+                      >
+                        <XCircle className="w-3.5 h-3.5" /> Reject
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="p-6 text-center text-xs text-erp-muted erp-subcard">
+                No pending trainer signup applications right now.
+              </div>
+            )}
+          </div>
+
+          {/* Reviewed / Approved / Disabled Teachers Directory */}
+          <div className="erp-card p-5 space-y-4">
+            <div className="border-b border-erp-border pb-3">
+              <h4 className="text-sm font-bold text-erp-ink">
+                Teacher Accounts, Batch Scoping &amp; Access Controls ({reviewedTeachers.length})
+              </h4>
+              <p className="text-xs text-erp-muted">
+                Manage batch assignments, activate or deactivate trainer access, or (Super Admin) reset role permissions.
+              </p>
+            </div>
+
+            <div className="erp-table-wrap overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="erp-table-head text-[10px] uppercase tracking-wider font-bold">
+                    <th className="p-3.5">Trainer</th>
+                    <th className="p-3.5">Assigned Batches</th>
+                    <th className="p-3.5 text-center">Approval / Status</th>
+                    <th className="p-3.5 text-right">Access Controls</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {reviewedTeachers.length > 0 ? (
+                    reviewedTeachers.map((t) => {
+                      const tBatches = batches.filter((b) => (t.assignedBatchIds || []).includes(b.id));
+                      const isBusy = busyTeacherUid === t.uid;
+                      const resetChoice = resetRoleTargets[t.uid] || "CONTRIBUTOR";
+                      return (
+                        <tr key={t.uid} className="erp-table-row text-erp-ink">
+                          <td className="p-3.5">
+                            <div className="font-bold">{t.name}</div>
+                            <div className="text-[11px] font-mono text-erp-muted">{t.email}</div>
+                            <div className="text-[11px] text-erp-muted">
+                              {t.qualification} &middot; {t.experienceYears} yr(s)
+                            </div>
+                          </td>
+                          <td className="p-3.5">
+                            {tBatches.length > 0 ? (
+                              <div className="flex flex-wrap gap-1">
+                                {tBatches.map((b) => (
+                                  <span
+                                    key={b.id}
+                                    className="px-2 py-0.5 rounded text-[10px] font-semibold bg-[var(--erp-primary-soft)] text-erp-primary border border-[var(--erp-primary-soft-border)]"
+                                  >
+                                    {b.name}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <span className="text-erp-muted text-[11px]">No batches assigned</span>
+                            )}
+                          </td>
+                          <td className="p-3.5 text-center space-y-1">
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${
+                                t.approvalStatus === "Approved" && t.active
+                                  ? "bg-[var(--erp-success-soft)] text-[var(--erp-success-ink)] border-[var(--erp-success-border)]"
+                                  : t.approvalStatus === "Rejected"
+                                  ? "bg-[var(--erp-danger-soft)] text-[var(--erp-danger-ink)] border-[var(--erp-danger-border)]"
+                                  : "bg-[var(--erp-bg-subtle)] text-erp-muted border-erp-border"
+                              }`}
+                            >
+                              {t.approvalStatus === "Approved"
+                                ? t.active
+                                  ? "Active"
+                                  : "Inactive"
+                                : t.approvalStatus}
+                            </span>
+                          </td>
+                          <td className="p-3.5 text-right whitespace-nowrap">
+                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                              {t.approvalStatus === "Approved" && onAssignTeacherBatches && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => {
+                                    const existing = batchAssignments.find((a) => a.teacherId === t.uid);
+                                    setManagingBatchesTeacher(t);
+                                    setManagedBatchIds(t.assignedBatchIds || []);
+                                    setManagedSubjectRole(existing?.subjectRole || "Lead Instructor");
+                                    setManagedHoursPerWeek(String(existing?.hoursPerWeek ?? 10));
+                                  }}
+                                  className="erp-btn-secondary px-2.5 py-1 text-[11px] font-semibold inline-flex items-center gap-1"
+                                >
+                                  <Link2 className="w-3 h-3" /> Batches
+                                </button>
+                              )}
+
+                              {t.approvalStatus === "Approved" && onToggleTeacherActive && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={async () => {
+                                    setBusyTeacherUid(t.uid);
+                                    try {
+                                      await onToggleTeacherActive(t, !t.active);
+                                      showNotice(
+                                        `${t.active ? "Deactivated" : "Activated"} trainer account for ${t.name}.`
+                                      );
+                                    } catch (err: any) {
+                                      showError(err?.message || "Failed to update trainer status.");
+                                    } finally {
+                                      setBusyTeacherUid(null);
+                                    }
+                                  }}
+                                  className={`erp-btn px-2.5 py-1 text-[11px] font-semibold inline-flex items-center gap-1 border ${
+                                    t.active
+                                      ? "bg-[var(--erp-danger-soft)] text-[var(--erp-danger-ink)] border-[var(--erp-danger-border)]"
+                                      : "bg-[var(--erp-success-soft)] text-[var(--erp-success-ink)] border-[var(--erp-success-border)]"
+                                  }`}
+                                >
+                                  {t.active ? (
+                                    <>
+                                      <UserX className="w-3 h-3" /> Deactivate
+                                    </>
+                                  ) : (
+                                    <>
+                                      <UserCheck className="w-3 h-3" /> Activate
+                                    </>
+                                  )}
+                                </button>
+                              )}
+
+                              {currentUserRole === "SUPER_ADMIN" && onResetTeacherRole && (
+                                <span className="inline-flex items-center gap-1 pl-1 border-l border-erp-border">
+                                  <select
+                                    value={resetChoice}
+                                    onChange={(e) =>
+                                      setResetRoleTargets((prev) => ({
+                                        ...prev,
+                                        [t.uid]: e.target.value as Exclude<UserRole, "TEACHER">
+                                      }))
+                                    }
+                                    aria-label={`Target role for ${t.name}`}
+                                    className="erp-input px-1.5 py-1 text-[10px] font-semibold"
+                                  >
+                                    <option value="CONTRIBUTOR">CONTRIBUTOR</option>
+                                    <option value="ADMIN">ADMIN</option>
+                                    <option value="READ_ONLY_MANAGEMENT">READ_ONLY_MANAGEMENT</option>
+                                  </select>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={async () => {
+                                      setBusyTeacherUid(t.uid);
+                                      try {
+                                        await onResetTeacherRole(t, resetChoice);
+                                        showNotice(`Reset role for ${t.name} to ${resetChoice}.`);
+                                      } catch (err: any) {
+                                        showError(err?.message || "Failed to reset teacher role.");
+                                      } finally {
+                                        setBusyTeacherUid(null);
+                                      }
+                                    }}
+                                    className="erp-btn-secondary px-2 py-1 text-[10px] font-semibold inline-flex items-center gap-1"
+                                  >
+                                    <ShieldCheck className="w-3 h-3 text-erp-primary" /> Reset Role
+                                  </button>
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  ) : (
+                    <tr>
+                      <td colSpan={4} className="p-8 text-center text-erp-muted">
+                        No approved or reviewed trainer records yet.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* MODAL: EDIT PAYROLL */}
       {editingPayroll && (
         <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4 z-50">
@@ -1878,6 +2526,318 @@ export default function FacultyManagementPanel({
               </table>
             </div>
           </div>
+        </div>
+      )}
+      {/* MODAL: APPROVE TEACHER & ASSIGN BATCHES */}
+      {approvingTeacher && (
+        <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <form
+            onSubmit={handleConfirmApprove}
+            className="erp-card w-full max-w-lg p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex justify-between items-center border-b border-erp-border pb-3">
+              <div>
+                <h4 className="text-base font-bold text-erp-ink">
+                  Approve Trainer &amp; Assign Batches
+                </h4>
+                <p className="text-xs text-erp-muted">
+                  {approvingTeacher.name} &middot; {approvingTeacher.email}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setApprovingTeacher(null)}
+                className="text-erp-muted hover:text-erp-ink text-xl font-mono"
+              >
+                &times;
+              </button>
+            </div>
+
+            <div className="space-y-2 text-xs">
+              <label className="text-[11px] font-semibold uppercase text-erp-muted block">
+                Select Assigned Batches ({approveBatchIds.length} selected)
+              </label>
+              <div className="max-h-44 overflow-y-auto erp-subcard p-3 space-y-2">
+                {batches.map((b) => {
+                  const checked = approveBatchIds.includes(b.id);
+                  const course = courses.find((c) => c.id === b.courseId);
+                  return (
+                    <label
+                      key={b.id}
+                      className="flex items-center justify-between gap-2 cursor-pointer p-1.5 rounded hover:bg-[var(--erp-bg-hover)]"
+                    >
+                      <span className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) =>
+                            setApproveBatchIds((prev) =>
+                              e.target.checked
+                                ? [...prev, b.id]
+                                : prev.filter((id) => id !== b.id)
+                            )
+                          }
+                          className="rounded border-erp-border accent-[var(--erp-primary)]"
+                        />
+                        <span className="font-semibold text-erp-ink">{b.name}</span>
+                      </span>
+                      <span className="text-[10px] font-mono text-erp-muted">
+                        {course?.code || b.courseId} &middot; {b.timings}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="space-y-1">
+                <label className="text-[10px] font-semibold uppercase text-erp-muted">
+                  Subject / Role
+                </label>
+                <input
+                  type="text"
+                  value={approveSubjectRole}
+                  onChange={(e) => setApproveSubjectRole(e.target.value)}
+                  className="erp-input w-full px-3 py-2"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-semibold uppercase text-erp-muted">
+                  Hours / Week
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={168}
+                  value={approveHoursPerWeek}
+                  onChange={(e) => setApproveHoursPerWeek(e.target.value)}
+                  className="erp-input w-full px-3 py-2 font-mono"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-semibold uppercase text-erp-muted">
+                  Faculty Salary Model
+                </label>
+                <select
+                  value={approveSalaryType}
+                  onChange={(e) => setApproveSalaryType(e.target.value as SalaryType)}
+                  className="erp-input w-full px-3 py-2"
+                >
+                  {SALARY_TYPES.map((st) => (
+                    <option key={st} value={st}>
+                      {st}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {approveSalaryType === "Per Lecture" ? (
+                <div className="space-y-1">
+                  <label className="text-[10px] font-semibold uppercase text-erp-muted">
+                    Rate / Lecture (INR)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={approveRateRupees}
+                    onChange={(e) => setApproveRateRupees(e.target.value)}
+                    className="erp-input w-full px-3 py-2 font-mono"
+                  />
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  <label className="text-[10px] font-semibold uppercase text-erp-muted">
+                    Base Amount (INR)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={approveBaseRupees}
+                    onChange={(e) => setApproveBaseRupees(e.target.value)}
+                    className="erp-input w-full px-3 py-2 font-mono"
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setApprovingTeacher(null)}
+                className="erp-btn-secondary px-4 py-2 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingTeacherAction}
+                className="erp-btn-primary px-4 py-2 text-xs font-semibold disabled:opacity-50"
+              >
+                {savingTeacherAction ? "Approving..." : "Approve & Activate Account"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* MODAL: REJECT TEACHER APPLICATION */}
+      {rejectingTeacher && (
+        <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <form onSubmit={handleConfirmReject} className="erp-card w-full max-w-md p-6 space-y-4">
+            <div className="flex justify-between items-center border-b border-erp-border pb-3">
+              <div>
+                <h4 className="text-base font-bold text-erp-ink">Reject Trainer Application</h4>
+                <p className="text-xs text-erp-muted">
+                  {rejectingTeacher.name} &middot; {rejectingTeacher.email}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRejectingTeacher(null)}
+                className="text-erp-muted hover:text-erp-ink text-xl font-mono"
+              >
+                &times;
+              </button>
+            </div>
+
+            <div className="space-y-1.5 text-xs">
+              <label className="text-[11px] font-semibold uppercase text-erp-muted block">
+                Rejection Reason (visible to applicant)
+              </label>
+              <textarea
+                rows={3}
+                maxLength={500}
+                required
+                placeholder="Explain why the application is declined..."
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                className="erp-input w-full p-3 text-xs"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRejectingTeacher(null)}
+                className="erp-btn-secondary px-4 py-2 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingTeacherAction}
+                className="px-4 py-2 text-xs font-semibold rounded-[10px] bg-[var(--erp-danger)] text-white disabled:opacity-50"
+              >
+                {savingTeacherAction ? "Rejecting..." : "Confirm Reject"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* MODAL: MANAGE BATCH ASSIGNMENTS FOR APPROVED TEACHER */}
+      {managingBatchesTeacher && (
+        <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <form
+            onSubmit={handleSaveManagedBatches}
+            className="erp-card w-full max-w-lg p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex justify-between items-center border-b border-erp-border pb-3">
+              <div>
+                <h4 className="text-base font-bold text-erp-ink">
+                  Manage Batches &middot; {managingBatchesTeacher.name}
+                </h4>
+                <p className="text-xs text-erp-muted">
+                  Only checked batches will be accessible in this trainer&apos;s workspace and Firestore rules.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setManagingBatchesTeacher(null)}
+                className="text-erp-muted hover:text-erp-ink text-xl font-mono"
+              >
+                &times;
+              </button>
+            </div>
+
+            <div className="max-h-52 overflow-y-auto erp-subcard p-3 space-y-2 text-xs">
+              {batches.map((b) => {
+                const checked = managedBatchIds.includes(b.id);
+                const course = courses.find((c) => c.id === b.courseId);
+                return (
+                  <label
+                    key={b.id}
+                    className="flex items-center justify-between gap-2 cursor-pointer p-1.5 rounded hover:bg-[var(--erp-bg-hover)]"
+                  >
+                    <span className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) =>
+                          setManagedBatchIds((prev) =>
+                            e.target.checked
+                              ? [...prev, b.id]
+                              : prev.filter((id) => id !== b.id)
+                          )
+                        }
+                        className="rounded border-erp-border accent-[var(--erp-primary)]"
+                      />
+                      <span className="font-semibold text-erp-ink">{b.name}</span>
+                    </span>
+                    <span className="text-[10px] font-mono text-erp-muted">
+                      {course?.code || b.courseId} &middot; {b.timings}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="space-y-1">
+                <label className="text-[10px] font-semibold uppercase text-erp-muted">
+                  Default Subject Role
+                </label>
+                <input
+                  type="text"
+                  value={managedSubjectRole}
+                  onChange={(e) => setManagedSubjectRole(e.target.value)}
+                  className="erp-input w-full px-3 py-2"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-semibold uppercase text-erp-muted">
+                  Hours / Week
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={168}
+                  value={managedHoursPerWeek}
+                  onChange={(e) => setManagedHoursPerWeek(e.target.value)}
+                  className="erp-input w-full px-3 py-2 font-mono"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setManagingBatchesTeacher(null)}
+                className="erp-btn-secondary px-4 py-2 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingTeacherAction}
+                className="erp-btn-primary px-4 py-2 text-xs font-semibold disabled:opacity-50"
+              >
+                {savingTeacherAction ? "Updating..." : "Save Batch Assignments"}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

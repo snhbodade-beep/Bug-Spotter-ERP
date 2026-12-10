@@ -43,10 +43,13 @@ import {
   defaultTrainerPayrolls
 } from "../fallbackDb";
 import {
+  AccountStatus,
   AuditLog,
   AuthProviderType,
   Batch,
+  BatchAssignment,
   Course,
+  CourseSyllabusItem,
   Expense,
   ExportHistoryRecord,
   FacultyProfile,
@@ -57,11 +60,17 @@ import {
   SalaryType,
   Student,
   StudentAttendanceSummary,
+  StudentRosterItem,
+  TeacherInvite,
+  TeacherProfile,
+  TeacherPublicPolicy,
   TrainerBatchAssignment,
   TrainerPayroll,
   User,
   UserRole
 } from "../types";
+import { formatPhone, validatePhone } from "../utils/phone";
+import { sortStudents } from "../utils/studentList";
 import { addPaise, formatINRFromPaise, safePaise, subPaise } from "../utils/money";
 import { normalizeRole } from "../utils/rbac";
 
@@ -81,6 +90,13 @@ export interface ErpWorkspaceState {
   facultyProfiles: FacultyProfile[];
   trainerAssignments: TrainerBatchAssignment[];
   trainerPayrolls: TrainerPayroll[];
+  teacherProfile?: TeacherProfile | null;
+  teachers: TeacherProfile[];
+  teacherInvites: TeacherInvite[];
+  batchAssignments: BatchAssignment[];
+  studentRoster: StudentRosterItem[];
+  courseSyllabi: CourseSyllabusItem[];
+  teacherPublicPolicy?: TeacherPublicPolicy;
 }
 
 const DEMO_SEED_STORAGE_KEY = "bugspotter_demo_seeded_v1";
@@ -120,6 +136,14 @@ function toIsoTimestamp(val: unknown): string {
   return new Date().toISOString();
 }
 
+function mapAccountStatus(raw: unknown): AccountStatus {
+  const val = String(raw || "").trim().toLowerCase();
+  if (val === "disabled") return "disabled";
+  if (val === "pending") return "pending";
+  if (val === "rejected") return "rejected";
+  return "active";
+}
+
 function mapUserSnapshot(uid: string, data: any): User {
   const createdIso = toIsoTimestamp(data.createdAt);
   const lastLoginIso = data.lastLoginAt ? toIsoTimestamp(data.lastLoginAt) : createdIso;
@@ -130,7 +154,9 @@ function mapUserSnapshot(uid: string, data: any): User {
     email: String(data.email || ""),
     mobile: data.mobile ? String(data.mobile) : "",
     role: normalizeRole(data.role),
-    status: data.status === "disabled" ? "disabled" : "active",
+    status: mapAccountStatus(data.status),
+    teacherId: data.teacherId ? String(data.teacherId) : undefined,
+    inviteId: data.inviteId ? String(data.inviteId) : undefined,
     authProvider: data.authProvider === "google" ? "google" : "password",
     createdAt: createdIso,
     lastLoginAt: lastLoginIso,
@@ -563,7 +589,7 @@ export async function seedWorkspaceData(uid: string, userEmail: string, force = 
   try {
     const b1 = writeBatch(db);
     for (const c of defaultCourses) {
-      b1.set(doc(db, "courses", c.id), {
+      const coursePayload = {
         id: c.id,
         name: sanitizeStr(c.name, 160),
         code: sanitizeStr(c.code, 32),
@@ -574,6 +600,17 @@ export async function seedWorkspaceData(uid: string, userEmail: string, force = 
         status: c.status || "Active",
         createdByUid: uid,
         createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      };
+      b1.set(doc(db, "courses", c.id), coursePayload);
+      b1.set(doc(db, "courseSyllabi", c.id), {
+        id: c.id,
+        name: coursePayload.name,
+        code: coursePayload.code,
+        duration: coursePayload.duration,
+        syllabus: coursePayload.syllabus,
+        active: coursePayload.active,
+        status: coursePayload.status,
         updatedAt: serverTimestamp()
       });
     }
@@ -614,6 +651,12 @@ export async function seedWorkspaceData(uid: string, userEmail: string, force = 
       showDemoSwitcher: Boolean(defaultSettings.showDemoSwitcher),
       attendanceGreenThreshold: Number(defaultSettings.attendanceGreenThreshold ?? 85),
       attendanceAmberThreshold: Number(defaultSettings.attendanceAmberThreshold ?? 75),
+      attendanceEditWindowDays: 7,
+      updatedByUid: uid,
+      updatedAt: serverTimestamp()
+    });
+    b1.set(doc(db, "settingsPublic", "teacherPolicy"), {
+      attendanceEditWindowDays: 7,
       updatedByUid: uid,
       updatedAt: serverTimestamp()
     });
@@ -712,33 +755,46 @@ export async function seedWorkspaceData(uid: string, userEmail: string, force = 
     handleFirestoreError(err, OperationType.WRITE, "batches");
   }
 
-  // Batch 3: Students
+  // Batch 3: Students + fee-free StudentRoster projection
   try {
     const b3 = writeBatch(db);
     for (const st of defaultStudents) {
+      const studentDoc = cleanOptionalFields({
+        id: st.id,
+        studentIdAuto: sanitizeStr(st.studentIdAuto || "REG-2026-001", 64),
+        name: sanitizeStr(st.name, 120),
+        email: sanitizeStr(st.email, 160),
+        phone: sanitizeStr(st.phone, 40),
+        courseId: st.courseId,
+        batchId: st.batchId,
+        registrationDate: sanitizeStr(st.registrationDate, 40),
+        status: st.status,
+        notes: st.notes ? sanitizeStr(st.notes, 1000) : undefined,
+        paymentScheme: st.paymentScheme,
+        totalFee: safePaise(st.totalFee),
+        discount: safePaise(st.discount),
+        netPayable: safePaise(st.netPayable),
+        documentPhotoStatus: st.documentPhotoStatus || "Pending",
+        documentIdProofStatus: st.documentIdProofStatus || "Pending",
+        documentAdmissionFormStatus: st.documentAdmissionFormStatus || "Pending",
+        installments: st.installments || [],
+        createdByUid: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+      b3.set(doc(db, "students", st.id), studentDoc);
       b3.set(
-        doc(db, "students", st.id),
+        doc(db, "studentRoster", st.id),
         cleanOptionalFields({
           id: st.id,
-          studentIdAuto: sanitizeStr(st.studentIdAuto || "REG-2026-001", 64),
-          name: sanitizeStr(st.name, 120),
-          email: sanitizeStr(st.email, 160),
-          phone: sanitizeStr(st.phone, 40),
-          courseId: st.courseId,
-          batchId: st.batchId,
-          registrationDate: sanitizeStr(st.registrationDate, 40),
-          status: st.status,
-          notes: st.notes ? sanitizeStr(st.notes, 1000) : undefined,
-          paymentScheme: st.paymentScheme,
-          totalFee: safePaise(st.totalFee),
-          discount: safePaise(st.discount),
-          netPayable: safePaise(st.netPayable),
-          documentPhotoStatus: st.documentPhotoStatus || "Pending",
-          documentIdProofStatus: st.documentIdProofStatus || "Pending",
-          documentAdmissionFormStatus: st.documentAdmissionFormStatus || "Pending",
-          installments: st.installments || [],
-          createdByUid: uid,
-          createdAt: serverTimestamp(),
+          studentIdAuto: studentDoc.studentIdAuto,
+          name: studentDoc.name,
+          email: studentDoc.email,
+          phone: studentDoc.phone,
+          courseId: studentDoc.courseId,
+          batchId: studentDoc.batchId,
+          status: studentDoc.status,
+          registrationDate: studentDoc.registrationDate,
           updatedAt: serverTimestamp()
         })
       );
@@ -860,6 +916,43 @@ export async function seedWorkspaceData(uid: string, userEmail: string, force = 
   }
 }
 
+export function mapTeacherDocSnapshot(id: string, data: any): TeacherProfile {
+  return {
+    id,
+    uid: String(data.uid || id),
+    name: String(data.name || ""),
+    email: String(data.email || ""),
+    phone: String(data.phone || ""),
+    qualification: String(data.qualification || ""),
+    skills: Array.isArray(data.skills) ? data.skills.map((s: any) => String(s)) : [],
+    experienceYears: Number(data.experienceYears || 0),
+    experienceSummary: data.experienceSummary ? String(data.experienceSummary) : "",
+    photoUrl: data.photoUrl ? String(data.photoUrl) : "",
+    resumeUrl: data.resumeUrl ? String(data.resumeUrl) : "",
+    resumeFileName: data.resumeFileName ? String(data.resumeFileName) : "",
+    address: data.address ? String(data.address) : "",
+    bankAccountOrUpi: data.bankAccountOrUpi ? String(data.bankAccountOrUpi) : "",
+    approvalStatus:
+      data.approvalStatus === "Approved" || data.approvalStatus === "Rejected"
+        ? data.approvalStatus
+        : "Pending",
+    active: Boolean(data.active),
+    assignedBatchIds: Array.isArray(data.assignedBatchIds)
+      ? data.assignedBatchIds.map((b: any) => String(b))
+      : [],
+    facultyProfileId: data.facultyProfileId ? String(data.facultyProfileId) : undefined,
+    inviteId: data.inviteId ? String(data.inviteId) : undefined,
+    rejectionReason: data.rejectionReason ? String(data.rejectionReason) : undefined,
+    salaryType: data.salaryType || undefined,
+    baseSalary: data.baseSalary !== undefined ? safePaise(data.baseSalary) : undefined,
+    ratePerLecture: data.ratePerLecture !== undefined ? safePaise(data.ratePerLecture) : undefined,
+    approvedByUid: data.approvedByUid ? String(data.approvedByUid) : undefined,
+    approvedAt: data.approvedAt ? toIsoTimestamp(data.approvedAt) : undefined,
+    createdAt: toIsoTimestamp(data.createdAt),
+    updatedAt: toIsoTimestamp(data.updatedAt)
+  };
+}
+
 export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
   const uid = user.uid || user.id;
   const isAdminOrSuper = user.role === "SUPER_ADMIN" || user.role === "ADMIN";
@@ -871,6 +964,107 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
     } catch (err) {
       handleFirestoreError(err, OperationType.LIST, colName);
     }
+  }
+
+  // STRICT ROLE ISOLATION FOR TEACHER:
+  // Never query /students, /courses, /payments, /expenses, /trainerPayroll, /facultyProfiles,
+  // /settings, /users, /auditLogs, /notifications, /studentAttendanceSummary, or list /teachers.
+  if (user.role === "TEACHER") {
+    let teacherProfile: TeacherProfile | null = null;
+    try {
+      const tSnap = await getDoc(doc(db, "teachers", uid));
+      if (tSnap.exists()) {
+        teacherProfile = mapTeacherDocSnapshot(tSnap.id, tSnap.data());
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, `teachers/${uid}`);
+    }
+
+    const assignedBatchIds = (teacherProfile?.assignedBatchIds || []).slice(0, 30);
+
+    const [rawAssignments, courseSyllabi, policySnap] = await Promise.all([
+      safeList<any>(
+        "batchAssignments",
+        query(collection(db, "batchAssignments"), where("teacherId", "==", uid), limit(60))
+      ),
+      safeList<CourseSyllabusItem>(
+        "courseSyllabi",
+        query(collection(db, "courseSyllabi"), limit(200))
+      ),
+      getDoc(doc(db, "settingsPublic", "teacherPolicy")).catch(() => null)
+    ]);
+
+    const batchAssignments: BatchAssignment[] = rawAssignments.map((a) => ({
+      id: String(a.id),
+      teacherId: String(a.teacherId),
+      teacherName: String(a.teacherName || ""),
+      batchId: String(a.batchId),
+      batchName: String(a.batchName || ""),
+      courseId: String(a.courseId || ""),
+      subjectRole: String(a.subjectRole || "Lead Instructor"),
+      hoursPerWeek: a.hoursPerWeek !== undefined ? Number(a.hoursPerWeek) : undefined,
+      startDate: String(a.startDate || ""),
+      endDate: a.endDate ? String(a.endDate) : "",
+      status: a.status === "Completed" ? "Completed" : "Active",
+      createdByUid: String(a.createdByUid || "")
+    }));
+
+    // Fetch ONLY assigned batches and ONLY studentRoster docs inside assignedBatchIds
+    const batchDocs = await Promise.all(
+      assignedBatchIds.map((bId) =>
+        getDoc(doc(db, "batches", bId)).catch((err) => {
+          handleFirestoreError(err, OperationType.GET, `batches/${bId}`);
+        })
+      )
+    );
+    const assignedBatches: Batch[] = batchDocs
+      .filter((snap): snap is NonNullable<typeof snap> => Boolean(snap && snap.exists()))
+      .map((snap) => ({ ...(snap.data() as object), id: snap.id } as Batch));
+
+    const rosterArrays = await Promise.all(
+      assignedBatchIds.map((bId) =>
+        safeList<StudentRosterItem>(
+          "studentRoster",
+          query(collection(db, "studentRoster"), where("batchId", "==", bId), limit(300))
+        )
+      )
+    );
+    const studentRoster = rosterArrays.flat();
+
+    const assignedCourseIds = new Set(assignedBatches.map((b) => b.courseId));
+    const scopedCourseSyllabi = courseSyllabi.filter((c) => assignedCourseIds.has(c.id));
+
+    const teacherPublicPolicy: TeacherPublicPolicy = policySnap?.exists()
+      ? {
+          attendanceEditWindowDays: Number(policySnap.data()?.attendanceEditWindowDays ?? 7),
+          updatedByUid: policySnap.data()?.updatedByUid
+        }
+      : { attendanceEditWindowDays: 7 };
+
+    return {
+      courses: [],
+      batches: assignedBatches,
+      students: [],
+      expenses: [],
+      payments: [],
+      settings: null,
+      logs: [],
+      notifications: [],
+      users: [user],
+      permissionsMatrix: defaultPermissions,
+      exportHistory: [],
+      attendanceSummaries: [],
+      facultyProfiles: [],
+      trainerAssignments: [],
+      trainerPayrolls: [],
+      teacherProfile,
+      teachers: teacherProfile ? [teacherProfile] : [],
+      teacherInvites: [],
+      batchAssignments,
+      studentRoster,
+      courseSyllabi: scopedCourseSyllabi,
+      teacherPublicPolicy
+    };
   }
 
   const [
@@ -903,6 +1097,55 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
       handleFirestoreError(err, OperationType.GET, "settings/default")
     )
   ]);
+
+  // Ensure fee-free studentRoster & courseSyllabi projections exist for existing pre-teacher data
+  if (isAdminOrSuper || user.role === "CONTRIBUTOR") {
+    try {
+      const [rosterCheck, syllabiCheck] = await Promise.all([
+        getDocs(query(collection(db, "studentRoster"), limit(1))),
+        getDocs(query(collection(db, "courseSyllabi"), limit(1)))
+      ]);
+      if ((rosterCheck.empty && students.length > 0) || (syllabiCheck.empty && courses.length > 0)) {
+        const bf = writeBatch(db);
+        if (rosterCheck.empty) {
+          for (const st of students.slice(0, 350)) {
+            bf.set(
+              doc(db, "studentRoster", st.id),
+              cleanOptionalFields({
+                id: st.id,
+                studentIdAuto: st.studentIdAuto ? sanitizeStr(st.studentIdAuto, 64) : undefined,
+                name: sanitizeStr(st.name, 120),
+                email: sanitizeStr(st.email, 160),
+                phone: sanitizeStr(st.phone, 40),
+                courseId: st.courseId,
+                batchId: st.batchId,
+                status: st.status,
+                registrationDate: sanitizeStr(st.registrationDate, 40),
+                updatedAt: serverTimestamp()
+              })
+            );
+          }
+        }
+        if (syllabiCheck.empty) {
+          for (const c of courses.slice(0, 100)) {
+            bf.set(doc(db, "courseSyllabi", c.id), {
+              id: c.id,
+              name: sanitizeStr(c.name, 160),
+              code: sanitizeStr(c.code, 32),
+              duration: sanitizeStr(c.duration, 60),
+              syllabus: (c.syllabus || []).slice(0, 30).map((s) => sanitizeStr(s, 200)),
+              active: Boolean(c.active),
+              status: c.status || "Active",
+              updatedAt: serverTimestamp()
+            });
+          }
+        }
+        await bf.commit();
+      }
+    } catch {
+      // Non-fatal projection backfill
+    }
+  }
 
   // Firestore rules allow SUPER_ADMIN/ADMIN to list all auditLogs; others can list only their own
   const rawLogs = await safeList<any>(
@@ -951,14 +1194,58 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
   let facultyProfiles: FacultyProfile[] = [];
   let trainerAssignments: TrainerBatchAssignment[] = [];
   let trainerPayrolls: TrainerPayroll[] = [];
+  let teachers: TeacherProfile[] = [];
+  let teacherInvites: TeacherInvite[] = [];
+  let batchAssignments: BatchAssignment[] = [];
 
   if (isAdminOrSuper || user.role === "READ_ONLY_MANAGEMENT") {
-    const [rawAtt, rawFac, rawAsg, rawPay] = await Promise.all([
+    const [rawAtt, rawFac, rawAsg, rawPay, rawBatchAsg] = await Promise.all([
       safeList<any>("studentAttendanceSummary", query(collection(db, "studentAttendanceSummary"), limit(500))),
       safeList<any>("facultyProfiles", query(collection(db, "facultyProfiles"), limit(200))),
       safeList<any>("trainerBatchAssignments", query(collection(db, "trainerBatchAssignments"), limit(500))),
-      safeList<any>("trainerPayroll", query(collection(db, "trainerPayroll"), limit(500)))
+      safeList<any>("trainerPayroll", query(collection(db, "trainerPayroll"), limit(500))),
+      safeList<any>("batchAssignments", query(collection(db, "batchAssignments"), limit(500)))
     ]);
+
+    if (isAdminOrSuper) {
+      const [rawTeachers, rawInvites] = await Promise.all([
+        safeList<any>("teachers", query(collection(db, "teachers"), limit(300))),
+        safeList<any>("teacherInvites", query(collection(db, "teacherInvites"), limit(200)))
+      ]);
+      teachers = rawTeachers
+        .map((t) => mapTeacherDocSnapshot(t.id, t))
+        .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+      teacherInvites = rawInvites
+        .map((inv) => ({
+          id: String(inv.id),
+          email: String(inv.email || ""),
+          name: String(inv.name || ""),
+          inviteToken: String(inv.inviteToken || ""),
+          invitedByUid: String(inv.invitedByUid || ""),
+          invitedByName: inv.invitedByName ? String(inv.invitedByName) : "",
+          status: (inv.status === "Accepted" || inv.status === "Revoked" ? inv.status : "Pending") as TeacherInvite["status"],
+          acceptedByUid: inv.acceptedByUid ? String(inv.acceptedByUid) : undefined,
+          acceptedAt: inv.acceptedAt ? toIsoTimestamp(inv.acceptedAt) : undefined,
+          createdAt: toIsoTimestamp(inv.createdAt),
+          updatedAt: toIsoTimestamp(inv.updatedAt)
+        }))
+        .sort((a, b) => (String(a.createdAt) < String(b.createdAt) ? 1 : -1));
+    }
+
+    batchAssignments = rawBatchAsg.map((a) => ({
+      id: String(a.id),
+      teacherId: String(a.teacherId),
+      teacherName: String(a.teacherName || ""),
+      batchId: String(a.batchId),
+      batchName: String(a.batchName || ""),
+      courseId: String(a.courseId || ""),
+      subjectRole: String(a.subjectRole || "Lead Instructor"),
+      hoursPerWeek: a.hoursPerWeek !== undefined ? Number(a.hoursPerWeek) : undefined,
+      startDate: String(a.startDate || ""),
+      endDate: a.endDate ? String(a.endDate) : "",
+      status: a.status === "Completed" ? "Completed" : "Active",
+      createdByUid: String(a.createdByUid || "")
+    }));
 
     attendanceSummaries = rawAtt.map((a) => ({
       id: String(a.id),
@@ -1037,16 +1324,18 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
 
   const greenThreshold = Math.min(100, Math.max(1, Number(rawSettings.attendanceGreenThreshold ?? 85)));
   const amberThreshold = Math.min(greenThreshold, Math.max(0, Number(rawSettings.attendanceAmberThreshold ?? 75)));
+  const editWindowDays = Math.min(365, Math.max(0, Number(rawSettings.attendanceEditWindowDays ?? 7)));
   const settings: InstituteSettings = {
     ...rawSettings,
     attendanceGreenThreshold: greenThreshold,
-    attendanceAmberThreshold: amberThreshold
+    attendanceAmberThreshold: amberThreshold,
+    attendanceEditWindowDays: editWindowDays
   };
 
   return {
     courses,
     batches,
-    students,
+    students: sortStudents(students, "admissionDate", "desc"),
     expenses,
     payments,
     settings,
@@ -1058,7 +1347,14 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
     attendanceSummaries,
     facultyProfiles,
     trainerAssignments,
-    trainerPayrolls
+    trainerPayrolls,
+    teacherProfile: null,
+    teachers,
+    teacherInvites,
+    batchAssignments,
+    studentRoster: [],
+    courseSyllabi: [],
+    teacherPublicPolicy: { attendanceEditWindowDays: editWindowDays }
   };
 }
 
@@ -1121,6 +1417,8 @@ export async function createStudentDoc(
   const totalFeePaise = safePaise(payload.totalFee);
   const discountPaise = Math.min(totalFeePaise, safePaise(payload.discount));
   const netPayablePaise = Math.max(0, subPaise(totalFeePaise, discountPaise));
+  const normalizedPhone = formatPhone(payload.phone);
+  const normalizedGuardianPhone = payload.guardianPhone ? formatPhone(payload.guardianPhone) : undefined;
 
   const installments = (payload.installments || []).map((inst: any, idx: number) => ({
     id: sanitizeStr(inst.id || `inst-${Date.now()}-${idx + 1}`, 128),
@@ -1138,7 +1436,7 @@ export async function createStudentDoc(
     ),
     name: sanitizeStr(payload.name, 120),
     email: sanitizeStr(payload.email, 160),
-    phone: sanitizeStr(payload.phone, 40),
+    phone: sanitizeStr(normalizedPhone, 40),
     alternateNumber: payload.alternateNumber ? sanitizeStr(payload.alternateNumber, 40) : undefined,
     address: payload.address ? sanitizeStr(payload.address, 300) : undefined,
     city: payload.city ? sanitizeStr(payload.city, 80) : undefined,
@@ -1149,6 +1447,8 @@ export async function createStudentDoc(
     academicStatus: payload.academicStatus ? sanitizeStr(payload.academicStatus, 60) : undefined,
     joiningDate: payload.joiningDate ? sanitizeStr(payload.joiningDate, 40) : undefined,
     trainer: payload.trainer ? sanitizeStr(payload.trainer, 120) : undefined,
+    guardianName: payload.guardianName ? sanitizeStr(payload.guardianName, 120) : undefined,
+    guardianPhone: normalizedGuardianPhone ? sanitizeStr(normalizedGuardianPhone, 40) : undefined,
     courseId: payload.courseId,
     batchId: payload.batchId,
     registrationDate: sanitizeStr(
@@ -1166,6 +1466,7 @@ export async function createStudentDoc(
     documentIdProofStatus: payload.documentIdProofStatus || "Pending",
     documentAdmissionFormStatus: payload.documentAdmissionFormStatus || "Pending",
     installments,
+    updatedBy: sanitizeStr(user.email || user.name || uid, 160),
     createdByUid: uid,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp()
@@ -1173,6 +1474,21 @@ export async function createStudentDoc(
 
   try {
     await setDoc(doc(db, "students", id), docBody);
+    await setDoc(
+      doc(db, "studentRoster", id),
+      cleanOptionalFields({
+        id,
+        studentIdAuto: docBody.studentIdAuto,
+        name: docBody.name,
+        email: docBody.email,
+        phone: docBody.phone,
+        courseId: docBody.courseId,
+        batchId: docBody.batchId,
+        status: docBody.status,
+        registrationDate: docBody.registrationDate,
+        updatedAt: serverTimestamp()
+      })
+    );
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `students/${id}`);
   }
@@ -1192,7 +1508,13 @@ export async function createStudentDoc(
   await appendAuditLogDoc(user, "Student", "Create", `Enrolled student '${docBody.name}' successfully.`);
 }
 
-export async function updateStudentDoc(user: User, id: string, payload: any): Promise<void> {
+export async function updateStudentDoc(
+  user: User,
+  id: string,
+  payload: any,
+  context?: { existingStudent?: Student; currentBatches?: Batch[]; courses?: Course[] }
+): Promise<void> {
+  const uid = user.uid || user.id;
   const allowedFields = [
     "name",
     "email",
@@ -1207,6 +1529,9 @@ export async function updateStudentDoc(user: User, id: string, payload: any): Pr
     "academicStatus",
     "joiningDate",
     "trainer",
+    "guardianName",
+    "guardianPhone",
+    "courseId",
     "batchId",
     "status",
     "notes",
@@ -1216,7 +1541,23 @@ export async function updateStudentDoc(user: User, id: string, payload: any): Pr
     "documentAdmissionFormStatus"
   ] as const;
 
-  const updates: Record<string, any> = { updatedAt: serverTimestamp() };
+  let beforeData: Partial<Student> | undefined = context?.existingStudent;
+  if (!beforeData) {
+    try {
+      const snap = await getDoc(doc(db, "students", id));
+      if (snap.exists()) {
+        beforeData = snap.data() as Student;
+      }
+    } catch {
+      // non-fatal for diff generation
+    }
+  }
+
+  const updates: Record<string, any> = {
+    updatedBy: sanitizeStr(user.email || user.name || uid, 160),
+    updatedAt: serverTimestamp()
+  };
+
   for (const field of allowedFields) {
     if (payload[field] !== undefined) {
       if (field === "installments" && Array.isArray(payload.installments)) {
@@ -1226,6 +1567,19 @@ export async function updateStudentDoc(user: User, id: string, payload: any): Pr
           amount: safePaise(inst.amount),
           status: inst.status || "Pending"
         }));
+      } else if (field === "phone") {
+        updates.phone = sanitizeStr(formatPhone(String(payload.phone)), 40);
+      } else if (field === "guardianPhone") {
+        const rawGPhone = String(payload.guardianPhone || "").trim();
+        updates.guardianPhone = rawGPhone ? sanitizeStr(formatPhone(rawGPhone), 40) : "";
+      } else if (field === "guardianName") {
+        updates.guardianName = sanitizeStr(String(payload.guardianName || ""), 120);
+      } else if (field === "address") {
+        updates.address = sanitizeStr(String(payload.address || ""), 300);
+      } else if (field === "name") {
+        updates.name = sanitizeStr(String(payload.name || ""), 120);
+      } else if (field === "email") {
+        updates.email = sanitizeStr(String(payload.email || ""), 160);
       } else {
         updates[field] = payload[field];
       }
@@ -1234,11 +1588,82 @@ export async function updateStudentDoc(user: User, id: string, payload: any): Pr
 
   try {
     await updateDoc(doc(db, "students", id), updates);
+    const updatedSnap = await getDoc(doc(db, "students", id));
+    if (updatedSnap.exists()) {
+      const s = updatedSnap.data() as Student;
+      await setDoc(
+        doc(db, "studentRoster", id),
+        cleanOptionalFields({
+          id,
+          studentIdAuto: s.studentIdAuto ? sanitizeStr(s.studentIdAuto, 64) : undefined,
+          name: sanitizeStr(s.name, 120),
+          email: sanitizeStr(s.email, 160),
+          phone: sanitizeStr(s.phone, 40),
+          courseId: s.courseId,
+          batchId: s.batchId,
+          status: s.status,
+          registrationDate: sanitizeStr(s.registrationDate, 40),
+          updatedAt: serverTimestamp()
+        })
+      );
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `students/${id}`);
   }
 
-  await appendAuditLogDoc(user, "Student", "Update", `Updated student profile (${id}).`);
+  // Adjust batch filledSeats if batchId changed
+  if (
+    beforeData &&
+    updates.batchId &&
+    beforeData.batchId &&
+    updates.batchId !== beforeData.batchId &&
+    context?.currentBatches
+  ) {
+    const oldBatch = context.currentBatches.find((b) => b.id === beforeData?.batchId);
+    const newBatch = context.currentBatches.find((b) => b.id === updates.batchId);
+    if (oldBatch && (user.role !== "CONTRIBUTOR" || oldBatch.createdByUid === uid)) {
+      await updateDoc(doc(db, "batches", oldBatch.id), {
+        filledSeats: Math.max(0, (oldBatch.filledSeats || 1) - 1),
+        updatedAt: serverTimestamp()
+      }).catch(() => {});
+    }
+    if (newBatch && (user.role !== "CONTRIBUTOR" || newBatch.createdByUid === uid)) {
+      await updateDoc(doc(db, "batches", newBatch.id), {
+        filledSeats: (newBatch.filledSeats || 0) + 1,
+        updatedAt: serverTimestamp()
+      }).catch(() => {});
+    }
+  }
+
+  // Build old -> new diff description for audit log
+  const diffParts: string[] = [];
+  if (beforeData) {
+    for (const field of allowedFields) {
+      if (updates[field] === undefined || field === "installments") continue;
+      const oldValRaw = (beforeData as Record<string, any>)[field] ?? "";
+      const newValRaw = updates[field] ?? "";
+      if (String(oldValRaw) !== String(newValRaw)) {
+        let oldLabel = String(oldValRaw || "empty");
+        let newLabel = String(newValRaw || "empty");
+        if (field === "courseId" && context?.courses) {
+          oldLabel = context.courses.find((c) => c.id === oldValRaw)?.name || oldLabel;
+          newLabel = context.courses.find((c) => c.id === newValRaw)?.name || newLabel;
+        } else if (field === "batchId" && context?.currentBatches) {
+          oldLabel = context.currentBatches.find((b) => b.id === oldValRaw)?.name || oldLabel;
+          newLabel = context.currentBatches.find((b) => b.id === newValRaw)?.name || newLabel;
+        }
+        diffParts.push(`${field}: "${oldLabel}" -> "${newLabel}"`);
+      }
+    }
+  }
+
+  const label = beforeData?.studentIdAuto || beforeData?.name || id;
+  const auditDesc =
+    diffParts.length > 0
+      ? `Updated student ${label}: ${diffParts.join("; ")}`
+      : `Updated student profile (${label}).`;
+
+  await appendAuditLogDoc(user, "Student", "Update", auditDesc);
 }
 
 export async function deleteStudentDoc(
@@ -1250,6 +1675,7 @@ export async function deleteStudentDoc(
   const uid = user.uid || user.id;
   try {
     await deleteDoc(doc(db, "students", id));
+    await deleteDoc(doc(db, "studentRoster", id)).catch(() => {});
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `students/${id}`);
   }
@@ -1266,27 +1692,221 @@ export async function deleteStudentDoc(
         handleFirestoreError(err, OperationType.UPDATE, `batches/${batch.id}`);
       }
     }
-    await appendAuditLogDoc(user, "Student", "Delete", `Deleted student profile of '${student.name}'.`);
+    await appendAuditLogDoc(
+      user,
+      "Student",
+      "Delete",
+      `Deleted student '${student.name}' (${student.studentIdAuto || id}).`
+    );
   }
+}
+
+/**
+ * Deletes multiple students in Firestore writeBatch chunks (<= 500 ops per batch)
+ * and records ONE audit log entry containing the deleted student IDs.
+ */
+export async function bulkDeleteStudentsDocs(
+  user: User,
+  targetStudents: Student[],
+  currentBatches: Batch[]
+): Promise<number> {
+  if (targetStudents.length === 0) return 0;
+  const uid = user.uid || user.id;
+  const batchDecrementCount = new Map<string, number>();
+
+  type BatchOp = () => { apply: (wb: ReturnType<typeof writeBatch>) => void };
+  const ops: BatchOp[] = [];
+
+  for (const st of targetStudents) {
+    ops.push(() => ({
+      apply: (wb) => wb.delete(doc(db, "students", st.id))
+    }));
+    ops.push(() => ({
+      apply: (wb) => wb.delete(doc(db, "studentRoster", st.id))
+    }));
+    if (st.batchId) {
+      batchDecrementCount.set(st.batchId, (batchDecrementCount.get(st.batchId) || 0) + 1);
+    }
+  }
+
+  for (const [batchId, decrementBy] of batchDecrementCount.entries()) {
+    const targetBatch = currentBatches.find((b) => b.id === batchId);
+    if (targetBatch && (user.role !== "CONTRIBUTOR" || targetBatch.createdByUid === uid)) {
+      const nextSeats = Math.max(0, (targetBatch.filledSeats || 0) - decrementBy);
+      ops.push(() => ({
+        apply: (wb) =>
+          wb.update(doc(db, "batches", batchId), {
+            filledSeats: nextSeats,
+            updatedAt: serverTimestamp()
+          })
+      }));
+    }
+  }
+
+  const MAX_OPS_PER_BATCH = 450; // strictly under Firestore's 500-write batch limit
+  for (let i = 0; i < ops.length; i += MAX_OPS_PER_BATCH) {
+    const chunk = ops.slice(i, i + MAX_OPS_PER_BATCH);
+    const wb = writeBatch(db);
+    for (const makeOp of chunk) {
+      makeOp().apply(wb);
+    }
+    try {
+      await wb.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, "students/bulk-delete");
+    }
+  }
+
+  const idSummary = targetStudents
+    .map((s) => s.studentIdAuto || s.id)
+    .join(", ");
+  await appendAuditLogDoc(
+    user,
+    "Student",
+    "Delete",
+    `Bulk deleted ${targetStudents.length} student(s): ${idSummary}`
+  );
+
+  return targetStudents.length;
+}
+
+export interface StudentPhoneMigrationFailure {
+  id: string;
+  studentIdAuto: string;
+  name: string;
+  rawPhone: string;
+  reason: string;
+}
+
+export interface StudentPhoneMigrationResult {
+  total: number;
+  updatedCount: number;
+  alreadyValidCount: number;
+  failed: StudentPhoneMigrationFailure[];
+}
+
+/**
+ * One-time safe migration: normalizes valid student phones to "+91 XXXXX XXXXX"
+ * without deleting any records, returning all rows that fail validation.
+ */
+export async function migrateStudentPhonesDoc(
+  user: User,
+  students: Student[]
+): Promise<StudentPhoneMigrationResult> {
+  const uid = user.uid || user.id;
+  const actorLabel = sanitizeStr(user.email || user.name || uid, 160);
+  const failed: StudentPhoneMigrationFailure[] = [];
+  let alreadyValidCount = 0;
+
+  interface PhoneFixItem {
+    student: Student;
+    formattedPhone: string;
+  }
+  const toUpdate: PhoneFixItem[] = [];
+
+  for (const st of students) {
+    const res = validatePhone(st.phone);
+    if (!res.valid) {
+      failed.push({
+        id: st.id,
+        studentIdAuto: st.studentIdAuto || `BS-2026-${String(st.id).slice(-4).toUpperCase()}`,
+        name: st.name,
+        rawPhone: st.phone,
+        reason: res.error || "Invalid phone number"
+      });
+      continue;
+    }
+
+    if (st.phone === res.formatted) {
+      alreadyValidCount += 1;
+    } else {
+      toUpdate.push({ student: st, formattedPhone: res.formatted });
+    }
+  }
+
+  const MAX_STUDENTS_PER_BATCH = 200; // 2 writes per student => max 400 ops (< 500)
+  for (let i = 0; i < toUpdate.length; i += MAX_STUDENTS_PER_BATCH) {
+    const chunk = toUpdate.slice(i, i + MAX_STUDENTS_PER_BATCH);
+    const wb = writeBatch(db);
+    for (const item of chunk) {
+      wb.update(doc(db, "students", item.student.id), {
+        phone: sanitizeStr(item.formattedPhone, 40),
+        updatedBy: actorLabel,
+        updatedAt: serverTimestamp()
+      });
+      wb.set(
+        doc(db, "studentRoster", item.student.id),
+        cleanOptionalFields({
+          id: item.student.id,
+          studentIdAuto: item.student.studentIdAuto
+            ? sanitizeStr(item.student.studentIdAuto, 64)
+            : undefined,
+          name: sanitizeStr(item.student.name, 120),
+          email: sanitizeStr(item.student.email, 160),
+          phone: sanitizeStr(item.formattedPhone, 40),
+          courseId: item.student.courseId,
+          batchId: item.student.batchId,
+          status: item.student.status,
+          registrationDate: sanitizeStr(item.student.registrationDate, 40),
+          updatedAt: serverTimestamp()
+        })
+      );
+    }
+    try {
+      await wb.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, "students/phone-migration");
+    }
+  }
+
+  if (toUpdate.length > 0 || failed.length > 0) {
+    await appendAuditLogDoc(
+      user,
+      "Settings",
+      "Update",
+      `Ran student phone normalization: updated ${toUpdate.length}, already normalized ${alreadyValidCount}, failed validation ${failed.length}.`
+    );
+  }
+
+  return {
+    total: students.length,
+    updatedCount: toUpdate.length,
+    alreadyValidCount,
+    failed
+  };
 }
 
 export async function createCourseDoc(user: User, payload: any): Promise<void> {
   const id = makeDocId("course");
   const uid = user.uid || user.id;
+  const syllabus = (Array.isArray(payload.syllabus) ? payload.syllabus : ["Core Curriculum"])
+    .slice(0, 30)
+    .map((s: string) => sanitizeStr(s, 200));
+  const cleanName = sanitizeStr(payload.name, 160);
+  const cleanCode = sanitizeStr(payload.code, 32);
+  const cleanDuration = sanitizeStr(payload.duration || "3 Months", 60);
   try {
     await setDoc(doc(db, "courses", id), {
       id,
-      name: sanitizeStr(payload.name, 160),
-      code: sanitizeStr(payload.code, 32),
-      duration: sanitizeStr(payload.duration || "3 Months", 60),
+      name: cleanName,
+      code: cleanCode,
+      duration: cleanDuration,
       totalFee: safePaise(payload.totalFee),
-      syllabus: (Array.isArray(payload.syllabus) ? payload.syllabus : ["Core Curriculum"])
-        .slice(0, 30)
-        .map((s: string) => sanitizeStr(s, 200)),
+      syllabus,
       active: true,
       status: "Active",
       createdByUid: uid,
       createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    await setDoc(doc(db, "courseSyllabi", id), {
+      id,
+      name: cleanName,
+      code: cleanCode,
+      duration: cleanDuration,
+      syllabus,
+      active: true,
+      status: "Active",
       updatedAt: serverTimestamp()
     });
   } catch (err) {
@@ -1521,6 +2141,11 @@ export async function updateSettingsDoc(user: User, payload: any, currentSetting
   );
   const amberThreshold = Math.min(greenThreshold, Math.max(0, Math.round(isNaN(amberRaw) ? 75 : amberRaw)));
 
+  const editWindowRaw = Number(
+    payload.attendanceEditWindowDays ?? currentSettings?.attendanceEditWindowDays ?? 7
+  );
+  const editWindowDays = Math.min(365, Math.max(0, Math.round(isNaN(editWindowRaw) ? 7 : editWindowRaw)));
+
   const merged = {
     instituteName: sanitizeStr(payload.instituteName || currentSettings?.instituteName || "Bug Spotter ERP", 200),
     logoPlaceholder: sanitizeStr(currentSettings?.logoPlaceholder || "BUG SPOTTER ERP", 100),
@@ -1537,12 +2162,18 @@ export async function updateSettingsDoc(user: User, payload: any, currentSetting
         : Boolean(currentSettings?.showDemoSwitcher ?? true),
     attendanceGreenThreshold: greenThreshold,
     attendanceAmberThreshold: amberThreshold,
+    attendanceEditWindowDays: editWindowDays,
     updatedByUid: uid,
     updatedAt: serverTimestamp()
   };
 
   try {
     await setDoc(doc(db, "settings", "default"), merged, { merge: true });
+    await setDoc(doc(db, "settingsPublic", "teacherPolicy"), {
+      attendanceEditWindowDays: editWindowDays,
+      updatedByUid: uid,
+      updatedAt: serverTimestamp()
+    });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, "settings/default");
   }
@@ -1559,6 +2190,8 @@ export async function resetWorkspaceDatabase(user: User): Promise<void> {
     "trainerBatchAssignments",
     "facultyProfiles",
     "payments",
+    "studentRoster",
+    "courseSyllabi",
     "students",
     "batches",
     "courses",
@@ -1584,13 +2217,13 @@ export async function resetWorkspaceDatabase(user: User): Promise<void> {
 }
 
 /**
- * Only SUPER_ADMIN can update another user's role or status (active/disabled) in Firestore /users/{uid}.
- * Strictly matches firestore.rules allowed keys: ['role', 'status', 'name', 'mobile'].
+ * Only SUPER_ADMIN can update another user's role or status in Firestore /users/{uid}.
+ * Strictly matches firestore.rules allowed keys: ['role', 'status', 'name', 'mobile', 'teacherId', 'inviteId'].
  */
 export async function updateUserRoleOrStatus(
   actor: User,
   targetUser: User,
-  payload: { role?: UserRole; status?: "active" | "disabled"; name?: string; mobile?: string }
+  payload: { role?: UserRole; status?: AccountStatus; name?: string; mobile?: string }
 ): Promise<{ success?: boolean; error?: string }> {
   if (actor.role !== "SUPER_ADMIN") {
     return { error: "Access denied: Only SUPER_ADMIN can modify user roles or status." };
@@ -1602,7 +2235,11 @@ export async function updateUserRoleOrStatus(
   }
 
   const updates: Record<string, any> = {};
-  if (payload.role !== undefined) updates.role = payload.role;
+  if (payload.role !== undefined) {
+    updates.role = payload.role;
+  } else if (payload.status !== undefined) {
+    updates.role = targetUser.role;
+  }
   if (payload.status !== undefined) updates.status = payload.status;
   if (payload.name !== undefined) updates.name = sanitizeStr(payload.name, 120);
   if (payload.mobile !== undefined) updates.mobile = sanitizeStr(payload.mobile, 40);
@@ -1615,6 +2252,33 @@ export async function updateUserRoleOrStatus(
     await updateDoc(doc(db, "users", targetUid), updates);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `users/${targetUid}`);
+  }
+
+  if (targetUser.role === "TEACHER" && payload.role && payload.role !== "TEACHER") {
+    try {
+      const tSnap = await getDoc(doc(db, "teachers", targetUid));
+      if (tSnap.exists()) {
+        await updateDoc(doc(db, "teachers", targetUid), {
+          active: false,
+          assignedBatchIds: [],
+          updatedAt: serverTimestamp()
+        });
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `teachers/${targetUid}`);
+    }
+  } else if (targetUser.role === "TEACHER" && payload.status) {
+    try {
+      const tSnap = await getDoc(doc(db, "teachers", targetUid));
+      if (tSnap.exists()) {
+        await updateDoc(doc(db, "teachers", targetUid), {
+          active: payload.status === "active",
+          updatedAt: serverTimestamp()
+        });
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `teachers/${targetUid}`);
+    }
   }
 
   if (payload.role && payload.role !== targetUser.role) {
@@ -1632,7 +2296,7 @@ export async function updateUserRoleOrStatus(
       actor,
       "Settings",
       "status change",
-      `${payload.status === "disabled" ? "Disabled" : "Enabled"} account for ${targetUser.name} (${targetUser.email}).`,
+      `Changed account status for ${targetUser.name} (${targetUser.email}) to ${payload.status}.`,
       targetUid
     );
   }

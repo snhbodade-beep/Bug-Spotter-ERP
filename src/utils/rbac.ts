@@ -4,8 +4,18 @@ export const CANONICAL_ROLES: UserRole[] = [
   "SUPER_ADMIN",
   "ADMIN",
   "CONTRIBUTOR",
-  "READ_ONLY_MANAGEMENT"
+  "READ_ONLY_MANAGEMENT",
+  "TEACHER"
 ];
+
+export const TEACHER_ROUTE_TABS = [
+  "dashboard",
+  "teacher-students",
+  "teacher-attendance",
+  "teacher-courses",
+  "teacher-marks",
+  "teacher-profile"
+] as const;
 
 export const ROLE_META: Record<
   UserRole,
@@ -43,6 +53,13 @@ export const ROLE_META: Record<
     summary: "Executive read-only view of dashboards and financial reports with zero create/edit/delete actions.",
     badgeClasses:
       "bg-[var(--erp-accent-soft)] text-[var(--erp-accent-ink)] border-[var(--erp-accent-border)]"
+  },
+  TEACHER: {
+    label: "TEACHER",
+    shortLabel: "Teacher / Trainer",
+    summary: "Scoped to assigned batches: student roster, daily attendance, syllabus coverage, marks, and own profile.",
+    badgeClasses:
+      "bg-[var(--erp-warning-soft)] text-[var(--erp-warning-ink)] border-[var(--erp-warning-border)]"
   }
 };
 
@@ -54,6 +71,7 @@ export function normalizeRole(rawRole?: string | null): UserRole {
   if (val === "SUPER_ADMIN") return "SUPER_ADMIN";
   if (val === "ADMIN") return "ADMIN";
   if (val === "READ_ONLY_MANAGEMENT") return "READ_ONLY_MANAGEMENT";
+  if (val === "TEACHER" || val === "TRAINER") return "TEACHER";
   return "CONTRIBUTOR";
 }
 
@@ -101,7 +119,8 @@ export const ALLOWED_TABS_BY_ROLE: Record<UserRole, string[]> = {
     "exports",
     "notifications"
   ],
-  READ_ONLY_MANAGEMENT: ["dashboard", "students", "courses", "batches", "reports"]
+  READ_ONLY_MANAGEMENT: ["dashboard", "students", "courses", "batches", "reports"],
+  TEACHER: [...TEACHER_ROUTE_TABS]
 };
 
 export function canAccessTab(role: UserRole | undefined | null, tabId: string): boolean {
@@ -120,6 +139,14 @@ export function isSuperAdminRole(role?: UserRole | null): boolean {
 
 export function isAdminOrSuperRole(role?: UserRole | null): boolean {
   return role === "SUPER_ADMIN" || role === "ADMIN";
+}
+
+export function isTeacherRole(role?: UserRole | null): boolean {
+  return role === "TEACHER";
+}
+
+export function isActiveTeacherUser(user?: User | null): boolean {
+  return Boolean(user && user.role === "TEACHER" && user.status === "active");
 }
 
 export function canCreateRecords(role?: UserRole | null): boolean {

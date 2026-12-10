@@ -29,11 +29,19 @@ import {
   UserPlus,
   KeyRound,
   ArrowRightLeft,
-  ShieldCheck
+  ShieldCheck,
+  GraduationCap,
+  BookOpen,
+  CalendarCheck,
+  ClipboardList
 } from "lucide-react";
+import { doc, getDoc } from "firebase/firestore";
 import {
+  AccountStatus,
   Course,
   Batch,
+  BatchAssignment,
+  CourseSyllabusItem,
   Student,
   FeePayment,
   Expense,
@@ -48,7 +56,12 @@ import {
   ExportScope,
   ExportFilters,
   StudentAttendanceSummary,
+  StudentRosterItem,
   FacultyProfile,
+  SalaryType,
+  TeacherInvite,
+  TeacherProfile,
+  TeacherPublicPolicy,
   TrainerBatchAssignment,
   TrainerPayroll
 } from "./types";
@@ -70,12 +83,16 @@ import {
   getRequiredRolesLabelForTab,
   isAdminOrSuperRole,
   isSuperAdminRole,
-  ROLE_META
+  isTeacherRole,
+  ROLE_META,
+  TEACHER_ROUTE_TABS
 } from "./utils/rbac";
 import {
   auth,
   BOOTSTRAPPED_ADMIN_EMAIL,
+  db,
   type FirebaseUser,
+  getAuthCustomClaims,
   logOutFirebase,
   mapFirebaseAuthError,
   onAuthStateChanged,
@@ -85,6 +102,7 @@ import {
   signInWithGoogle
 } from "./firebase";
 import {
+  bulkDeleteStudentsDocs,
   collectFeePaymentDoc,
   createBatchDoc,
   createCourseDoc,
@@ -95,7 +113,9 @@ import {
   isDemoSeedingActive,
   loadErpWorkspace,
   logAuthAuditEvent,
+  mapTeacherDocSnapshot,
   markAllNotificationsReadDocs,
+  migrateStudentPhonesDoc,
   recordExportHistoryDoc,
   resetWorkspaceDatabase,
   resolveOrCreateUserProfile,
@@ -119,6 +139,16 @@ import {
   updateTrainerPayrollDoc,
   markTrainerPayrollPaidDoc
 } from "./services/erpFirestore";
+import {
+  approveTeacherApplicationAction,
+  assignTeacherBatchesAction,
+  createTeacherInviteDoc,
+  isTrainerSignupActive,
+  rejectTeacherApplicationAction,
+  resetTeacherRoleAction,
+  revokeTeacherInviteDoc,
+  toggleTeacherActiveStatusAction
+} from "./services/teacherService";
 import DashboardOverview from "./components/DashboardOverview";
 import StudentModule from "./components/StudentModule";
 import CourseBatchModule from "./components/CourseBatchModule";
@@ -134,6 +164,9 @@ import AuditLogsModule from "./components/AuditLogsModule";
 import ExportCenterModule from "./components/ExportCenterModule";
 import ExportModal from "./components/ExportModal";
 import GlobalSearchResults from "./components/GlobalSearchResults";
+import JoinTrainerPage, { type JoinTrainerInviteContext } from "./components/JoinTrainerPage";
+import PendingApprovalScreen from "./components/PendingApprovalScreen";
+import TeacherPortalView from "./components/TeacherPortalView";
 import { searchErpWorkspace } from "./utils/globalSearch";
 
 const SESSION_DURATION_SECONDS = 1800; // 30 minutes
@@ -153,7 +186,8 @@ const KNOWN_ROUTE_TABS = new Set<string>([
   "users",
   "audit-logs",
   "settings",
-  "ai"
+  "ai",
+  ...TEACHER_ROUTE_TABS
 ]);
 
 function parseHashRoute(): string | null {
@@ -163,6 +197,20 @@ function parseHashRoute(): string | null {
   return KNOWN_ROUTE_TABS.has(raw) ? raw : null;
 }
 
+function parseJoinTrainerHashParams(): JoinTrainerInviteContext | null {
+  if (typeof window === "undefined") return null;
+  const hash = window.location.hash || "";
+  if (!hash.toLowerCase().startsWith("#/join-trainer")) return null;
+  const queryPart = hash.includes("?") ? hash.slice(hash.indexOf("?") + 1) : "";
+  const params = new URLSearchParams(queryPart);
+  return {
+    inviteId: params.get("invite") || undefined,
+    inviteToken: params.get("token") || undefined,
+    email: params.get("email") || undefined,
+    name: params.get("name") || undefined
+  };
+}
+
 export default function App() {
   // Firebase Auth Readiness & Operator Profile
   const [authReady, setAuthReady] = useState<boolean>(false);
@@ -170,7 +218,13 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [signingIn, setSigningIn] = useState<boolean>(false);
   const [switchingDemoEmail, setSwitchingDemoEmail] = useState<string | null>(null);
-  const [authMode, setAuthMode] = useState<"login" | "register" | "forgot">("login");
+  const [authMode, setAuthMode] = useState<"login" | "register" | "forgot" | "join-trainer">(() =>
+    parseJoinTrainerHashParams() ? "join-trainer" : "login"
+  );
+  const [joinInviteContext, setJoinInviteContext] = useState<JoinTrainerInviteContext | null>(() =>
+    parseJoinTrainerHashParams()
+  );
+  const [pendingStatusNotice, setPendingStatusNotice] = useState<string>("");
   const [authError, setAuthError] = useState<string>("");
   const [authNotice, setAuthNotice] = useState<string>("");
   const [demoSeedNotice, setDemoSeedNotice] = useState<string>("");
@@ -210,6 +264,15 @@ export default function App() {
   const [facultyProfiles, setFacultyProfiles] = useState<FacultyProfile[]>([]);
   const [trainerAssignments, setTrainerAssignments] = useState<TrainerBatchAssignment[]>([]);
   const [trainerPayrolls, setTrainerPayrolls] = useState<TrainerPayroll[]>([]);
+  const [teacherProfile, setTeacherProfile] = useState<TeacherProfile | null>(null);
+  const [teachers, setTeachers] = useState<TeacherProfile[]>([]);
+  const [teacherInvites, setTeacherInvites] = useState<TeacherInvite[]>([]);
+  const [batchAssignments, setBatchAssignments] = useState<BatchAssignment[]>([]);
+  const [studentRoster, setStudentRoster] = useState<StudentRosterItem[]>([]);
+  const [courseSyllabi, setCourseSyllabi] = useState<CourseSyllabusItem[]>([]);
+  const [teacherPublicPolicy, setTeacherPublicPolicy] = useState<TeacherPublicPolicy>({
+    attendanceEditWindowDays: 7
+  });
 
   // UI & Protected Routing State managers
   const [activeTab, setActiveTab] = useState<string>(() => parseHashRoute() || "dashboard");
@@ -287,6 +350,13 @@ export default function App() {
     setFacultyProfiles(ws.facultyProfiles);
     setTrainerAssignments(ws.trainerAssignments);
     setTrainerPayrolls(ws.trainerPayrolls);
+    setTeacherProfile(ws.teacherProfile || null);
+    setTeachers(ws.teachers || []);
+    setTeacherInvites(ws.teacherInvites || []);
+    setBatchAssignments(ws.batchAssignments || []);
+    setStudentRoster(ws.studentRoster || []);
+    setCourseSyllabi(ws.courseSyllabi || []);
+    setTeacherPublicPolicy(ws.teacherPublicPolicy || { attendanceEditWindowDays: 7 });
   }, []);
 
   const clearWorkspaceState = useCallback(() => {
@@ -305,6 +375,13 @@ export default function App() {
     setFacultyProfiles([]);
     setTrainerAssignments([]);
     setTrainerPayrolls([]);
+    setTeacherProfile(null);
+    setTeachers([]);
+    setTeacherInvites([]);
+    setBatchAssignments([]);
+    setStudentRoster([]);
+    setCourseSyllabi([]);
+    setTeacherPublicPolicy({ attendanceEditWindowDays: 7 });
   }, []);
 
   const reloadDataForUser = useCallback(
@@ -358,7 +435,7 @@ export default function App() {
   // Auth Readiness Gate (single canonical Firebase Auth listener)
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
-      if (isDemoSeedingActive()) {
+      if (isDemoSeedingActive() || isTrainerSignupActive()) {
         return;
       }
 
@@ -380,6 +457,7 @@ export default function App() {
 
         setFirebaseUser(null);
         setCurrentUser(null);
+        setTeacherProfile(null);
         setAccessDeniedRoute(null);
         clearWorkspaceState();
         setAuthReady(true);
@@ -403,9 +481,19 @@ export default function App() {
         });
 
         setCurrentUser(profile);
-        applySignInSessionSetup(profile);
 
-        if (profile.status === "active") {
+        if (profile.status === "pending" || profile.status === "rejected") {
+          try {
+            const tSnap = await getDoc(doc(db, "teachers", profile.uid || profile.id));
+            setTeacherProfile(tSnap.exists() ? mapTeacherDocSnapshot(tSnap.id, tSnap.data()) : null);
+          } catch {
+            setTeacherProfile(null);
+          }
+          if (typeof window !== "undefined") {
+            window.location.hash = "#/pending-approval";
+          }
+        } else if (profile.status === "active") {
+          applySignInSessionSetup(profile);
           if (pendingAction === "register" || (created && isInteractiveAuth)) {
             await logAuthAuditEvent(profile, "register");
           }
@@ -424,6 +512,21 @@ export default function App() {
 
     return () => unsubscribe();
   }, [applySignInSessionSetup, clearWorkspaceState, reloadDataForUser]);
+
+  // Listen for #/join-trainer invite links when logged out
+  useEffect(() => {
+    const handleHashForInvite = () => {
+      if (!firebaseUser) {
+        const invite = parseJoinTrainerHashParams();
+        if (invite) {
+          setJoinInviteContext(invite);
+          setAuthMode("join-trainer");
+        }
+      }
+    };
+    window.addEventListener("hashchange", handleHashForInvite);
+    return () => window.removeEventListener("hashchange", handleHashForInvite);
+  }, [firebaseUser]);
 
   // Watch manual URL hash changes to enforce Protected Routes / Access Denied page
   useEffect(() => {
@@ -549,6 +652,55 @@ export default function App() {
     }
   };
 
+  const handleTrainerSubmitted = async (uid: string, warnings: string[]) => {
+    const fbUser = auth.currentUser;
+    if (!fbUser) return;
+    setLoading(true);
+    try {
+      const { user: profile } = await resolveOrCreateUserProfile(fbUser, {
+        updateLastLogin: false
+      });
+      const tSnap = await getDoc(doc(db, "teachers", uid));
+      setTeacherProfile(tSnap.exists() ? mapTeacherDocSnapshot(tSnap.id, tSnap.data()) : null);
+      setFirebaseUser(fbUser);
+      setCurrentUser(profile);
+      setPendingStatusNotice(
+        warnings.length > 0
+          ? `Application submitted. Note: ${warnings.join(" ")}`
+          : "Trainer application submitted successfully. An administrator will review and assign your batches."
+      );
+      if (typeof window !== "undefined") {
+        window.location.hash = "#/pending-approval";
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRefreshPendingStatus = async () => {
+    const fbUser = auth.currentUser;
+    if (!fbUser) return;
+    setPendingStatusNotice("");
+    await getAuthCustomClaims(true);
+    const { user: updatedProfile } = await resolveOrCreateUserProfile(fbUser, {
+      updateLastLogin: false
+    });
+    const tSnap = await getDoc(doc(db, "teachers", updatedProfile.uid || updatedProfile.id)).catch(
+      () => null
+    );
+    const tDoc = tSnap?.exists() ? mapTeacherDocSnapshot(tSnap.id, tSnap.data()) : null;
+    setTeacherProfile(tDoc);
+    setCurrentUser(updatedProfile);
+
+    if (updatedProfile.status === "active") {
+      applySignInSessionSetup(updatedProfile);
+      await logAuthAuditEvent(updatedProfile, "login");
+      await reloadDataForUser(updatedProfile);
+    } else if (updatedProfile.status === "pending") {
+      setPendingStatusNotice("Status checked: Your trainer application is still pending administrator review.");
+    }
+  };
+
   const handleDemoSwitch = async (account: DemoAccountDescriptor) => {
     if (!DEMO_MODE) return;
     setAuthError("");
@@ -579,6 +731,9 @@ export default function App() {
       setShowExpiryWarning(false);
       setAuthError("");
       setAuthNotice("");
+      setAuthMode("login");
+      setJoinInviteContext(null);
+      setPendingStatusNotice("");
       setSidebarOpen(false);
       setBellDropdownOpen(false);
       setGlobalSearchQuery("");
@@ -691,7 +846,11 @@ export default function App() {
     const target = students.find((s) => s.id === id);
     if (!canEditRecord(currentUser, target)) return;
     try {
-      await updateStudentDoc(currentUser, id, payload);
+      await updateStudentDoc(currentUser, id, payload, {
+        existingStudent: target,
+        currentBatches: batches,
+        courses
+      });
       await reloadData();
     } catch (err) {
       setAsyncError(err instanceof Error ? err : new Error(String(err)));
@@ -707,6 +866,22 @@ export default function App() {
       await reloadData();
     } catch (err) {
       setAsyncError(err instanceof Error ? err : new Error(String(err)));
+    }
+  };
+
+  const handleBulkDeleteStudents = async (ids: string[]): Promise<number> => {
+    if (!currentUser) return 0;
+    const targetStudents = students.filter(
+      (s) => ids.includes(s.id) && canDeleteRecord(currentUser, s)
+    );
+    if (targetStudents.length === 0) return 0;
+    try {
+      const deletedCount = await bulkDeleteStudentsDocs(currentUser, targetStudents, batches);
+      await reloadData();
+      return deletedCount;
+    } catch (err) {
+      setAsyncError(err instanceof Error ? err : new Error(String(err)));
+      return 0;
     }
   };
 
@@ -905,9 +1080,18 @@ export default function App() {
     }
   };
 
+  const handleMigrateStudentPhones = async () => {
+    if (!currentUser || !canManageSettings) {
+      throw new Error("Only Super Admin can run phone number normalization.");
+    }
+    const result = await migrateStudentPhonesDoc(currentUser, students);
+    await reloadData();
+    return result;
+  };
+
   const handleUpdateUserRoleOrStatus = async (
     targetUser: User,
-    payload: { role?: UserRole; status?: "active" | "disabled"; name?: string; mobile?: string }
+    payload: { role?: UserRole; status?: AccountStatus; name?: string; mobile?: string }
   ): Promise<{ success?: boolean; error?: string }> => {
     if (!currentUser || !canManageUsers) {
       return { error: "Access denied: Only SUPER_ADMIN can update user roles or status." };
@@ -922,6 +1106,90 @@ export default function App() {
       setAsyncError(err instanceof Error ? err : new Error(String(err)));
       return { error: "Failed to update user record." };
     }
+  };
+
+  const handleCreateTeacherInvite = async (payload: { name: string; email: string }) => {
+    if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
+      throw new Error("Only Admin or Super Admin can invite trainers.");
+    }
+    const created = await createTeacherInviteDoc(currentUser, payload);
+    await reloadData();
+    return created;
+  };
+
+  const handleRevokeTeacherInvite = async (invite: TeacherInvite) => {
+    if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
+      throw new Error("Only Admin or Super Admin can revoke trainer invites.");
+    }
+    await revokeTeacherInviteDoc(currentUser, invite);
+    await reloadData();
+  };
+
+  const handleApproveTeacher = async (
+    teacher: TeacherProfile,
+    options: {
+      batchIds: string[];
+      subjectRole?: string;
+      hoursPerWeek?: number;
+      salaryType?: SalaryType;
+      baseSalary?: number;
+      ratePerLecture?: number;
+    }
+  ) => {
+    if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
+      throw new Error("Only Admin or Super Admin can approve trainers.");
+    }
+    await approveTeacherApplicationAction(currentUser, teacher, {
+      ...options,
+      batches
+    });
+    await reloadData();
+  };
+
+  const handleRejectTeacher = async (teacher: TeacherProfile, rejectionReason: string) => {
+    if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
+      throw new Error("Only Admin or Super Admin can reject trainers.");
+    }
+    await rejectTeacherApplicationAction(currentUser, teacher, rejectionReason);
+    await reloadData();
+  };
+
+  const handleAssignTeacherBatches = async (
+    teacher: TeacherProfile,
+    selectedBatchIds: string[],
+    options?: { subjectRole?: string; hoursPerWeek?: number }
+  ) => {
+    if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
+      throw new Error("Only Admin or Super Admin can update teacher batch assignments.");
+    }
+    await assignTeacherBatchesAction(
+      currentUser,
+      teacher,
+      selectedBatchIds,
+      batches,
+      batchAssignments,
+      options
+    );
+    await reloadData();
+  };
+
+  const handleToggleTeacherActive = async (teacher: TeacherProfile, activate: boolean) => {
+    if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
+      throw new Error("Only Admin or Super Admin can activate or deactivate trainers.");
+    }
+    await toggleTeacherActiveStatusAction(currentUser, teacher, activate);
+    await reloadData();
+  };
+
+  const handleResetTeacherRole = async (
+    teacher: TeacherProfile,
+    nextRole: Exclude<UserRole, "TEACHER">
+  ) => {
+    if (!currentUser || !isSuperAdminRole(currentUser.role)) {
+      throw new Error("Only SUPER_ADMIN can reset a teacher's role.");
+    }
+    await resetTeacherRoleAction(currentUser, teacher, nextRole);
+    await reloadData();
   };
 
   const handleTriggerReminders = async () => {
@@ -1073,13 +1341,28 @@ export default function App() {
     []
   );
 
+  const teacherNavItems = useMemo(
+    () => [
+      { id: "dashboard", label: "Dashboard", icon: BarChart3 },
+      { id: "teacher-students", label: "My Students", icon: Users },
+      { id: "teacher-attendance", label: "Attendance", icon: CalendarCheck },
+      { id: "teacher-courses", label: "Courses & Syllabus", icon: BookOpen },
+      { id: "teacher-marks", label: "Marks & Performance", icon: ClipboardList },
+      { id: "teacher-profile", label: "My Profile", icon: UserIcon }
+    ],
+    []
+  );
+
   const filteredNav = useMemo(() => {
     if (!effectiveUser) return [];
+    if (isTeacherRole(effectiveUser.role)) {
+      return teacherNavItems;
+    }
     return navItems.filter((item) => {
       if (item.id === "exports" && !canUserExport(effectiveUser.role)) return false;
       return canAccessTab(effectiveUser.role, item.id);
     });
-  }, [effectiveUser, navItems]);
+  }, [effectiveUser, navItems, teacherNavItems]);
 
   useEffect(() => {
     if (isAuthenticated && effectiveUser && !accessDeniedRoute && filteredNav.length > 0) {
@@ -1156,8 +1439,26 @@ export default function App() {
     );
   }
 
-  // --- 2. FIREBASE AUTH GATEWAY (Sign In / Register / Forgot Password + Demo Switcher) ---
+  // --- 2. FIREBASE AUTH GATEWAY (Join as Trainer / Sign In / Register / Forgot Password + Demo Switcher) ---
   if (!firebaseUser || !currentUser) {
+    if (authMode === "join-trainer") {
+      return (
+        <JoinTrainerPage
+          inviteContext={joinInviteContext}
+          onBackToSignIn={() => {
+            setJoinInviteContext(null);
+            setAuthMode("login");
+            setAuthError("");
+            setAuthNotice("");
+            if (typeof window !== "undefined") {
+              window.location.hash = "";
+            }
+          }}
+          onSubmitted={handleTrainerSubmitted}
+        />
+      );
+    }
+
     return (
       <div className="min-h-screen bg-[#0F172A] font-sans flex flex-col justify-center items-center p-4 sm:p-6 antialiased selection:bg-[#6366F1] selection:text-white relative overflow-hidden">
         <div className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -1353,6 +1654,23 @@ export default function App() {
                   </svg>
                   <span>Sign in with Google</span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setJoinInviteContext(null);
+                    setAuthMode("join-trainer");
+                    setAuthError("");
+                    setAuthNotice("");
+                    if (typeof window !== "undefined") {
+                      window.location.hash = "#/join-trainer";
+                    }
+                  }}
+                  className="w-full bg-[#0F172A] hover:bg-[#1E293B] border border-[#334155] text-[#CBD5E1] hover:text-white font-semibold text-xs py-2.5 px-4 rounded-[10px] transition-all flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <GraduationCap className="w-4 h-4 text-[#22D3EE]" />
+                  <span>Join as Trainer / Instructor</span>
+                </button>
               </div>
             )}
 
@@ -1454,6 +1772,23 @@ export default function App() {
                 >
                   <UserPlus className="w-4 h-4" />
                   <span>{signingIn ? "Creating Account..." : "Create Account"}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setJoinInviteContext(null);
+                    setAuthMode("join-trainer");
+                    setAuthError("");
+                    setAuthNotice("");
+                    if (typeof window !== "undefined") {
+                      window.location.hash = "#/join-trainer";
+                    }
+                  }}
+                  className="w-full bg-[#0F172A] hover:bg-[#1E293B] border border-[#334155] text-[#CBD5E1] hover:text-white font-semibold text-xs py-2 px-4 rounded-[10px] transition-all flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <GraduationCap className="w-4 h-4 text-[#22D3EE]" />
+                  <span>Applying as Faculty? Join as Trainer</span>
                 </button>
               </form>
             )}
@@ -1613,7 +1948,21 @@ export default function App() {
     );
   }
 
+  // --- 3B. TEACHER PENDING / REJECTED SCREEN ---
+  if (currentUser.status === "pending" || currentUser.status === "rejected") {
+    return (
+      <PendingApprovalScreen
+        currentUser={currentUser}
+        teacherProfile={teacherProfile}
+        statusNotice={pendingStatusNotice}
+        onRefreshStatus={handleRefreshPendingStatus}
+        onSignOut={() => handleLogout(false)}
+      />
+    );
+  }
+
   const activeRoleMeta = ROLE_META[currentUser.role];
+  const isTeacherUser = isTeacherRole(currentUser.role);
 
   // --- 4. AUTHENTICATED ERP DASHBOARD ---
   return (
@@ -1691,13 +2040,14 @@ export default function App() {
                 {settings?.instituteName || "BugSpotter ERP"}
               </h1>
               <p className="text-[11px] text-erp-muted font-medium whitespace-nowrap">
-                Finance, Expense &amp; Revenue Suite
+                {isTeacherUser ? "Teacher & Cohort Portal" : "Finance, Expense & Revenue Suite"}
               </p>
             </div>
           </div>
         </div>
 
-        {/* Heading Global Search Bar */}
+        {/* Heading Global Search Bar (Hidden for TEACHER isolation) */}
+        {!isTeacherUser && (
         <div className="order-3 lg:order-2 w-full lg:w-auto lg:flex-1 lg:max-w-md lg:mx-4">
           <div className="relative">
             <Search className="w-4 h-4 text-erp-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1731,6 +2081,7 @@ export default function App() {
             )}
           </div>
         </div>
+        )}
 
         <div className="order-2 lg:order-3 flex items-center gap-2 sm:gap-3 shrink-0">
           {/* Canonical Role Badge in Header */}
@@ -1786,7 +2137,7 @@ export default function App() {
             {isDarkMode ? <Sun className="w-4 h-4 text-[var(--erp-warning)]" /> : <Moon className="w-4 h-4 text-erp-primary" />}
           </button>
 
-          {!isReadOnlyUser && (
+          {!isReadOnlyUser && !isTeacherUser && (
             <div className="relative">
               <button
                 onClick={() => setBellDropdownOpen(!bellDropdownOpen)}
@@ -1841,7 +2192,9 @@ export default function App() {
         {/* LEFT NAV SIDEBAR (Desktop) */}
         <aside className="hidden md:flex md:flex-col w-64 bg-erp-card border-r border-erp-border p-4 sm:p-5 space-y-6 transition-colors duration-200 shrink-0">
           <div className="space-y-2 flex-1">
-            <span className="text-[11px] font-semibold text-erp-muted px-3 block">Academic ERP Suite</span>
+            <span className="text-[11px] font-semibold text-erp-muted px-3 block">
+              {isTeacherUser ? "Teacher Workspace" : "Academic ERP Suite"}
+            </span>
             <nav className="space-y-1">
               {filteredNav.map((item) => {
                 const isSelected = !globalSearchQuery.trim() && !accessDeniedRoute && activeTab === item.id;
@@ -1956,7 +2309,7 @@ export default function App() {
 
         {/* MAIN PANEL VIEW CONTENT */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto max-w-full">
-          {globalSearchQuery.trim() ? (
+          {!isTeacherUser && globalSearchQuery.trim() ? (
             <GlobalSearchResults
               results={globalSearchResults}
               onClearSearch={() => setGlobalSearchQuery("")}
@@ -2013,6 +2366,18 @@ export default function App() {
                 <ArrowLeft className="w-4 h-4" /> Return to Allowed Dashboard
               </button>
             </div>
+          ) : isTeacherUser ? (
+            <TeacherPortalView
+              activeTab={activeTab}
+              currentUser={currentUser}
+              teacherProfile={teacherProfile}
+              batches={batches}
+              batchAssignments={batchAssignments}
+              studentRoster={studentRoster}
+              courseSyllabi={courseSyllabi}
+              teacherPublicPolicy={teacherPublicPolicy}
+              onNavigate={(tabId) => navigateToTab(tabId)}
+            />
           ) : (
             <>
               {activeTab === "dashboard" && (
@@ -2034,13 +2399,16 @@ export default function App() {
                   students={students}
                   courses={courses}
                   batches={batches}
+                  payments={payments}
                   attendanceSummaries={attendanceSummaries}
                   settings={settings}
                   onAddStudent={handleAddStudent}
                   onUpdateStudent={handleUpdateStudent}
                   onDeleteStudent={handleDeleteStudent}
+                  onBulkDeleteStudents={handleBulkDeleteStudents}
                   onSaveAttendanceSummary={handleSaveAttendanceSummary}
                   onBulkSaveAttendance={handleBulkSaveAttendance}
+                  onNotify={(msg) => showToast(msg)}
                   canWrite={canCreate}
                   canDelete={canCreate}
                   draftUserEmail={currentUser.email}
@@ -2060,6 +2428,9 @@ export default function App() {
                   facultyProfiles={facultyProfiles}
                   trainerAssignments={trainerAssignments}
                   trainerPayrolls={trainerPayrolls}
+                  teachers={teachers}
+                  teacherInvites={teacherInvites}
+                  batchAssignments={batchAssignments}
                   settings={settings}
                   onAddCourse={handleAddCourse}
                   onAddBatch={handleAddBatch}
@@ -2072,6 +2443,13 @@ export default function App() {
                   onGeneratePayroll={handleGeneratePayroll}
                   onUpdatePayroll={handleUpdatePayroll}
                   onMarkPayrollPaid={handleMarkPayrollPaid}
+                  onCreateTeacherInvite={handleCreateTeacherInvite}
+                  onRevokeTeacherInvite={handleRevokeTeacherInvite}
+                  onApproveTeacher={handleApproveTeacher}
+                  onRejectTeacher={handleRejectTeacher}
+                  onAssignTeacherBatches={handleAssignTeacherBatches}
+                  onToggleTeacherActive={handleToggleTeacherActive}
+                  onResetTeacherRole={handleResetTeacherRole}
                   viewMode="courses"
                   canWrite={canCreate}
                   draftUserEmail={currentUser.email}
@@ -2091,6 +2469,9 @@ export default function App() {
                   facultyProfiles={facultyProfiles}
                   trainerAssignments={trainerAssignments}
                   trainerPayrolls={trainerPayrolls}
+                  teachers={teachers}
+                  teacherInvites={teacherInvites}
+                  batchAssignments={batchAssignments}
                   settings={settings}
                   onAddCourse={handleAddCourse}
                   onAddBatch={handleAddBatch}
@@ -2103,6 +2484,13 @@ export default function App() {
                   onGeneratePayroll={handleGeneratePayroll}
                   onUpdatePayroll={handleUpdatePayroll}
                   onMarkPayrollPaid={handleMarkPayrollPaid}
+                  onCreateTeacherInvite={handleCreateTeacherInvite}
+                  onRevokeTeacherInvite={handleRevokeTeacherInvite}
+                  onApproveTeacher={handleApproveTeacher}
+                  onRejectTeacher={handleRejectTeacher}
+                  onAssignTeacherBatches={handleAssignTeacherBatches}
+                  onToggleTeacherActive={handleToggleTeacherActive}
+                  onResetTeacherRole={handleResetTeacherRole}
                   viewMode="batches"
                   canWrite={canCreate}
                   draftUserEmail={currentUser.email}
@@ -2237,6 +2625,7 @@ export default function App() {
                   logs={logs}
                   onUpdateSettings={handleUpdateSettings}
                   onResetDatabase={handleResetDatabase}
+                  onMigrateStudentPhones={handleMigrateStudentPhones}
                   canEditSettings={canManageSettings}
                   draftUserEmail={currentUser.email}
                 />

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#F8F7FF" stroke="#E5E3F5" stroke-width="3" />
+  <!-- Antennae -->
+  <path d="M24 14L28 20M40 14L36 20" stroke="#3730A3" stroke-width="3.2" stroke-linecap="round" />
+  <!-- Head -->
+  <path d="M25 22C25 18.6863 28.134 16 32 16C35.866 16 39 18.6863 39 22V24H25V22Z" fill="#3730A3" />
+  <!-- Legs -->
+  <path d="M13 28H21M12 36H20M14 45L21 41M51 28H43M52 36H44M50 45L43 41" stroke="#3730A3" stroke-width="3.2" stroke-linecap="round" />
+  <!-- Body / Shell -->
+  <rect x="20" y="23" width="24" height="27" rx="12" fill="#3730A3" />
+  <!-- Wing split & Mint spot accents -->
+  <path d="M32 24V49" stroke="#F8F7FF" stroke-width="2.5" stroke-linecap="round" />
+  <circle cx="26.5" cy="33" r="2.6" fill="#34D399" />
+  <circle cx="37.5" cy="33" r="2.6" fill="#34D399" />
+  <circle cx="27" cy="41.5" r="2" fill="#34D399" />
+  <circle cx="37" cy="41.5" r="2" fill="#34D399" />
+</svg>
