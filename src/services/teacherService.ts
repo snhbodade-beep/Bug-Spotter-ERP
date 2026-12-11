@@ -2,7 +2,6 @@ import {
   collection,
   doc,
   getDoc,
-  getDocs,
   query,
   serverTimestamp,
   setDoc,
@@ -29,6 +28,7 @@ import {
   UserRole
 } from "../types";
 import { appendAuditLogDoc } from "./erpFirestore";
+import { buildSoftDeleteFields, fetchActiveDocs } from "../utils/softDelete";
 
 function cleanOptionalFields<T extends Record<string, any>>(obj: T): T {
   const out: Record<string, any> = {};
@@ -526,11 +526,17 @@ export async function assignTeacherBatchesAction(
 
   const batch = writeBatch(db);
 
-  // Remove unassigned batchAssignment docs
+  // Soft-delete unassigned batchAssignment docs
   const teacherExisting = existingAssignments.filter((a) => a.teacherId === teacher.uid);
   for (const oldAsg of teacherExisting) {
     if (!selectedSet.has(oldAsg.batchId)) {
-      batch.delete(doc(db, "batchAssignments", oldAsg.id));
+      batch.update(
+        doc(db, "batchAssignments", oldAsg.id),
+        buildSoftDeleteFields(actor, {
+          originalCollection: "batchAssignments",
+          reason: `Unassigned batch ${oldAsg.batchName || oldAsg.batchId} from trainer ${teacher.name}`
+        })
+      );
     }
   }
 
@@ -665,12 +671,18 @@ export async function resetTeacherRoleAction(
     updatedAt: serverTimestamp()
   });
 
-  // Remove existing active batchAssignments
+  // Soft-delete existing active batchAssignments
   try {
-    const asgSnap = await getDocs(
+    const { active: activeAssignments } = await fetchActiveDocs<{ id: string }>(
       query(collection(db, "batchAssignments"), where("teacherId", "==", teacher.uid))
     );
-    asgSnap.docs.forEach((d) => batch.delete(d.ref));
+    const softDeletePayload = buildSoftDeleteFields(actor, {
+      originalCollection: "batchAssignments",
+      reason: `Role reset for ${teacher.name} to ${nextRole}`
+    });
+    activeAssignments.forEach((d) =>
+      batch.update(doc(db, "batchAssignments", d.id), softDeletePayload)
+    );
   } catch {
     // proceed with teacher/user update
   }

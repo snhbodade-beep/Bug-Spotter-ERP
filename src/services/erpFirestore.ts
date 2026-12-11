@@ -1,6 +1,5 @@
 import {
   collection,
-  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -73,6 +72,15 @@ import { formatPhone, validatePhone } from "../utils/phone";
 import { sortStudents } from "../utils/studentList";
 import { addPaise, formatINRFromPaise, safePaise, subPaise } from "../utils/money";
 import { normalizeRole } from "../utils/rbac";
+import {
+  assertCollectionDeletable,
+  buildSoftDeleteFields,
+  clampRetentionDays,
+  createDeleteBatchId,
+  DEFAULT_RETENTION_DAYS,
+  fetchActiveDocs,
+  isRecordDeleted
+} from "../utils/softDelete";
 
 export interface ErpWorkspaceState {
   courses: Course[];
@@ -161,7 +169,14 @@ function mapUserSnapshot(uid: string, data: any): User {
     createdAt: createdIso,
     lastLoginAt: lastLoginIso,
     createdDate: data.createdDate || createdIso.slice(0, 10),
-    twoFactorEnabled: false
+    twoFactorEnabled: false,
+    ...(data.isDeleted !== undefined ? { isDeleted: Boolean(data.isDeleted) } : {}),
+    ...(data.deletedAt ? { deletedAt: toIsoTimestamp(data.deletedAt) } : {}),
+    ...(data.deletedBy ? { deletedBy: String(data.deletedBy) } : {}),
+    ...(data.deletedByRole ? { deletedByRole: String(data.deletedByRole) } : {}),
+    ...(data.deleteReason ? { deleteReason: String(data.deleteReason) } : {}),
+    ...(data.expiresAt ? { expiresAt: toIsoTimestamp(data.expiresAt) } : {}),
+    ...(data.originalCollection ? { originalCollection: String(data.originalCollection) } : {})
   };
 }
 
@@ -265,7 +280,13 @@ export async function resolveOrCreateUserProfile(
   }
 
   if (existingSnap && existingSnap.exists()) {
-    const mapped = mapUserSnapshot(uid, existingSnap.data());
+    const rawUser = existingSnap.data();
+    if (isRecordDeleted(rawUser)) {
+      throw new Error(
+        "ACCOUNT_DELETED: This user account has been removed by an administrator and no longer has portal access."
+      );
+    }
+    const mapped = mapUserSnapshot(uid, rawUser);
     if (options.updateLastLogin !== false && mapped.status === "active") {
       try {
         await updateDoc(doc(db, "users", uid), {
@@ -448,16 +469,18 @@ export async function seedWorkspaceData(uid: string, userEmail: string, force = 
         const currentVer = Number(metaSnap.data()?.version || 0);
         if (currentVer < CURRENT_DATA_VERSION) {
           // One-time non-destructive backfill for v4 Academic Attendance & Faculty Payroll defaults
-          const existingFac = await getDocs(query(collection(db, "facultyProfiles"), limit(1)));
-          if (existingFac.empty) {
-            const [existingCourses, existingBatches, existingStudents] = await Promise.all([
-              getDocs(query(collection(db, "courses"), limit(50))),
-              getDocs(query(collection(db, "batches"), limit(50))),
-              getDocs(query(collection(db, "students"), limit(50)))
+          const existingFacRes = await fetchActiveDocs(
+            query(collection(db, "facultyProfiles"), limit(1))
+          );
+          if (existingFacRes.all.length === 0) {
+            const [existingCoursesRes, existingBatchesRes, existingStudentsRes] = await Promise.all([
+              fetchActiveDocs(query(collection(db, "courses"), limit(50))),
+              fetchActiveDocs(query(collection(db, "batches"), limit(50))),
+              fetchActiveDocs(query(collection(db, "students"), limit(50)))
             ]);
-            const courseIds = new Set(existingCourses.docs.map((d) => d.id));
-            const batchIds = new Set(existingBatches.docs.map((d) => d.id));
-            const studentIds = new Set(existingStudents.docs.map((d) => d.id));
+            const courseIds = new Set(existingCoursesRes.active.map((d) => String(d.id)));
+            const batchIds = new Set(existingBatchesRes.active.map((d) => String(d.id)));
+            const studentIds = new Set(existingStudentsRes.active.map((d) => String(d.id)));
 
             const bf = writeBatch(db);
             for (const fac of defaultFacultyProfiles) {
@@ -949,7 +972,14 @@ export function mapTeacherDocSnapshot(id: string, data: any): TeacherProfile {
     approvedByUid: data.approvedByUid ? String(data.approvedByUid) : undefined,
     approvedAt: data.approvedAt ? toIsoTimestamp(data.approvedAt) : undefined,
     createdAt: toIsoTimestamp(data.createdAt),
-    updatedAt: toIsoTimestamp(data.updatedAt)
+    updatedAt: toIsoTimestamp(data.updatedAt),
+    ...(data.isDeleted !== undefined ? { isDeleted: Boolean(data.isDeleted) } : {}),
+    ...(data.deletedAt ? { deletedAt: toIsoTimestamp(data.deletedAt) } : {}),
+    ...(data.deletedBy ? { deletedBy: String(data.deletedBy) } : {}),
+    ...(data.deletedByRole ? { deletedByRole: String(data.deletedByRole) } : {}),
+    ...(data.deleteReason ? { deleteReason: String(data.deleteReason) } : {}),
+    ...(data.expiresAt ? { expiresAt: toIsoTimestamp(data.expiresAt) } : {}),
+    ...(data.originalCollection ? { originalCollection: String(data.originalCollection) } : {})
   };
 }
 
@@ -957,10 +987,14 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
   const uid = user.uid || user.id;
   const isAdminOrSuper = user.role === "SUPER_ADMIN" || user.role === "ADMIN";
 
-  async function safeList<T>(colName: string, qRef: any): Promise<T[]> {
+  // Centralized active-record query helper (excludes isDeleted === true everywhere)
+  async function safeListActive<T extends object>(
+    colName: string,
+    qRef: any
+  ): Promise<T[]> {
     try {
-      const snap = await getDocs(qRef);
-      return snap.docs.map((d) => ({ ...(d.data() as object), id: d.id } as T));
+      const { active } = await fetchActiveDocs<T>(qRef);
+      return active;
     } catch (err) {
       handleFirestoreError(err, OperationType.LIST, colName);
     }
@@ -974,20 +1008,28 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
     try {
       const tSnap = await getDoc(doc(db, "teachers", uid));
       if (tSnap.exists()) {
+        if (isRecordDeleted(tSnap.data())) {
+          throw new Error(
+            "ACCOUNT_DELETED: Your trainer profile has been removed by an administrator and portal access is revoked."
+          );
+        }
         teacherProfile = mapTeacherDocSnapshot(tSnap.id, tSnap.data());
       }
-    } catch (err) {
+    } catch (err: any) {
+      if (String(err?.message || "").startsWith("ACCOUNT_DELETED:")) {
+        throw err;
+      }
       handleFirestoreError(err, OperationType.GET, `teachers/${uid}`);
     }
 
     const assignedBatchIds = (teacherProfile?.assignedBatchIds || []).slice(0, 30);
 
     const [rawAssignments, courseSyllabi, policySnap] = await Promise.all([
-      safeList<any>(
+      safeListActive<any>(
         "batchAssignments",
         query(collection(db, "batchAssignments"), where("teacherId", "==", uid), limit(60))
       ),
-      safeList<CourseSyllabusItem>(
+      safeListActive<CourseSyllabusItem>(
         "courseSyllabi",
         query(collection(db, "courseSyllabi"), limit(200))
       ),
@@ -1009,7 +1051,7 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
       createdByUid: String(a.createdByUid || "")
     }));
 
-    // Fetch ONLY assigned batches and ONLY studentRoster docs inside assignedBatchIds
+    // Fetch ONLY assigned batches (excluding soft-deleted) and ONLY active studentRoster docs inside assignedBatchIds
     const batchDocs = await Promise.all(
       assignedBatchIds.map((bId) =>
         getDoc(doc(db, "batches", bId)).catch((err) => {
@@ -1018,14 +1060,17 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
       )
     );
     const assignedBatches: Batch[] = batchDocs
-      .filter((snap): snap is NonNullable<typeof snap> => Boolean(snap && snap.exists()))
+      .filter(
+        (snap): snap is NonNullable<typeof snap> =>
+          Boolean(snap && snap.exists() && !isRecordDeleted(snap.data()))
+      )
       .map((snap) => ({ ...(snap.data() as object), id: snap.id } as Batch));
 
     const rosterArrays = await Promise.all(
-      assignedBatchIds.map((bId) =>
-        safeList<StudentRosterItem>(
+      assignedBatches.map((b) =>
+        safeListActive<StudentRosterItem>(
           "studentRoster",
-          query(collection(db, "studentRoster"), where("batchId", "==", bId), limit(300))
+          query(collection(db, "studentRoster"), where("batchId", "==", b.id), limit(300))
         )
       )
     );
@@ -1077,22 +1122,22 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
     permissionsMatrix,
     settingsSnap
   ] = await Promise.all([
-    safeList<Course>("courses", query(collection(db, "courses"), limit(200))),
-    safeList<Batch>("batches", query(collection(db, "batches"), limit(200))),
-    safeList<Student>("students", query(collection(db, "students"), limit(500))),
-    safeList<Expense>(
+    safeListActive<Course>("courses", query(collection(db, "courses"), limit(200))),
+    safeListActive<Batch>("batches", query(collection(db, "batches"), limit(200))),
+    safeListActive<Student>("students", query(collection(db, "students"), limit(500))),
+    safeListActive<Expense>(
       "expenses",
       query(collection(db, "expenses"), orderBy("date", "desc"), limit(500))
     ),
-    safeList<FeePayment>(
+    safeListActive<FeePayment>(
       "payments",
       query(collection(db, "payments"), orderBy("createdAt", "desc"), limit(500))
     ),
-    safeList<Notification>(
+    safeListActive<Notification>(
       "notifications",
       query(collection(db, "notifications"), orderBy("createdAt", "desc"), limit(200))
     ),
-    safeList<RolePermissions>("rolePermissions", query(collection(db, "rolePermissions"), limit(20))),
+    safeListActive<RolePermissions>("rolePermissions", query(collection(db, "rolePermissions"), limit(20))),
     getDoc(doc(db, "settings", "default")).catch((err) =>
       handleFirestoreError(err, OperationType.GET, "settings/default")
     )
@@ -1148,7 +1193,7 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
   }
 
   // Firestore rules allow SUPER_ADMIN/ADMIN to list all auditLogs; others can list only their own
-  const rawLogs = await safeList<any>(
+  const rawLogs = await safeListActive<any>(
     "auditLogs",
     isAdminOrSuper
       ? query(collection(db, "auditLogs"), orderBy("timestamp", "desc"), limit(200))
@@ -1172,8 +1217,11 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
   let usersList: User[] = [user];
   if (isAdminOrSuper) {
     try {
-      const snap = await getDocs(query(collection(db, "users"), limit(200)));
-      usersList = snap.docs.map((d) => mapUserSnapshot(d.id, d.data()));
+      const res = await fetchActiveDocs<User>(
+        query(collection(db, "users"), limit(200)),
+        (id, raw) => mapUserSnapshot(id, raw)
+      );
+      usersList = res.active;
     } catch (err) {
       handleFirestoreError(err, OperationType.LIST, "users");
     }
@@ -1181,7 +1229,7 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
 
   let exportHistory: ExportHistoryRecord[] = [];
   if (user.role === "SUPER_ADMIN" || user.role === "ADMIN" || user.role === "CONTRIBUTOR") {
-    const rawExports = await safeList<any>(
+    const rawExports = await safeListActive<any>(
       "exportHistory",
       isAdminOrSuper
         ? query(collection(db, "exportHistory"), orderBy("serverCreatedAt", "desc"), limit(100))
@@ -1200,17 +1248,17 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
 
   if (isAdminOrSuper || user.role === "READ_ONLY_MANAGEMENT") {
     const [rawAtt, rawFac, rawAsg, rawPay, rawBatchAsg] = await Promise.all([
-      safeList<any>("studentAttendanceSummary", query(collection(db, "studentAttendanceSummary"), limit(500))),
-      safeList<any>("facultyProfiles", query(collection(db, "facultyProfiles"), limit(200))),
-      safeList<any>("trainerBatchAssignments", query(collection(db, "trainerBatchAssignments"), limit(500))),
-      safeList<any>("trainerPayroll", query(collection(db, "trainerPayroll"), limit(500))),
-      safeList<any>("batchAssignments", query(collection(db, "batchAssignments"), limit(500)))
+      safeListActive<any>("studentAttendanceSummary", query(collection(db, "studentAttendanceSummary"), limit(500))),
+      safeListActive<any>("facultyProfiles", query(collection(db, "facultyProfiles"), limit(200))),
+      safeListActive<any>("trainerBatchAssignments", query(collection(db, "trainerBatchAssignments"), limit(500))),
+      safeListActive<any>("trainerPayroll", query(collection(db, "trainerPayroll"), limit(500))),
+      safeListActive<any>("batchAssignments", query(collection(db, "batchAssignments"), limit(500)))
     ]);
 
     if (isAdminOrSuper) {
       const [rawTeachers, rawInvites] = await Promise.all([
-        safeList<any>("teachers", query(collection(db, "teachers"), limit(300))),
-        safeList<any>("teacherInvites", query(collection(db, "teacherInvites"), limit(200)))
+        safeListActive<any>("teachers", query(collection(db, "teachers"), limit(300))),
+        safeListActive<any>("teacherInvites", query(collection(db, "teacherInvites"), limit(200)))
       ]);
       teachers = rawTeachers
         .map((t) => mapTeacherDocSnapshot(t.id, t))
@@ -1325,11 +1373,13 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
   const greenThreshold = Math.min(100, Math.max(1, Number(rawSettings.attendanceGreenThreshold ?? 85)));
   const amberThreshold = Math.min(greenThreshold, Math.max(0, Number(rawSettings.attendanceAmberThreshold ?? 75)));
   const editWindowDays = Math.min(365, Math.max(0, Number(rawSettings.attendanceEditWindowDays ?? 7)));
+  const retentionDays = clampRetentionDays(rawSettings.recycleBinRetentionDays ?? DEFAULT_RETENTION_DAYS);
   const settings: InstituteSettings = {
     ...rawSettings,
     attendanceGreenThreshold: greenThreshold,
     attendanceAmberThreshold: amberThreshold,
-    attendanceEditWindowDays: editWindowDays
+    attendanceEditWindowDays: editWindowDays,
+    recycleBinRetentionDays: retentionDays
   };
 
   return {
@@ -1666,18 +1716,70 @@ export async function updateStudentDoc(
   await appendAuditLogDoc(user, "Student", "Update", auditDesc);
 }
 
+export interface SoftDeleteRequestOptions {
+  reason?: string;
+  retentionDays?: number;
+}
+
 export async function deleteStudentDoc(
   user: User,
   id: string,
   student: Student | undefined,
-  currentBatches: Batch[]
+  currentBatches: Batch[],
+  options?: SoftDeleteRequestOptions
 ): Promise<void> {
   const uid = user.uid || user.id;
+  const deleteBatchId = createDeleteBatchId();
+  const reason = options?.reason ? sanitizeStr(options.reason, 500) : "";
+
   try {
-    await deleteDoc(doc(db, "students", id));
-    await deleteDoc(doc(db, "studentRoster", id)).catch(() => {});
+    await updateDoc(
+      doc(db, "students", id),
+      buildSoftDeleteFields(user, {
+        originalCollection: "students",
+        reason,
+        retentionDays: options?.retentionDays,
+        deleteBatchId
+      })
+    );
+    const rosterSnap = await getDoc(doc(db, "studentRoster", id)).catch(() => null);
+    if (rosterSnap && rosterSnap.exists()) {
+      await updateDoc(
+        doc(db, "studentRoster", id),
+        buildSoftDeleteFields(user, {
+          originalCollection: "studentRoster",
+          reason,
+          retentionDays: options?.retentionDays,
+          deleteBatchId
+        })
+      ).catch(() => {});
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `students/${id}`);
+  }
+
+  // Cascade soft-delete monthly attendance summaries when Admin/Super Admin removes a student
+  if (user.role === "SUPER_ADMIN" || user.role === "ADMIN") {
+    try {
+      const { active: activeAtt } = await fetchActiveDocs<{ id: string; isDeleted?: boolean }>(
+        query(collection(db, "studentAttendanceSummary"), where("studentId", "==", id), limit(120))
+      );
+      if (activeAtt.length > 0) {
+        const attBatch = writeBatch(db);
+        const attMeta = buildSoftDeleteFields(user, {
+          originalCollection: "studentAttendanceSummary",
+          reason,
+          retentionDays: options?.retentionDays,
+          deleteBatchId
+        });
+        for (const rec of activeAtt) {
+          attBatch.update(doc(db, "studentAttendanceSummary", rec.id), attMeta);
+        }
+        await attBatch.commit();
+      }
+    } catch {
+      // Non-fatal cascade
+    }
   }
 
   if (student) {
@@ -1696,37 +1798,93 @@ export async function deleteStudentDoc(
       user,
       "Student",
       "Delete",
-      `Deleted student '${student.name}' (${student.studentIdAuto || id}).`
+      `Moved student '${student.name}' (${student.studentIdAuto || id}) to Recycle Bin.${
+        reason ? ` Reason: ${reason}` : ""
+      }`
     );
   }
 }
 
 /**
- * Deletes multiple students in Firestore writeBatch chunks (<= 500 ops per batch)
+ * Soft-deletes multiple students in Firestore writeBatch chunks (<= 450 ops per batch)
  * and records ONE audit log entry containing the deleted student IDs.
+ * Preserves financial fee payments and Firebase Storage files intact.
  */
 export async function bulkDeleteStudentsDocs(
   user: User,
   targetStudents: Student[],
-  currentBatches: Batch[]
+  currentBatches: Batch[],
+  options?: SoftDeleteRequestOptions
 ): Promise<number> {
   if (targetStudents.length === 0) return 0;
   const uid = user.uid || user.id;
+  const deleteBatchId = createDeleteBatchId();
+  const reason = options?.reason ? sanitizeStr(options.reason, 500) : "";
   const batchDecrementCount = new Map<string, number>();
+  const targetIdSet = new Set(targetStudents.map((s) => s.id));
+
+  // Pre-fetch existing active projections & attendance docs so writeBatch.update never targets missing docs
+  const existingRosterIds = new Set<string>();
+  const matchingAttIds: string[] = [];
+  try {
+    const rosterRes = await fetchActiveDocs<{ id: string }>(
+      query(collection(db, "studentRoster"), limit(500))
+    );
+    rosterRes.active.forEach((r) => {
+      if (targetIdSet.has(r.id)) existingRosterIds.add(r.id);
+    });
+    if (user.role === "SUPER_ADMIN" || user.role === "ADMIN") {
+      const attRes = await fetchActiveDocs<{ id: string; studentId: string }>(
+        query(collection(db, "studentAttendanceSummary"), limit(500))
+      );
+      attRes.active.forEach((a) => {
+        if (targetIdSet.has(a.studentId)) matchingAttIds.push(a.id);
+      });
+    }
+  } catch {
+    // Proceed with primary student soft-deletes if secondary lookup fails
+  }
+
+  const studentDeleteFields = buildSoftDeleteFields(user, {
+    originalCollection: "students",
+    reason,
+    retentionDays: options?.retentionDays,
+    deleteBatchId
+  });
+  const rosterDeleteFields = buildSoftDeleteFields(user, {
+    originalCollection: "studentRoster",
+    reason,
+    retentionDays: options?.retentionDays,
+    deleteBatchId
+  });
+  const attDeleteFields = buildSoftDeleteFields(user, {
+    originalCollection: "studentAttendanceSummary",
+    reason,
+    retentionDays: options?.retentionDays,
+    deleteBatchId
+  });
 
   type BatchOp = () => { apply: (wb: ReturnType<typeof writeBatch>) => void };
   const ops: BatchOp[] = [];
 
   for (const st of targetStudents) {
     ops.push(() => ({
-      apply: (wb) => wb.delete(doc(db, "students", st.id))
+      apply: (wb) => wb.update(doc(db, "students", st.id), studentDeleteFields)
     }));
-    ops.push(() => ({
-      apply: (wb) => wb.delete(doc(db, "studentRoster", st.id))
-    }));
+    if (existingRosterIds.has(st.id)) {
+      ops.push(() => ({
+        apply: (wb) => wb.update(doc(db, "studentRoster", st.id), rosterDeleteFields)
+      }));
+    }
     if (st.batchId) {
       batchDecrementCount.set(st.batchId, (batchDecrementCount.get(st.batchId) || 0) + 1);
     }
+  }
+
+  for (const attId of matchingAttIds) {
+    ops.push(() => ({
+      apply: (wb) => wb.update(doc(db, "studentAttendanceSummary", attId), attDeleteFields)
+    }));
   }
 
   for (const [batchId, decrementBy] of batchDecrementCount.entries()) {
@@ -1764,7 +1922,9 @@ export async function bulkDeleteStudentsDocs(
     user,
     "Student",
     "Delete",
-    `Bulk deleted ${targetStudents.length} student(s): ${idSummary}`
+    `Bulk moved ${targetStudents.length} student(s) to Recycle Bin (${idSummary}).${
+      reason ? ` Reason: ${reason}` : ""
+    }`
   );
 
   return targetStudents.length;
@@ -2114,20 +2274,8 @@ export async function updateExpenseDoc(user: User, id: string, payload: any): Pr
   await appendAuditLogDoc(user, "Expense", "Update", `Updated ledger details for expense ID ${id}.`);
 }
 
-export async function deleteExpenseDoc(user: User, id: string, expense?: Expense): Promise<void> {
-  try {
-    await deleteDoc(doc(db, "expenses", id));
-  } catch (err) {
-    handleFirestoreError(err, OperationType.DELETE, `expenses/${id}`);
-  }
-  await appendAuditLogDoc(
-    user,
-    "Expense",
-    "Delete",
-    expense
-      ? `Deleted expense entry ${formatINRFromPaise(expense.amount)} for ${expense.vendor}.`
-      : `Deleted expense ID ${id}.`
-  );
+export async function deleteExpenseDoc(_user: User, _id: string, _expense?: Expense): Promise<void> {
+  assertCollectionDeletable("expenses");
 }
 
 export async function updateSettingsDoc(user: User, payload: any, currentSettings: InstituteSettings | null): Promise<void> {
@@ -2145,6 +2293,9 @@ export async function updateSettingsDoc(user: User, payload: any, currentSetting
     payload.attendanceEditWindowDays ?? currentSettings?.attendanceEditWindowDays ?? 7
   );
   const editWindowDays = Math.min(365, Math.max(0, Math.round(isNaN(editWindowRaw) ? 7 : editWindowRaw)));
+  const retentionDays = clampRetentionDays(
+    payload.recycleBinRetentionDays ?? currentSettings?.recycleBinRetentionDays ?? DEFAULT_RETENTION_DAYS
+  );
 
   const merged = {
     instituteName: sanitizeStr(payload.instituteName || currentSettings?.instituteName || "Bug Spotter ERP", 200),
@@ -2163,6 +2314,7 @@ export async function updateSettingsDoc(user: User, payload: any, currentSetting
     attendanceGreenThreshold: greenThreshold,
     attendanceAmberThreshold: amberThreshold,
     attendanceEditWindowDays: editWindowDays,
+    recycleBinRetentionDays: retentionDays,
     updatedByUid: uid,
     updatedAt: serverTimestamp()
   };
@@ -2314,6 +2466,7 @@ export async function triggerInstallmentRemindersDocs(
   let remindersCount = 0;
 
   for (const student of students) {
+    if (isRecordDeleted(student)) continue;
     if (user.role === "CONTRIBUTOR" && student.createdByUid !== uid) continue;
     let changed = false;
     const updatedInstallments = (student.installments || []).map((inst) => {
@@ -2835,11 +2988,20 @@ export async function updateTrainerBatchAssignmentDoc(
 export async function deleteTrainerBatchAssignmentDoc(
   user: User,
   id: string,
-  summaryLabel?: string
+  summaryLabel?: string,
+  options?: SoftDeleteRequestOptions
 ): Promise<void> {
   assertAdminOrSuper(user, "delete trainer batch assignments");
+  const reason = options?.reason ? sanitizeStr(options.reason, 500) : "";
   try {
-    await deleteDoc(doc(db, "trainerBatchAssignments", id));
+    await updateDoc(
+      doc(db, "trainerBatchAssignments", id),
+      buildSoftDeleteFields(user, {
+        originalCollection: "trainerBatchAssignments",
+        reason,
+        retentionDays: options?.retentionDays
+      })
+    );
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `trainerBatchAssignments/${id}`);
   }
@@ -2847,7 +3009,9 @@ export async function deleteTrainerBatchAssignmentDoc(
     user,
     "Faculty",
     "Delete",
-    summaryLabel ? `Removed trainer batch assignment: ${summaryLabel}.` : `Removed trainer batch assignment (${id}).`
+    summaryLabel
+      ? `Moved trainer batch assignment to Recycle Bin: ${summaryLabel}.${reason ? ` Reason: ${reason}` : ""}`
+      : `Moved trainer batch assignment (${id}) to Recycle Bin.`
   );
 }
 
@@ -3179,4 +3343,318 @@ export async function markTrainerPayrollPaidDoc(
   );
 
   return { linkedExpenseId: expenseId, expenseCreated: true };
+}
+
+export async function softDeleteCourseDoc(
+  user: User,
+  course: Course,
+  options?: SoftDeleteRequestOptions
+): Promise<void> {
+  const deleteBatchId = createDeleteBatchId();
+  const reason = options?.reason ? sanitizeStr(options.reason, 500) : "";
+  try {
+    await updateDoc(
+      doc(db, "courses", course.id),
+      buildSoftDeleteFields(user, {
+        originalCollection: "courses",
+        reason,
+        retentionDays: options?.retentionDays,
+        deleteBatchId
+      })
+    );
+    const sylSnap = await getDoc(doc(db, "courseSyllabi", course.id)).catch(() => null);
+    if (sylSnap && sylSnap.exists()) {
+      await updateDoc(
+        doc(db, "courseSyllabi", course.id),
+        buildSoftDeleteFields(user, {
+          originalCollection: "courseSyllabi",
+          reason,
+          retentionDays: options?.retentionDays,
+          deleteBatchId
+        })
+      ).catch(() => {});
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `courses/${course.id}`);
+  }
+
+  await appendAuditLogDoc(
+    user,
+    "Course",
+    "Delete",
+    `Moved course '${course.name}' (${course.code}) to Recycle Bin.${reason ? ` Reason: ${reason}` : ""}`
+  );
+}
+
+export async function softDeleteBatchDoc(
+  user: User,
+  batch: Batch,
+  options?: SoftDeleteRequestOptions
+): Promise<void> {
+  const deleteBatchId = createDeleteBatchId();
+  const reason = options?.reason ? sanitizeStr(options.reason, 500) : "";
+  try {
+    await updateDoc(
+      doc(db, "batches", batch.id),
+      buildSoftDeleteFields(user, {
+        originalCollection: "batches",
+        reason,
+        retentionDays: options?.retentionDays,
+        deleteBatchId
+      })
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `batches/${batch.id}`);
+  }
+
+  await appendAuditLogDoc(
+    user,
+    "Batch",
+    "Delete",
+    `Moved batch '${batch.name}' (${batch.id}) to Recycle Bin.${reason ? ` Reason: ${reason}` : ""}`
+  );
+}
+
+export async function softDeleteFacultyProfileDoc(
+  user: User,
+  faculty: FacultyProfile,
+  options?: SoftDeleteRequestOptions
+): Promise<void> {
+  assertAdminOrSuper(user, "delete faculty profiles");
+  const deleteBatchId = createDeleteBatchId();
+  const reason = options?.reason ? sanitizeStr(options.reason, 500) : "";
+
+  try {
+    await updateDoc(
+      doc(db, "facultyProfiles", faculty.id),
+      buildSoftDeleteFields(user, {
+        originalCollection: "facultyProfiles",
+        reason,
+        retentionDays: options?.retentionDays,
+        deleteBatchId
+      })
+    );
+
+    // Cascade soft-delete active trainerBatchAssignments for this faculty (never touch trainerPayroll)
+    const { active: activeAsg } = await fetchActiveDocs<{ id: string }>(
+      query(collection(db, "trainerBatchAssignments"), where("facultyId", "==", faculty.id), limit(100))
+    );
+    if (activeAsg.length > 0) {
+      const wb = writeBatch(db);
+      const asgDeleteMeta = buildSoftDeleteFields(user, {
+        originalCollection: "trainerBatchAssignments",
+        reason,
+        retentionDays: options?.retentionDays,
+        deleteBatchId
+      });
+      activeAsg.forEach((a) => wb.update(doc(db, "trainerBatchAssignments", a.id), asgDeleteMeta));
+      await wb.commit();
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `facultyProfiles/${faculty.id}`);
+  }
+
+  await appendAuditLogDoc(
+    user,
+    "Faculty",
+    "Delete",
+    `Moved faculty profile '${faculty.name}' (${faculty.email}) to Recycle Bin.${
+      reason ? ` Reason: ${reason}` : ""
+    }`
+  );
+}
+
+export async function softDeleteTeacherDoc(
+  user: User,
+  teacher: TeacherProfile,
+  options?: SoftDeleteRequestOptions
+): Promise<void> {
+  assertAdminOrSuper(user, "delete teacher/trainer accounts");
+  const actorUid = user.uid || user.id;
+  if (teacher.uid === actorUid) {
+    throw new Error("You cannot delete your own active session account.");
+  }
+
+  const deleteBatchId = createDeleteBatchId();
+  const reason = options?.reason ? sanitizeStr(options.reason, 500) : "";
+
+  const teacherDeleteFields = buildSoftDeleteFields(user, {
+    originalCollection: "teachers",
+    reason,
+    retentionDays: options?.retentionDays,
+    deleteBatchId
+  });
+  const userDeleteFields = buildSoftDeleteFields(user, {
+    originalCollection: "users",
+    reason,
+    retentionDays: options?.retentionDays,
+    deleteBatchId,
+    includeUpdatedAt: false
+  });
+
+  const wb = writeBatch(db);
+
+  wb.update(doc(db, "teachers", teacher.uid), {
+    active: false,
+    assignedBatchIds: [],
+    ...teacherDeleteFields
+  });
+
+  // Revoke portal access immediately on linked /users/{uid} (if present)
+  try {
+    const uSnap = await getDoc(doc(db, "users", teacher.uid));
+    if (uSnap.exists()) {
+      wb.update(doc(db, "users", teacher.uid), {
+        status: "disabled",
+        ...userDeleteFields
+      });
+    }
+  } catch {
+    // proceed with teacher record soft-delete
+  }
+
+  // Soft-delete active batchAssignments for this teacher
+  try {
+    const { active: activeBatchAsg } = await fetchActiveDocs<{ id: string }>(
+      query(collection(db, "batchAssignments"), where("teacherId", "==", teacher.uid), limit(100))
+    );
+    const asgMeta = buildSoftDeleteFields(user, {
+      originalCollection: "batchAssignments",
+      reason,
+      retentionDays: options?.retentionDays,
+      deleteBatchId
+    });
+    activeBatchAsg.forEach((a) => wb.update(doc(db, "batchAssignments", a.id), asgMeta));
+  } catch {
+    // non-fatal
+  }
+
+  // Soft-delete linked facultyProfile & trainerBatchAssignments if present (trainerPayroll remains untouched)
+  if (teacher.facultyProfileId) {
+    try {
+      const facSnap = await getDoc(doc(db, "facultyProfiles", teacher.facultyProfileId));
+      if (facSnap.exists() && !isRecordDeleted(facSnap.data())) {
+        wb.update(
+          doc(db, "facultyProfiles", teacher.facultyProfileId),
+          buildSoftDeleteFields(user, {
+            originalCollection: "facultyProfiles",
+            reason,
+            retentionDays: options?.retentionDays,
+            deleteBatchId
+          })
+        );
+      }
+      const { active: tbaList } = await fetchActiveDocs<{ id: string }>(
+        query(
+          collection(db, "trainerBatchAssignments"),
+          where("facultyId", "==", teacher.facultyProfileId),
+          limit(100)
+        )
+      );
+      const tbaMeta = buildSoftDeleteFields(user, {
+        originalCollection: "trainerBatchAssignments",
+        reason,
+        retentionDays: options?.retentionDays,
+        deleteBatchId
+      });
+      tbaList.forEach((a) => wb.update(doc(db, "trainerBatchAssignments", a.id), tbaMeta));
+    } catch {
+      // non-fatal
+    }
+  }
+
+  try {
+    await wb.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `teachers/${teacher.uid}`);
+  }
+
+  await appendAuditLogDoc(
+    user,
+    "Teacher",
+    "Delete",
+    `Moved trainer '${teacher.name}' (${teacher.email}) to Recycle Bin and revoked portal access.${
+      reason ? ` Reason: ${reason}` : ""
+    }`,
+    teacher.uid
+  );
+}
+
+export async function softDeleteDocumentRefDoc(
+  user: User,
+  payload: {
+    entityType: "student" | "teacher";
+    entityId: string;
+    entityName: string;
+    documentKind: "photo" | "idProof" | "admissionForm" | "resume" | "teacherPhoto";
+    documentLabel: string;
+    fileUrl?: string;
+    fileName?: string;
+    studentField?: "documentPhotoStatus" | "documentIdProofStatus" | "documentAdmissionFormStatus";
+    reason?: string;
+    retentionDays?: number;
+  }
+): Promise<void> {
+  const uid = user.uid || user.id;
+  const id = makeDocId("rdoc");
+  const deleteBatchId = createDeleteBatchId();
+  const reason = payload.reason ? sanitizeStr(payload.reason, 500) : "";
+
+  const recycleDocBody = cleanOptionalFields({
+    id,
+    entityType: payload.entityType,
+    entityId: payload.entityId,
+    entityName: sanitizeStr(payload.entityName, 160),
+    documentKind: payload.documentKind,
+    documentLabel: sanitizeStr(payload.documentLabel, 160),
+    fileUrl: payload.fileUrl ? sanitizeStr(payload.fileUrl, 1000) : undefined,
+    fileName: payload.fileName ? sanitizeStr(payload.fileName, 200) : undefined,
+    studentField: payload.studentField,
+    ...buildSoftDeleteFields(user, {
+      originalCollection: "recycleBinDocuments",
+      reason,
+      retentionDays: payload.retentionDays,
+      deleteBatchId,
+      includeUpdatedAt: false
+    }),
+    createdByUid: uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  });
+
+  try {
+    await setDoc(doc(db, "recycleBinDocuments", id), recycleDocBody);
+
+    if (payload.entityType === "student" && payload.studentField) {
+      await updateDoc(doc(db, "students", payload.entityId), {
+        [payload.studentField]: "Pending",
+        updatedBy: sanitizeStr(user.email || user.name || uid, 160),
+        updatedAt: serverTimestamp()
+      });
+    } else if (payload.entityType === "teacher") {
+      if (payload.documentKind === "teacherPhoto") {
+        await updateDoc(doc(db, "teachers", payload.entityId), {
+          photoUrl: "",
+          updatedAt: serverTimestamp()
+        });
+      } else if (payload.documentKind === "resume") {
+        await updateDoc(doc(db, "teachers", payload.entityId), {
+          resumeUrl: "",
+          resumeFileName: "",
+          updatedAt: serverTimestamp()
+        });
+      }
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `recycleBinDocuments/${id}`);
+  }
+
+  await appendAuditLogDoc(
+    user,
+    payload.entityType === "teacher" ? "Teacher" : "Student",
+    "Delete",
+    `Moved ${payload.documentLabel} for ${payload.entityName} to Recycle Bin (Storage file preserved).${
+      reason ? ` Reason: ${reason}` : ""
+    }`
+  );
 }

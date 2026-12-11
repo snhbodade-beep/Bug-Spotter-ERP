@@ -122,6 +122,11 @@ import {
   seedDemoAccountsIfNeeded,
   seedWorkspaceData,
   signInWithDemoAccount,
+  softDeleteBatchDoc,
+  softDeleteCourseDoc,
+  softDeleteDocumentRefDoc,
+  softDeleteFacultyProfileDoc,
+  softDeleteTeacherDoc,
   triggerInstallmentRemindersDocs,
   updateBatchDoc,
   updateExpenseDoc,
@@ -139,6 +144,7 @@ import {
   updateTrainerPayrollDoc,
   markTrainerPayrollPaidDoc
 } from "./services/erpFirestore";
+import { isRecordDeleted } from "./utils/softDelete";
 import {
   approveTeacherApplicationAction,
   assignTeacherBatchesAction,
@@ -393,11 +399,21 @@ export default function App() {
         }
         const ws = await loadErpWorkspace(profile);
         applyWorkspace(ws);
-      } catch (err) {
+      } catch (err: any) {
+        const msg = String(err?.message || "");
+        if (msg.startsWith("ACCOUNT_DELETED:")) {
+          await logOutFirebase().catch(() => {});
+          setFirebaseUser(null);
+          setCurrentUser(null);
+          setTeacherProfile(null);
+          clearWorkspaceState();
+          setAuthError(msg.replace(/^ACCOUNT_DELETED:\s*/, ""));
+          return;
+        }
         setAsyncError(err instanceof Error ? err : new Error(String(err)));
       }
     },
-    [applyWorkspace]
+    [applyWorkspace, clearWorkspaceState]
   );
 
   const reloadData = useCallback(async () => {
@@ -485,8 +501,16 @@ export default function App() {
         if (profile.status === "pending" || profile.status === "rejected") {
           try {
             const tSnap = await getDoc(doc(db, "teachers", profile.uid || profile.id));
+            if (tSnap.exists() && isRecordDeleted(tSnap.data())) {
+              throw new Error(
+                "ACCOUNT_DELETED: Your trainer profile has been removed by an administrator and portal access is revoked."
+              );
+            }
             setTeacherProfile(tSnap.exists() ? mapTeacherDocSnapshot(tSnap.id, tSnap.data()) : null);
-          } catch {
+          } catch (innerErr: any) {
+            if (String(innerErr?.message || "").startsWith("ACCOUNT_DELETED:")) {
+              throw innerErr;
+            }
             setTeacherProfile(null);
           }
           if (typeof window !== "undefined") {
@@ -502,8 +526,18 @@ export default function App() {
           }
           await reloadDataForUser(profile);
         }
-      } catch (err) {
-        setAsyncError(err instanceof Error ? err : new Error(String(err)));
+      } catch (err: any) {
+        const msg = String(err?.message || "");
+        if (msg.startsWith("ACCOUNT_DELETED:")) {
+          await logOutFirebase().catch(() => {});
+          setFirebaseUser(null);
+          setCurrentUser(null);
+          setTeacherProfile(null);
+          clearWorkspaceState();
+          setAuthError(msg.replace(/^ACCOUNT_DELETED:\s*/, ""));
+        } else {
+          setAsyncError(err instanceof Error ? err : new Error(String(err)));
+        }
       } finally {
         setAuthReady(true);
         setLoading(false);
@@ -681,23 +715,42 @@ export default function App() {
     const fbUser = auth.currentUser;
     if (!fbUser) return;
     setPendingStatusNotice("");
-    await getAuthCustomClaims(true);
-    const { user: updatedProfile } = await resolveOrCreateUserProfile(fbUser, {
-      updateLastLogin: false
-    });
-    const tSnap = await getDoc(doc(db, "teachers", updatedProfile.uid || updatedProfile.id)).catch(
-      () => null
-    );
-    const tDoc = tSnap?.exists() ? mapTeacherDocSnapshot(tSnap.id, tSnap.data()) : null;
-    setTeacherProfile(tDoc);
-    setCurrentUser(updatedProfile);
+    try {
+      await getAuthCustomClaims(true);
+      const { user: updatedProfile } = await resolveOrCreateUserProfile(fbUser, {
+        updateLastLogin: false
+      });
+      const tSnap = await getDoc(doc(db, "teachers", updatedProfile.uid || updatedProfile.id)).catch(
+        () => null
+      );
+      if (tSnap?.exists() && isRecordDeleted(tSnap.data())) {
+        throw new Error(
+          "ACCOUNT_DELETED: Your trainer profile has been removed by an administrator and portal access is revoked."
+        );
+      }
+      const tDoc = tSnap?.exists() ? mapTeacherDocSnapshot(tSnap.id, tSnap.data()) : null;
+      setTeacherProfile(tDoc);
+      setCurrentUser(updatedProfile);
 
-    if (updatedProfile.status === "active") {
-      applySignInSessionSetup(updatedProfile);
-      await logAuthAuditEvent(updatedProfile, "login");
-      await reloadDataForUser(updatedProfile);
-    } else if (updatedProfile.status === "pending") {
-      setPendingStatusNotice("Status checked: Your trainer application is still pending administrator review.");
+      if (updatedProfile.status === "active") {
+        applySignInSessionSetup(updatedProfile);
+        await logAuthAuditEvent(updatedProfile, "login");
+        await reloadDataForUser(updatedProfile);
+      } else if (updatedProfile.status === "pending") {
+        setPendingStatusNotice("Status checked: Your trainer application is still pending administrator review.");
+      }
+    } catch (err: any) {
+      const msg = String(err?.message || "");
+      if (msg.startsWith("ACCOUNT_DELETED:")) {
+        await logOutFirebase().catch(() => {});
+        setFirebaseUser(null);
+        setCurrentUser(null);
+        setTeacherProfile(null);
+        clearWorkspaceState();
+        setAuthError(msg.replace(/^ACCOUNT_DELETED:\s*/, ""));
+      } else {
+        setPendingStatusNotice(msg || "Unable to refresh status right now.");
+      }
     }
   };
 
@@ -857,26 +910,32 @@ export default function App() {
     }
   };
 
-  const handleDeleteStudent = async (id: string) => {
+  const handleDeleteStudent = async (id: string, reason?: string) => {
     if (!currentUser) return;
     const target = students.find((s) => s.id === id);
     if (!canDeleteRecord(currentUser, target)) return;
     try {
-      await deleteStudentDoc(currentUser, id, target, batches);
+      await deleteStudentDoc(currentUser, id, target, batches, {
+        reason,
+        retentionDays: settings?.recycleBinRetentionDays
+      });
       await reloadData();
     } catch (err) {
       setAsyncError(err instanceof Error ? err : new Error(String(err)));
     }
   };
 
-  const handleBulkDeleteStudents = async (ids: string[]): Promise<number> => {
+  const handleBulkDeleteStudents = async (ids: string[], reason?: string): Promise<number> => {
     if (!currentUser) return 0;
     const targetStudents = students.filter(
       (s) => ids.includes(s.id) && canDeleteRecord(currentUser, s)
     );
     if (targetStudents.length === 0) return 0;
     try {
-      const deletedCount = await bulkDeleteStudentsDocs(currentUser, targetStudents, batches);
+      const deletedCount = await bulkDeleteStudentsDocs(currentUser, targetStudents, batches, {
+        reason,
+        retentionDays: settings?.recycleBinRetentionDays
+      });
       await reloadData();
       return deletedCount;
     } catch (err) {
@@ -890,6 +949,20 @@ export default function App() {
     try {
       await createCourseDoc(currentUser, payload);
       await reloadData();
+    } catch (err) {
+      setAsyncError(err instanceof Error ? err : new Error(String(err)));
+    }
+  };
+
+  const handleDeleteCourse = async (course: Course, reason?: string) => {
+    if (!currentUser || !canDeleteRecord(currentUser, course)) return;
+    try {
+      await softDeleteCourseDoc(currentUser, course, {
+        reason,
+        retentionDays: settings?.recycleBinRetentionDays
+      });
+      await reloadData();
+      showToast(`Moved course '${course.name}' to Recycle Bin.`);
     } catch (err) {
       setAsyncError(err instanceof Error ? err : new Error(String(err)));
     }
@@ -912,6 +985,20 @@ export default function App() {
     try {
       await updateBatchDoc(currentUser, id, payload);
       await reloadData();
+    } catch (err) {
+      setAsyncError(err instanceof Error ? err : new Error(String(err)));
+    }
+  };
+
+  const handleDeleteBatch = async (batch: Batch, reason?: string) => {
+    if (!currentUser || !canDeleteRecord(currentUser, batch)) return;
+    try {
+      await softDeleteBatchDoc(currentUser, batch, {
+        reason,
+        retentionDays: settings?.recycleBinRetentionDays
+      });
+      await reloadData();
+      showToast(`Moved batch '${batch.name}' to Recycle Bin.`);
     } catch (err) {
       setAsyncError(err instanceof Error ? err : new Error(String(err)));
     }
@@ -955,12 +1042,7 @@ export default function App() {
     if (!currentUser) return;
     const target = expenses.find((e) => e.id === id);
     if (!canDeleteRecord(currentUser, target)) return;
-    try {
-      await deleteExpenseDoc(currentUser, id, target);
-      await reloadData();
-    } catch (err) {
-      setAsyncError(err instanceof Error ? err : new Error(String(err)));
-    }
+    await deleteExpenseDoc(currentUser, id, target);
   };
 
   const handleSaveAttendanceSummary = async (payload: any) => {
@@ -996,6 +1078,18 @@ export default function App() {
     await reloadData();
   };
 
+  const handleDeleteFaculty = async (faculty: FacultyProfile, reason?: string) => {
+    if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
+      throw new Error("Only Admin or Super Admin can delete faculty profiles.");
+    }
+    await softDeleteFacultyProfileDoc(currentUser, faculty, {
+      reason,
+      retentionDays: settings?.recycleBinRetentionDays
+    });
+    await reloadData();
+    showToast(`Moved faculty profile '${faculty.name}' to Recycle Bin.`);
+  };
+
   const handleCreateAssignment = async (payload: any) => {
     if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
       throw new Error("Only Admin or Super Admin can assign trainers to batches.");
@@ -1016,7 +1110,9 @@ export default function App() {
     if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
       throw new Error("Only Admin or Super Admin can remove batch assignments.");
     }
-    await deleteTrainerBatchAssignmentDoc(currentUser, id, label);
+    await deleteTrainerBatchAssignmentDoc(currentUser, id, label, {
+      retentionDays: settings?.recycleBinRetentionDays
+    });
     await reloadData();
   };
 
@@ -1190,6 +1286,47 @@ export default function App() {
     }
     await resetTeacherRoleAction(currentUser, teacher, nextRole);
     await reloadData();
+  };
+
+  const handleDeleteTeacher = async (teacher: TeacherProfile, reason?: string) => {
+    if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
+      throw new Error("Only Admin or Super Admin can delete trainer profiles.");
+    }
+    await softDeleteTeacherDoc(currentUser, teacher, {
+      reason,
+      retentionDays: settings?.recycleBinRetentionDays
+    });
+    await reloadData();
+    showToast(`Moved trainer '${teacher.name}' to Recycle Bin.`);
+  };
+
+  const handleDeleteDocumentRef = async (payload: {
+    entityType: "student" | "teacher";
+    entityId: string;
+    entityName: string;
+    documentKind: "photo" | "idProof" | "admissionForm" | "resume" | "teacherPhoto";
+    documentLabel: string;
+    fileUrl?: string;
+    fileName?: string;
+    studentField?: "documentPhotoStatus" | "documentIdProofStatus" | "documentAdmissionFormStatus";
+    reason?: string;
+  }) => {
+    if (!currentUser) return;
+    if (payload.entityType === "teacher" && !isAdminOrSuperRole(currentUser.role)) {
+      throw new Error("Only Admin or Super Admin can remove trainer documents.");
+    }
+    if (payload.entityType === "student") {
+      const targetStudent = students.find((s) => s.id === payload.entityId);
+      if (!canDeleteRecord(currentUser, targetStudent)) {
+        throw new Error("You do not have permission to remove documents for this student.");
+      }
+    }
+    await softDeleteDocumentRefDoc(currentUser, {
+      ...payload,
+      retentionDays: settings?.recycleBinRetentionDays
+    });
+    await reloadData();
+    showToast(`Moved ${payload.documentLabel} for ${payload.entityName} to Recycle Bin.`);
   };
 
   const handleTriggerReminders = async () => {
@@ -2406,6 +2543,7 @@ export default function App() {
                   onUpdateStudent={handleUpdateStudent}
                   onDeleteStudent={handleDeleteStudent}
                   onBulkDeleteStudents={handleBulkDeleteStudents}
+                  onDeleteDocumentRef={handleDeleteDocumentRef}
                   onSaveAttendanceSummary={handleSaveAttendanceSummary}
                   onBulkSaveAttendance={handleBulkSaveAttendance}
                   onNotify={(msg) => showToast(msg)}
@@ -2433,10 +2571,13 @@ export default function App() {
                   batchAssignments={batchAssignments}
                   settings={settings}
                   onAddCourse={handleAddCourse}
+                  onDeleteCourse={handleDeleteCourse}
                   onAddBatch={handleAddBatch}
                   onUpdateBatch={handleUpdateBatch}
+                  onDeleteBatch={handleDeleteBatch}
                   onCreateFaculty={handleCreateFaculty}
                   onUpdateFaculty={handleUpdateFaculty}
+                  onDeleteFaculty={handleDeleteFaculty}
                   onCreateAssignment={handleCreateAssignment}
                   onUpdateAssignment={handleUpdateAssignment}
                   onDeleteAssignment={handleDeleteAssignment}
@@ -2450,6 +2591,8 @@ export default function App() {
                   onAssignTeacherBatches={handleAssignTeacherBatches}
                   onToggleTeacherActive={handleToggleTeacherActive}
                   onResetTeacherRole={handleResetTeacherRole}
+                  onDeleteTeacher={handleDeleteTeacher}
+                  onDeleteTeacherDocument={handleDeleteDocumentRef}
                   viewMode="courses"
                   canWrite={canCreate}
                   draftUserEmail={currentUser.email}
@@ -2474,10 +2617,13 @@ export default function App() {
                   batchAssignments={batchAssignments}
                   settings={settings}
                   onAddCourse={handleAddCourse}
+                  onDeleteCourse={handleDeleteCourse}
                   onAddBatch={handleAddBatch}
                   onUpdateBatch={handleUpdateBatch}
+                  onDeleteBatch={handleDeleteBatch}
                   onCreateFaculty={handleCreateFaculty}
                   onUpdateFaculty={handleUpdateFaculty}
+                  onDeleteFaculty={handleDeleteFaculty}
                   onCreateAssignment={handleCreateAssignment}
                   onUpdateAssignment={handleUpdateAssignment}
                   onDeleteAssignment={handleDeleteAssignment}
@@ -2491,6 +2637,8 @@ export default function App() {
                   onAssignTeacherBatches={handleAssignTeacherBatches}
                   onToggleTeacherActive={handleToggleTeacherActive}
                   onResetTeacherRole={handleResetTeacherRole}
+                  onDeleteTeacher={handleDeleteTeacher}
+                  onDeleteTeacherDocument={handleDeleteDocumentRef}
                   viewMode="batches"
                   canWrite={canCreate}
                   draftUserEmail={currentUser.email}

@@ -24,7 +24,20 @@
           "enum": ["password", "google"]
         },
         "createdAt": { "type": "string", "format": "date-time" },
-        "lastLoginAt": { "type": "string", "format": "date-time" }
+        "lastLoginAt": { "type": "string", "format": "date-time" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "format": "date-time" },
+        "deletedBy": { "type": "string", "maxLength": 128 },
+        "deletedByName": { "type": "string", "maxLength": 120 },
+        "deletedByEmail": { "type": "string", "maxLength": 160 },
+        "deletedByRole": { "type": "string", "maxLength": 60 },
+        "deleteReason": { "type": "string", "maxLength": 500 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "originalCollection": { "type": "string", "maxLength": 80 },
+        "deleteBatchId": { "type": "string", "maxLength": 128 },
+        "restoredAt": { "type": "string", "format": "date-time" },
+        "restoredBy": { "type": "string", "maxLength": 128 },
+        "restoredByName": { "type": "string", "maxLength": 120 }
       },
       "required": ["uid", "name", "email", "role", "status", "authProvider", "createdAt", "lastLoginAt"]
     },
@@ -43,7 +56,20 @@
         "status": { "type": "string", "enum": ["Active", "Inactive"] },
         "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "format": "date-time" },
+        "deletedBy": { "type": "string", "maxLength": 128 },
+        "deletedByName": { "type": "string", "maxLength": 120 },
+        "deletedByEmail": { "type": "string", "maxLength": 160 },
+        "deletedByRole": { "type": "string", "maxLength": 60 },
+        "deleteReason": { "type": "string", "maxLength": 500 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "originalCollection": { "type": "string", "maxLength": 80 },
+        "deleteBatchId": { "type": "string", "maxLength": 128 },
+        "restoredAt": { "type": "string", "format": "date-time" },
+        "restoredBy": { "type": "string", "maxLength": 128 },
+        "restoredByName": { "type": "string", "maxLength": 120 }
       },
       "required": ["id", "name", "code", "duration", "totalFee", "syllabus", "active", "status", "createdByUid", "createdAt", "updatedAt"]
     },
@@ -63,7 +89,20 @@
         "filledSeats": { "type": "number" },
         "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "format": "date-time" },
+        "deletedBy": { "type": "string", "maxLength": 128 },
+        "deletedByName": { "type": "string", "maxLength": 120 },
+        "deletedByEmail": { "type": "string", "maxLength": 160 },
+        "deletedByRole": { "type": "string", "maxLength": 60 },
+        "deleteReason": { "type": "string", "maxLength": 500 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "originalCollection": { "type": "string", "maxLength": 80 },
+        "deleteBatchId": { "type": "string", "maxLength": 128 },
+        "restoredAt": { "type": "string", "format": "date-time" },
+        "restoredBy": { "type": "string", "maxLength": 128 },
+        "restoredByName": { "type": "string", "maxLength": 120 }
       },
       "required": ["id", "name", "courseId", "trainer", "startDate", "timings", "status", "maxSeats", "filledSeats", "createdByUid", "createdAt", "updatedAt"]
     },
@@ -106,7 +145,20 @@
         "installments": { "type": "array" },
         "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "format": "date-time" },
+        "deletedBy": { "type": "string", "maxLength": 128 },
+        "deletedByName": { "type": "string", "maxLength": 120 },
+        "deletedByEmail": { "type": "string", "maxLength": 160 },
+        "deletedByRole": { "type": "string", "maxLength": 60 },
+        "deleteReason": { "type": "string", "maxLength": 500 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "originalCollection": { "type": "string", "maxLength": 80 },
+        "deleteBatchId": { "type": "string", "maxLength": 128 },
+        "restoredAt": { "type": "string", "format": "date-time" },
+        "restoredBy": { "type": "string", "maxLength": 128 },
+        "restoredByName": { "type": "string", "maxLength": 120 }
       },
       "required": ["id", "studentIdAuto", "name", "email", "phone", "courseId", "batchId", "registrationDate", "status", "paymentScheme", "totalFee", "discount", "netPayable", "installments", "createdByUid", "createdAt", "updatedAt"]
     },
@@ -170,7 +222,20 @@
         "read": { "type": "boolean" },
         "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "format": "date-time" },
+        "deletedBy": { "type": "string", "maxLength": 128 },
+        "deletedByName": { "type": "string", "maxLength": 120 },
+        "deletedByEmail": { "type": "string", "maxLength": 160 },
+        "deletedByRole": { "type": "string", "maxLength": 60 },
+        "deleteReason": { "type": "string", "maxLength": 500 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "originalCollection": { "type": "string", "maxLength": 80 },
+        "deleteBatchId": { "type": "string", "maxLength": 128 },
+        "restoredAt": { "type": "string", "format": "date-time" },
+        "restoredBy": { "type": "string", "maxLength": 128 },
+        "restoredByName": { "type": "string", "maxLength": 120 }
       },
       "required": ["id", "title", "message", "type", "timestamp", "read", "createdByUid", "createdAt", "updatedAt"]
     },
@@ -183,10 +248,10 @@
         "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "action": {
           "type": "string",
-          "enum": ["login", "logout", "register", "role change", "status change", "Create", "Update", "Delete", "Payment", "Restore", "Export"]
+          "enum": ["login", "logout", "register", "role change", "status change", "Create", "Update", "Delete", "Payment", "Restore", "Purge", "Export"]
         },
         "timestamp": { "type": "string", "format": "date-time" },
-        "category": { "type": "string", "enum": ["Auth", "Student", "Attendance", "Course", "Batch", "Faculty", "Teacher", "Syllabus", "Marks", "Payroll", "Fees", "Expense", "Settings", "Export"] },
+        "category": { "type": "string", "enum": ["Auth", "Student", "Attendance", "Course", "Batch", "Faculty", "Teacher", "Syllabus", "Marks", "Payroll", "Fees", "Expense", "Settings", "Export", "RecycleBin"] },
         "description": { "type": "string", "minLength": 1, "maxLength": 600 },
         "userEmail": { "type": "string", "maxLength": 160 },
         "userRole": { "type": "string", "maxLength": 60 },
@@ -212,6 +277,7 @@
         "attendanceGreenThreshold": { "type": "number" },
         "attendanceAmberThreshold": { "type": "number" },
         "attendanceEditWindowDays": { "type": "number" },
+        "recycleBinRetentionDays": { "type": "number" },
         "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -293,7 +359,20 @@
         "updatedBy": { "type": "string", "minLength": 1, "maxLength": 160 },
         "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "format": "date-time" },
+        "deletedBy": { "type": "string", "maxLength": 128 },
+        "deletedByName": { "type": "string", "maxLength": 120 },
+        "deletedByEmail": { "type": "string", "maxLength": 160 },
+        "deletedByRole": { "type": "string", "maxLength": 60 },
+        "deleteReason": { "type": "string", "maxLength": 500 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "originalCollection": { "type": "string", "maxLength": 80 },
+        "deleteBatchId": { "type": "string", "maxLength": 128 },
+        "restoredAt": { "type": "string", "format": "date-time" },
+        "restoredBy": { "type": "string", "maxLength": 128 },
+        "restoredByName": { "type": "string", "maxLength": 120 }
       },
       "required": ["id", "studentId", "batchId", "courseId", "month", "totalClasses", "attendedClasses", "absentClasses", "leaves", "attendancePercentage", "updatedBy", "updatedByUid", "createdAt", "updatedAt"]
     },
@@ -316,7 +395,20 @@
         "notes": { "type": "string", "maxLength": 500 },
         "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "format": "date-time" },
+        "deletedBy": { "type": "string", "maxLength": 128 },
+        "deletedByName": { "type": "string", "maxLength": 120 },
+        "deletedByEmail": { "type": "string", "maxLength": 160 },
+        "deletedByRole": { "type": "string", "maxLength": 60 },
+        "deleteReason": { "type": "string", "maxLength": 500 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "originalCollection": { "type": "string", "maxLength": 80 },
+        "deleteBatchId": { "type": "string", "maxLength": 128 },
+        "restoredAt": { "type": "string", "format": "date-time" },
+        "restoredBy": { "type": "string", "maxLength": 128 },
+        "restoredByName": { "type": "string", "maxLength": 120 }
       },
       "required": ["id", "name", "email", "phone", "specialization", "status", "salaryType", "baseSalary", "ratePerLecture", "joiningDate", "createdByUid", "createdAt", "updatedAt"]
     },
@@ -336,7 +428,20 @@
         "status": { "type": "string", "enum": ["Active", "Completed"] },
         "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "format": "date-time" },
+        "deletedBy": { "type": "string", "maxLength": 128 },
+        "deletedByName": { "type": "string", "maxLength": 120 },
+        "deletedByEmail": { "type": "string", "maxLength": 160 },
+        "deletedByRole": { "type": "string", "maxLength": 60 },
+        "deleteReason": { "type": "string", "maxLength": 500 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "originalCollection": { "type": "string", "maxLength": 80 },
+        "deleteBatchId": { "type": "string", "maxLength": 128 },
+        "restoredAt": { "type": "string", "format": "date-time" },
+        "restoredBy": { "type": "string", "maxLength": 128 },
+        "restoredByName": { "type": "string", "maxLength": 120 }
       },
       "required": ["id", "facultyId", "batchId", "courseId", "subjectRole", "startDate", "status", "createdByUid", "createdAt", "updatedAt"]
     },
@@ -401,7 +506,20 @@
         "approvedByUid": { "type": "string", "maxLength": 128 },
         "approvedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "format": "date-time" },
+        "deletedBy": { "type": "string", "maxLength": 128 },
+        "deletedByName": { "type": "string", "maxLength": 120 },
+        "deletedByEmail": { "type": "string", "maxLength": 160 },
+        "deletedByRole": { "type": "string", "maxLength": 60 },
+        "deleteReason": { "type": "string", "maxLength": 500 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "originalCollection": { "type": "string", "maxLength": 80 },
+        "deleteBatchId": { "type": "string", "maxLength": 128 },
+        "restoredAt": { "type": "string", "format": "date-time" },
+        "restoredBy": { "type": "string", "maxLength": 128 },
+        "restoredByName": { "type": "string", "maxLength": 120 }
       },
       "required": ["id", "uid", "name", "email", "phone", "qualification", "skills", "experienceYears", "approvalStatus", "active", "assignedBatchIds", "createdAt", "updatedAt"]
     },
@@ -420,7 +538,20 @@
         "acceptedByUid": { "type": "string", "maxLength": 128 },
         "acceptedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "format": "date-time" },
+        "deletedBy": { "type": "string", "maxLength": 128 },
+        "deletedByName": { "type": "string", "maxLength": 120 },
+        "deletedByEmail": { "type": "string", "maxLength": 160 },
+        "deletedByRole": { "type": "string", "maxLength": 60 },
+        "deleteReason": { "type": "string", "maxLength": 500 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "originalCollection": { "type": "string", "maxLength": 80 },
+        "deleteBatchId": { "type": "string", "maxLength": 128 },
+        "restoredAt": { "type": "string", "format": "date-time" },
+        "restoredBy": { "type": "string", "maxLength": 128 },
+        "restoredByName": { "type": "string", "maxLength": 120 }
       },
       "required": ["id", "email", "name", "inviteToken", "invitedByUid", "status", "createdAt", "updatedAt"]
     },
@@ -442,7 +573,20 @@
         "status": { "type": "string", "enum": ["Active", "Completed"] },
         "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "format": "date-time" },
+        "deletedBy": { "type": "string", "maxLength": 128 },
+        "deletedByName": { "type": "string", "maxLength": 120 },
+        "deletedByEmail": { "type": "string", "maxLength": 160 },
+        "deletedByRole": { "type": "string", "maxLength": 60 },
+        "deleteReason": { "type": "string", "maxLength": 500 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "originalCollection": { "type": "string", "maxLength": 80 },
+        "deleteBatchId": { "type": "string", "maxLength": 128 },
+        "restoredAt": { "type": "string", "format": "date-time" },
+        "restoredBy": { "type": "string", "maxLength": 128 },
+        "restoredByName": { "type": "string", "maxLength": 120 }
       },
       "required": ["id", "teacherId", "batchId", "courseId", "subjectRole", "startDate", "status", "createdByUid", "createdAt", "updatedAt"]
     },
@@ -460,7 +604,20 @@
         "batchId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "status": { "type": "string", "enum": ["Active", "Completed", "Dropped", "DropOut", "Hold"] },
         "registrationDate": { "type": "string", "maxLength": 40 },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "format": "date-time" },
+        "deletedBy": { "type": "string", "maxLength": 128 },
+        "deletedByName": { "type": "string", "maxLength": 120 },
+        "deletedByEmail": { "type": "string", "maxLength": 160 },
+        "deletedByRole": { "type": "string", "maxLength": 60 },
+        "deleteReason": { "type": "string", "maxLength": 500 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "originalCollection": { "type": "string", "maxLength": 80 },
+        "deleteBatchId": { "type": "string", "maxLength": 128 },
+        "restoredAt": { "type": "string", "format": "date-time" },
+        "restoredBy": { "type": "string", "maxLength": 128 },
+        "restoredByName": { "type": "string", "maxLength": 120 }
       },
       "required": ["id", "name", "email", "phone", "courseId", "batchId", "status", "registrationDate", "updatedAt"]
     },
@@ -476,7 +633,20 @@
         "syllabus": { "type": "array" },
         "active": { "type": "boolean" },
         "status": { "type": "string", "enum": ["Active", "Inactive"] },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "format": "date-time" },
+        "deletedBy": { "type": "string", "maxLength": 128 },
+        "deletedByName": { "type": "string", "maxLength": 120 },
+        "deletedByEmail": { "type": "string", "maxLength": 160 },
+        "deletedByRole": { "type": "string", "maxLength": 60 },
+        "deleteReason": { "type": "string", "maxLength": 500 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "originalCollection": { "type": "string", "maxLength": 80 },
+        "deleteBatchId": { "type": "string", "maxLength": 128 },
+        "restoredAt": { "type": "string", "format": "date-time" },
+        "restoredBy": { "type": "string", "maxLength": 128 },
+        "restoredByName": { "type": "string", "maxLength": 120 }
       },
       "required": ["id", "name", "code", "duration", "syllabus", "active", "status", "updatedAt"]
     },
@@ -567,6 +737,39 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "assessmentId", "batchId", "courseId", "studentId", "marksObtained", "maxMarks", "percentage", "gradedByUid", "createdAt", "updatedAt"]
+    },
+    "RecycleBinDocument": {
+      "title": "RecycleBinDocument",
+      "description": "Soft-deleted document metadata reference preserving underlying Firebase Storage files until retention purge.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "entityType": { "type": "string", "enum": ["student", "teacher"] },
+        "entityId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "entityName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "documentKind": { "type": "string", "enum": ["photo", "idProof", "admissionForm", "resume", "teacherPhoto"] },
+        "documentLabel": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "fileUrl": { "type": "string", "maxLength": 1000 },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "studentField": { "type": "string", "enum": ["documentPhotoStatus", "documentIdProofStatus", "documentAdmissionFormStatus"] },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "format": "date-time" },
+        "deletedBy": { "type": "string", "maxLength": 128 },
+        "deletedByName": { "type": "string", "maxLength": 120 },
+        "deletedByEmail": { "type": "string", "maxLength": 160 },
+        "deletedByRole": { "type": "string", "maxLength": 60 },
+        "deleteReason": { "type": "string", "maxLength": 500 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "originalCollection": { "type": "string", "maxLength": 80 },
+        "deleteBatchId": { "type": "string", "maxLength": 128 },
+        "restoredAt": { "type": "string", "format": "date-time" },
+        "restoredBy": { "type": "string", "maxLength": 128 },
+        "restoredByName": { "type": "string", "maxLength": 120 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "entityType", "entityId", "entityName", "documentKind", "documentLabel", "isDeleted", "deletedAt", "deletedBy", "expiresAt", "originalCollection", "deleteBatchId", "createdByUid", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -673,6 +876,10 @@
     "/meta/{metaId}": {
       "schema": { "$ref": "#/entities/WorkspaceMeta" },
       "description": "Workspace seed sentinel document (/meta/seed)."
+    },
+    "/recycleBinDocuments/{docId}": {
+      "schema": { "$ref": "#/entities/RecycleBinDocument" },
+      "description": "Soft-deleted document metadata references awaiting recovery or retention expiry."
     }
   }
 }

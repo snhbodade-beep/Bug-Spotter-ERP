@@ -74,8 +74,17 @@ interface StudentModuleProps {
   settings?: InstituteSettings | null;
   onAddStudent: (payload: any) => void;
   onUpdateStudent: (id: string, payload: any) => Promise<void> | void;
-  onDeleteStudent: (id: string) => Promise<void> | void;
-  onBulkDeleteStudents?: (ids: string[]) => Promise<number>;
+  onDeleteStudent: (id: string, reason?: string) => Promise<void> | void;
+  onBulkDeleteStudents?: (ids: string[], reason?: string) => Promise<number>;
+  onDeleteDocumentRef?: (payload: {
+    entityType: "student";
+    entityId: string;
+    entityName: string;
+    documentKind: "photo" | "idProof" | "admissionForm";
+    documentLabel: string;
+    studentField: "documentPhotoStatus" | "documentIdProofStatus" | "documentAdmissionFormStatus";
+    reason?: string;
+  }) => Promise<void>;
   onSaveAttendanceSummary?: (payload: any) => Promise<void>;
   onBulkSaveAttendance?: (month: string, batchName: string, entries: any[]) => Promise<number>;
   onNotify?: (message: string) => void;
@@ -113,6 +122,7 @@ export default function StudentModule({
   onUpdateStudent,
   onDeleteStudent,
   onBulkDeleteStudents,
+  onDeleteDocumentRef,
   onSaveAttendanceSummary,
   onBulkSaveAttendance,
   onNotify,
@@ -153,8 +163,10 @@ export default function StudentModule({
   // Delete confirmation modal state (used for both single & bulk delete)
   const [deleteDialogIds, setDeleteDialogIds] = useState<string[] | null>(null);
   const [deleteConfirmTyped, setDeleteConfirmTyped] = useState("");
+  const [deleteReason, setDeleteReason] = useState("");
   const [acknowledgeDuesWarning, setAcknowledgeDuesWarning] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [docDeletingField, setDocDeletingField] = useState<string | null>(null);
 
   // Edit Student modal state
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
@@ -660,6 +672,7 @@ export default function StudentModule({
   const openDeleteDialog = (ids: string[]) => {
     setDeleteDialogIds(ids);
     setDeleteConfirmTyped("");
+    setDeleteReason("");
     setAcknowledgeDuesWarning(false);
   };
 
@@ -694,31 +707,44 @@ export default function StudentModule({
     return entries;
   }, [deleteTargets, payments]);
 
+  const hasPendingDues = useMemo(
+    () => deleteWarnings.some((w) => w.duePaise > 0),
+    [deleteWarnings]
+  );
+  const isAdminOrSuper = isAdminOrSuperRole(currentUser?.role);
+
   const handleConfirmDeleteDialog = async () => {
     if (!deleteDialogIds || deleteTargets.length === 0 || isDeleting) return;
+    if (hasPendingDues && !isAdminOrSuper) return;
+    const trimmedReason = deleteReason.trim();
+    if (hasPendingDues && isAdminOrSuper && !trimmedReason) return;
+
     setIsDeleting(true);
     try {
-      if (deleteTargets.length === 1 && !onBulkDeleteStudents) {
-        await onDeleteStudent(deleteTargets[0].id);
+      const reasonArg = trimmedReason || undefined;
+      if (deleteTargets.length === 1) {
+        await onDeleteStudent(deleteTargets[0].id, reasonArg);
         setSelectedStudentIds((prev) => prev.filter((id) => id !== deleteTargets[0].id));
-        notifyUser(`Deleted student '${deleteTargets[0].name}' (${getStudentDisplayRegId(deleteTargets[0])}).`);
-      } else if (deleteTargets.length === 1 && onBulkDeleteStudents) {
-        await onDeleteStudent(deleteTargets[0].id);
-        setSelectedStudentIds((prev) => prev.filter((id) => id !== deleteTargets[0].id));
-        notifyUser(`Deleted student '${deleteTargets[0].name}' (${getStudentDisplayRegId(deleteTargets[0])}).`);
+        notifyUser(
+          `Moved student '${deleteTargets[0].name}' (${getStudentDisplayRegId(deleteTargets[0])}) to Recycle Bin.`
+        );
       } else if (onBulkDeleteStudents) {
-        const count = await onBulkDeleteStudents(deleteTargets.map((s) => s.id));
+        const count = await onBulkDeleteStudents(
+          deleteTargets.map((s) => s.id),
+          reasonArg
+        );
         setSelectedStudentIds([]);
-        notifyUser(`Deleted ${count} student record(s) successfully.`);
+        notifyUser(`Moved ${count} student record(s) to Recycle Bin.`);
       } else {
         for (const st of deleteTargets) {
-          await onDeleteStudent(st.id);
+          await onDeleteStudent(st.id, reasonArg);
         }
         setSelectedStudentIds([]);
-        notifyUser(`Deleted ${deleteTargets.length} student record(s) successfully.`);
+        notifyUser(`Moved ${deleteTargets.length} student record(s) to Recycle Bin.`);
       }
       setDeleteDialogIds(null);
       setDeleteConfirmTyped("");
+      setDeleteReason("");
       setAcknowledgeDuesWarning(false);
     } finally {
       setIsDeleting(false);
@@ -2339,83 +2365,182 @@ export default function StudentModule({
                       <div className="flex flex-col gap-1.5">
                         <div className="flex justify-between items-center bg-erp-card px-2.5 py-1.5 rounded-[8px] border border-erp-border text-[11px]">
                           <span className="font-medium text-erp-ink">Photo Checklist:</span>
-                          <button
-                            type="button"
-                            disabled={!canWrite}
-                            onClick={() => {
-                              if (!canWrite) return;
-                              const currentVal = selectedStudentForDetails.documentPhotoStatus || "Pending";
-                              const newVal = currentVal === "Uploaded" ? "Pending" : "Uploaded";
-                              onUpdateStudent(selectedStudentForDetails.id, { documentPhotoStatus: newVal });
-                              setSelectedStudentForDetails({
-                                ...selectedStudentForDetails,
-                                documentPhotoStatus: newVal
-                              });
-                            }}
-                            className={`px-2.5 py-0.5 rounded text-[10px] font-bold transition-all disabled:opacity-60 ${
-                              selectedStudentForDetails.documentPhotoStatus === "Uploaded"
-                                ? "bg-[var(--erp-success-soft)] text-[var(--erp-success-ink)]"
-                                : "bg-[var(--erp-warning-soft)] text-[var(--erp-warning-ink)]"
-                            }`}
-                          >
-                            {selectedStudentForDetails.documentPhotoStatus === "Uploaded"
-                              ? "✓ Submitted"
-                              : "⏳ Pending"}
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={!canWrite}
+                              onClick={() => {
+                                if (!canWrite) return;
+                                const currentVal = selectedStudentForDetails.documentPhotoStatus || "Pending";
+                                const newVal = currentVal === "Uploaded" ? "Pending" : "Uploaded";
+                                onUpdateStudent(selectedStudentForDetails.id, { documentPhotoStatus: newVal });
+                                setSelectedStudentForDetails({
+                                  ...selectedStudentForDetails,
+                                  documentPhotoStatus: newVal
+                                });
+                              }}
+                              className={`px-2.5 py-0.5 rounded text-[10px] font-bold transition-all disabled:opacity-60 ${
+                                selectedStudentForDetails.documentPhotoStatus === "Uploaded"
+                                  ? "bg-[var(--erp-success-soft)] text-[var(--erp-success-ink)]"
+                                  : "bg-[var(--erp-warning-soft)] text-[var(--erp-warning-ink)]"
+                              }`}
+                            >
+                              {selectedStudentForDetails.documentPhotoStatus === "Uploaded"
+                                ? "✓ Submitted"
+                                : "⏳ Pending"}
+                            </button>
+                            {selectedStudentForDetails.documentPhotoStatus === "Uploaded" &&
+                              onDeleteDocumentRef &&
+                              (currentUser ? canDeleteRecord(currentUser, selectedStudentForDetails) : canDelete) && (
+                                <button
+                                  type="button"
+                                  disabled={docDeletingField === "documentPhotoStatus"}
+                                  title="Move photo document reference to Recycle Bin"
+                                  onClick={async () => {
+                                    setDocDeletingField("documentPhotoStatus");
+                                    try {
+                                      await onDeleteDocumentRef({
+                                        entityType: "student",
+                                        entityId: selectedStudentForDetails.id,
+                                        entityName: selectedStudentForDetails.name,
+                                        documentKind: "photo",
+                                        documentLabel: "Student Photo",
+                                        studentField: "documentPhotoStatus"
+                                      });
+                                      setSelectedStudentForDetails({
+                                        ...selectedStudentForDetails,
+                                        documentPhotoStatus: "Pending"
+                                      });
+                                    } finally {
+                                      setDocDeletingField(null);
+                                    }
+                                  }}
+                                  className="p-1 text-erp-muted hover:text-[var(--erp-danger)] hover:bg-[var(--erp-danger-soft)] rounded transition-colors disabled:opacity-50"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              )}
+                          </div>
                         </div>
 
                         <div className="flex justify-between items-center bg-erp-card px-2.5 py-1.5 rounded-[8px] border border-erp-border text-[11px]">
                           <span className="font-medium text-erp-ink">National ID Proof:</span>
-                          <button
-                            type="button"
-                            disabled={!canWrite}
-                            onClick={() => {
-                              if (!canWrite) return;
-                              const currentVal = selectedStudentForDetails.documentIdProofStatus || "Pending";
-                              const newVal = currentVal === "Uploaded" ? "Pending" : "Uploaded";
-                              onUpdateStudent(selectedStudentForDetails.id, { documentIdProofStatus: newVal });
-                              setSelectedStudentForDetails({
-                                ...selectedStudentForDetails,
-                                documentIdProofStatus: newVal
-                              });
-                            }}
-                            className={`px-2.5 py-0.5 rounded text-[10px] font-bold transition-all disabled:opacity-60 ${
-                              selectedStudentForDetails.documentIdProofStatus === "Uploaded"
-                                ? "bg-[var(--erp-success-soft)] text-[var(--erp-success-ink)]"
-                                : "bg-[var(--erp-warning-soft)] text-[var(--erp-warning-ink)]"
-                            }`}
-                          >
-                            {selectedStudentForDetails.documentIdProofStatus === "Uploaded"
-                              ? "✓ Submitted"
-                              : "⏳ Pending"}
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={!canWrite}
+                              onClick={() => {
+                                if (!canWrite) return;
+                                const currentVal = selectedStudentForDetails.documentIdProofStatus || "Pending";
+                                const newVal = currentVal === "Uploaded" ? "Pending" : "Uploaded";
+                                onUpdateStudent(selectedStudentForDetails.id, { documentIdProofStatus: newVal });
+                                setSelectedStudentForDetails({
+                                  ...selectedStudentForDetails,
+                                  documentIdProofStatus: newVal
+                                });
+                              }}
+                              className={`px-2.5 py-0.5 rounded text-[10px] font-bold transition-all disabled:opacity-60 ${
+                                selectedStudentForDetails.documentIdProofStatus === "Uploaded"
+                                  ? "bg-[var(--erp-success-soft)] text-[var(--erp-success-ink)]"
+                                  : "bg-[var(--erp-warning-soft)] text-[var(--erp-warning-ink)]"
+                              }`}
+                            >
+                              {selectedStudentForDetails.documentIdProofStatus === "Uploaded"
+                                ? "✓ Submitted"
+                                : "⏳ Pending"}
+                            </button>
+                            {selectedStudentForDetails.documentIdProofStatus === "Uploaded" &&
+                              onDeleteDocumentRef &&
+                              (currentUser ? canDeleteRecord(currentUser, selectedStudentForDetails) : canDelete) && (
+                                <button
+                                  type="button"
+                                  disabled={docDeletingField === "documentIdProofStatus"}
+                                  title="Move ID proof document reference to Recycle Bin"
+                                  onClick={async () => {
+                                    setDocDeletingField("documentIdProofStatus");
+                                    try {
+                                      await onDeleteDocumentRef({
+                                        entityType: "student",
+                                        entityId: selectedStudentForDetails.id,
+                                        entityName: selectedStudentForDetails.name,
+                                        documentKind: "idProof",
+                                        documentLabel: "National ID Proof",
+                                        studentField: "documentIdProofStatus"
+                                      });
+                                      setSelectedStudentForDetails({
+                                        ...selectedStudentForDetails,
+                                        documentIdProofStatus: "Pending"
+                                      });
+                                    } finally {
+                                      setDocDeletingField(null);
+                                    }
+                                  }}
+                                  className="p-1 text-erp-muted hover:text-[var(--erp-danger)] hover:bg-[var(--erp-danger-soft)] rounded transition-colors disabled:opacity-50"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              )}
+                          </div>
                         </div>
 
                         <div className="flex justify-between items-center bg-erp-card px-2.5 py-1.5 rounded-[8px] border border-erp-border text-[11px]">
                           <span className="font-medium text-erp-ink">Intake Signed Form:</span>
-                          <button
-                            type="button"
-                            disabled={!canWrite}
-                            onClick={() => {
-                              if (!canWrite) return;
-                              const currentVal = selectedStudentForDetails.documentAdmissionFormStatus || "Pending";
-                              const newVal = currentVal === "Uploaded" ? "Pending" : "Uploaded";
-                              onUpdateStudent(selectedStudentForDetails.id, { documentAdmissionFormStatus: newVal });
-                              setSelectedStudentForDetails({
-                                ...selectedStudentForDetails,
-                                documentAdmissionFormStatus: newVal
-                              });
-                            }}
-                            className={`px-2.5 py-0.5 rounded text-[10px] font-bold transition-all disabled:opacity-60 ${
-                              selectedStudentForDetails.documentAdmissionFormStatus === "Uploaded"
-                                ? "bg-[var(--erp-success-soft)] text-[var(--erp-success-ink)]"
-                                : "bg-[var(--erp-warning-soft)] text-[var(--erp-warning-ink)]"
-                            }`}
-                          >
-                            {selectedStudentForDetails.documentAdmissionFormStatus === "Uploaded"
-                              ? "✓ Submitted"
-                              : "⏳ Pending"}
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={!canWrite}
+                              onClick={() => {
+                                if (!canWrite) return;
+                                const currentVal = selectedStudentForDetails.documentAdmissionFormStatus || "Pending";
+                                const newVal = currentVal === "Uploaded" ? "Pending" : "Uploaded";
+                                onUpdateStudent(selectedStudentForDetails.id, { documentAdmissionFormStatus: newVal });
+                                setSelectedStudentForDetails({
+                                  ...selectedStudentForDetails,
+                                  documentAdmissionFormStatus: newVal
+                                });
+                              }}
+                              className={`px-2.5 py-0.5 rounded text-[10px] font-bold transition-all disabled:opacity-60 ${
+                                selectedStudentForDetails.documentAdmissionFormStatus === "Uploaded"
+                                  ? "bg-[var(--erp-success-soft)] text-[var(--erp-success-ink)]"
+                                  : "bg-[var(--erp-warning-soft)] text-[var(--erp-warning-ink)]"
+                              }`}
+                            >
+                              {selectedStudentForDetails.documentAdmissionFormStatus === "Uploaded"
+                                ? "✓ Submitted"
+                                : "⏳ Pending"}
+                            </button>
+                            {selectedStudentForDetails.documentAdmissionFormStatus === "Uploaded" &&
+                              onDeleteDocumentRef &&
+                              (currentUser ? canDeleteRecord(currentUser, selectedStudentForDetails) : canDelete) && (
+                                <button
+                                  type="button"
+                                  disabled={docDeletingField === "documentAdmissionFormStatus"}
+                                  title="Move admission form document reference to Recycle Bin"
+                                  onClick={async () => {
+                                    setDocDeletingField("documentAdmissionFormStatus");
+                                    try {
+                                      await onDeleteDocumentRef({
+                                        entityType: "student",
+                                        entityId: selectedStudentForDetails.id,
+                                        entityName: selectedStudentForDetails.name,
+                                        documentKind: "admissionForm",
+                                        documentLabel: "Intake Signed Form",
+                                        studentField: "documentAdmissionFormStatus"
+                                      });
+                                      setSelectedStudentForDetails({
+                                        ...selectedStudentForDetails,
+                                        documentAdmissionFormStatus: "Pending"
+                                      });
+                                    } finally {
+                                      setDocDeletingField(null);
+                                    }
+                                  }}
+                                  className="p-1 text-erp-muted hover:text-[var(--erp-danger)] hover:bg-[var(--erp-danger-soft)] rounded transition-colors disabled:opacity-50"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              )}
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -2798,7 +2923,7 @@ export default function StudentModule({
         </div>
       )}
 
-      {/* MODAL: SINGLE / BULK DELETE CONFIRMATION WITH DUES & PAYMENTS CHECK */}
+      {/* MODAL: SINGLE / BULK SOFT DELETE CONFIRMATION WITH DUES & REASON CHECK */}
       {deleteDialogIds && deleteTargets.length > 0 && (
         <div
           className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4 z-50"
@@ -2814,13 +2939,13 @@ export default function StudentModule({
               <div className="space-y-1">
                 <h3 id="delete-students-modal-title" className="text-base font-bold text-erp-ink">
                   {deleteTargets.length === 1
-                    ? "Delete Student Record?"
-                    : `Delete ${deleteTargets.length} Student Records?`}
+                    ? "Move Student Record to Recycle Bin?"
+                    : `Move ${deleteTargets.length} Student Records to Recycle Bin?`}
                 </h3>
                 <p className="text-xs text-erp-muted leading-relaxed">
                   {deleteTargets.length === 1
-                    ? `You are about to permanently delete '${deleteTargets[0].name}' (${getStudentDisplayRegId(deleteTargets[0])}).`
-                    : `You are about to permanently delete ${deleteTargets.length} selected student records from Firestore.`}
+                    ? `'${deleteTargets[0].name}' (${getStudentDisplayRegId(deleteTargets[0])}) will be soft-deleted and recoverable from the Recycle Bin. Recorded fee payments and uploaded files remain preserved.`
+                    : `${deleteTargets.length} selected student records will be soft-deleted and recoverable from the Recycle Bin. Recorded fee payments and uploaded files remain preserved.`}
                 </p>
               </div>
             </div>
@@ -2851,25 +2976,55 @@ export default function StudentModule({
                     </div>
                   ))}
                 </div>
-                <label className="flex items-start gap-2 font-semibold cursor-pointer pt-1">
-                  <input
-                    type="checkbox"
-                    checked={acknowledgeDuesWarning}
-                    onChange={(e) => setAcknowledgeDuesWarning(e.target.checked)}
-                    className="mt-0.5 rounded border-erp-border accent-[var(--erp-danger)]"
-                  />
-                  <span>
-                    I have reviewed these dues/payments and confirm deleting the selected student record(s).
-                  </span>
-                </label>
+                {hasPendingDues && !isAdminOrSuper ? (
+                  <div className="bg-erp-card/90 border border-[var(--erp-danger-border)] rounded-[8px] px-3 py-2 text-[11px] font-bold">
+                    Deletion blocked: Student(s) have pending fee dues. Only Admin or Super Admin can override with a mandatory reason.
+                  </div>
+                ) : (
+                  <label className="flex items-start gap-2 font-semibold cursor-pointer pt-1">
+                    <input
+                      type="checkbox"
+                      checked={acknowledgeDuesWarning}
+                      onChange={(e) => setAcknowledgeDuesWarning(e.target.checked)}
+                      className="mt-0.5 rounded border-erp-border accent-[var(--erp-danger)]"
+                    />
+                    <span>
+                      {hasPendingDues
+                        ? "Admin override: I have reviewed these pending dues and confirm moving the selected record(s) to Recycle Bin."
+                        : "I have reviewed these payment records and confirm moving the selected student record(s) to Recycle Bin."}
+                    </span>
+                  </label>
+                )}
               </div>
             )}
 
-            {deleteTargets.length > 5 && (
+            {(!hasPendingDues || isAdminOrSuper) && (
+              <div className="space-y-1.5 text-xs">
+                <label className="font-semibold text-erp-ink block">
+                  {hasPendingDues
+                    ? "Reason for Override Deletion *"
+                    : "Reason for Deletion (Optional)"}
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={500}
+                  value={deleteReason}
+                  onChange={(e) => setDeleteReason(e.target.value)}
+                  placeholder={
+                    hasPendingDues
+                      ? "Required: explain why student(s) with pending fee dues are being deleted..."
+                      : "Optional note stored in Recycle Bin and Audit Log..."
+                  }
+                  className="erp-input w-full px-3 py-2 text-xs"
+                />
+              </div>
+            )}
+
+            {deleteTargets.length > 5 && (!hasPendingDues || isAdminOrSuper) && (
               <div className="erp-subcard p-3.5 space-y-2 text-xs">
                 <label className="font-semibold text-erp-ink block">
                   Safety check: Type <code className="font-mono text-[var(--erp-danger-ink)] font-bold">DELETE</code> to
-                  confirm deleting {deleteTargets.length} records
+                  confirm moving {deleteTargets.length} records to Recycle Bin
                 </label>
                 <input
                   type="text"
@@ -2888,6 +3043,7 @@ export default function StudentModule({
                 onClick={() => {
                   setDeleteDialogIds(null);
                   setDeleteConfirmTyped("");
+                  setDeleteReason("");
                   setAcknowledgeDuesWarning(false);
                 }}
                 className="erp-btn-secondary px-4 py-2 text-xs font-semibold"
@@ -2898,6 +3054,8 @@ export default function StudentModule({
                 type="button"
                 disabled={
                   isDeleting ||
+                  (hasPendingDues && !isAdminOrSuper) ||
+                  (hasPendingDues && isAdminOrSuper && !deleteReason.trim()) ||
                   (deleteTargets.length > 5 && deleteConfirmTyped.trim() !== "DELETE") ||
                   (deleteWarnings.length > 0 && !acknowledgeDuesWarning)
                 }
@@ -2907,10 +3065,10 @@ export default function StudentModule({
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>
                   {isDeleting
-                    ? "Deleting..."
+                    ? "Moving..."
                     : deleteTargets.length === 1
-                    ? "Confirm Delete"
-                    : `Confirm Delete (${deleteTargets.length})`}
+                    ? "Move to Recycle Bin"
+                    : `Move to Recycle Bin (${deleteTargets.length})`}
                 </span>
               </button>
             </div>

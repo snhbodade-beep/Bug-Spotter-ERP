@@ -8,19 +8,21 @@ import {
   Tag,
   CreditCard,
   DollarSign,
-  Download
+  Download,
+  AlertTriangle
 } from "lucide-react";
 import { Expense, ExportFilters, ExportScope, User } from "../types";
 import { addPaise, formatINRFromPaise, toPaise } from "../utils/money";
 import { clearFormDraft, loadFormDraft, saveFormDraft } from "../utils/authSecurity";
 import { canDeleteRecord, canEditRecord } from "../utils/rbac";
+import { FINANCIAL_DELETE_BLOCK_MESSAGE } from "../utils/softDelete";
 
 interface ExpenseModuleProps {
   currentUser?: User | null;
   expenses: Expense[];
   onAddExpense: (payload: any) => void;
   onUpdateExpense: (id: string, payload: any) => void;
-  onDeleteExpense: (id: string) => void;
+  onDeleteExpense: (id: string) => Promise<void> | void;
   canWrite?: boolean;
   draftUserEmail?: string | null;
   onOpenExport?: (opts: {
@@ -61,6 +63,7 @@ export default function ExpenseModule({
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState("all");
   const [formError, setFormError] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [ledgerDeleteNotice, setLedgerDeleteNotice] = useState("");
 
   // Form states
   const [category, setCategory] = useState<Expense["category"]>("Rent");
@@ -503,6 +506,25 @@ export default function ExpenseModule({
         </form>
       )}
 
+      {ledgerDeleteNotice && (
+        <div
+          role="alert"
+          className="bg-[var(--erp-warning-soft)] border border-[var(--erp-warning-border)] text-[var(--erp-warning-ink)] px-4 py-3 rounded-[12px] text-xs font-semibold flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{ledgerDeleteNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setLedgerDeleteNotice("")}
+            className="text-xs font-bold underline shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Query Filters Bar */}
       <div className="erp-subcard grid grid-cols-1 md:grid-cols-3 gap-3 p-4">
         <div className="relative">
@@ -675,9 +697,15 @@ export default function ExpenseModule({
                           <span className="inline-flex items-center gap-1.5 text-[10px] bg-[var(--erp-danger-soft)] border border-[var(--erp-danger-border)] px-2 py-0.5 rounded-md">
                             <button
                               type="button"
-                              onClick={() => {
-                                onDeleteExpense(exp.id);
+                              onClick={async () => {
                                 setConfirmDeleteId(null);
+                                try {
+                                  await onDeleteExpense(exp.id);
+                                } catch (err: any) {
+                                  setLedgerDeleteNotice(
+                                    err?.message || FINANCIAL_DELETE_BLOCK_MESSAGE
+                                  );
+                                }
                               }}
                               className="text-[var(--erp-danger-ink)] font-bold underline"
                             >
@@ -693,9 +721,13 @@ export default function ExpenseModule({
                           </span>
                         ) : (
                           <button
-                            onClick={() => setConfirmDeleteId(exp.id)}
+                            type="button"
+                            onClick={() => {
+                              setLedgerDeleteNotice(FINANCIAL_DELETE_BLOCK_MESSAGE);
+                              setConfirmDeleteId(exp.id);
+                            }}
                             className="p-1.5 text-erp-muted hover:text-[var(--erp-danger)] hover:bg-[var(--erp-danger-soft)] rounded-[8px] transition-all inline-flex"
-                            title="Purge voucher"
+                            title="Financial records cannot be deleted — use cancel/refund"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>

@@ -20,7 +20,7 @@ async function assertCallerRole(uid: string, allowedRoles: string[]) {
     throw new HttpsError("permission-denied", "User profile not found.");
   }
   const data = snap.data() || {};
-  if (data.status !== "active" || !allowedRoles.includes(String(data.role))) {
+  if (data.isDeleted === true || data.status !== "active" || !allowedRoles.includes(String(data.role))) {
     throw new HttpsError("permission-denied", "Insufficient privileges for this operation.");
   }
   return data;
@@ -35,14 +35,20 @@ async function syncClaimsForUid(uid: string) {
   }
   const userData = userSnap.data() || {};
   const role = String(userData.role || "CONTRIBUTOR");
-  const status = String(userData.status || "active");
+  const isUserDeleted = userData.isDeleted === true;
+  let isTeacherDeleted = false;
+  let status = isUserDeleted ? "disabled" : String(userData.status || "active");
 
   let assignedBatchIds: string[] = [];
-  if (role === "TEACHER") {
+  if (role === "TEACHER" && !isUserDeleted) {
     const teacherSnap = await db.doc(`teachers/${uid}`).get();
     if (teacherSnap.exists) {
       const tData = teacherSnap.data() || {};
-      if (Array.isArray(tData.assignedBatchIds)) {
+      if (tData.isDeleted === true) {
+        isTeacherDeleted = true;
+        status = "disabled";
+        assignedBatchIds = [];
+      } else if (Array.isArray(tData.assignedBatchIds)) {
         assignedBatchIds = tData.assignedBatchIds.slice(0, 30).map((b: unknown) => String(b));
       }
     }
@@ -51,7 +57,8 @@ async function syncClaimsForUid(uid: string) {
   await auth.setCustomUserClaims(uid, {
     role,
     status,
-    teacherId: role === "TEACHER" ? uid : null,
+    isDeleted: isUserDeleted || isTeacherDeleted,
+    teacherId: role === "TEACHER" && !isUserDeleted && !isTeacherDeleted ? uid : null,
     assignedBatchIds
   });
 }
@@ -131,6 +138,10 @@ export const approveTeacherApplication = onCall(
     }
 
     const teacherData = teacherSnap.data() || {};
+    const userData = userSnap.data() || {};
+    if (teacherData.isDeleted === true || userData.isDeleted === true) {
+      throw new HttpsError("failed-precondition", "Cannot review a soft-deleted trainer record. Restore it first.");
+    }
     const batch = db.batch();
 
     if (decision === "reject") {
@@ -297,6 +308,9 @@ export const manageTeacherAccount = onCall(
     }
     const userData = userSnap.data() || {};
     const teacherData = teacherSnap.exists ? teacherSnap.data() || {} : {};
+    if (userData.isDeleted === true || teacherData.isDeleted === true) {
+      throw new HttpsError("failed-precondition", "Cannot modify a soft-deleted trainer account. Restore it first.");
+    }
 
     if (action === "resetRole") {
       if (actor.role !== "SUPER_ADMIN") {

@@ -9,7 +9,23 @@ export type AuthProviderType = "password" | "google";
 
 export type AccountStatus = "active" | "disabled" | "pending" | "rejected";
 
-export interface User {
+export interface SoftDeleteFields {
+  isDeleted?: boolean;
+  deletedAt?: any;
+  deletedBy?: string;
+  deletedByName?: string;
+  deletedByEmail?: string;
+  deletedByRole?: UserRole | string;
+  deleteReason?: string;
+  expiresAt?: any;
+  originalCollection?: string;
+  deleteBatchId?: string;
+  restoredAt?: any;
+  restoredBy?: string;
+  restoredByName?: string;
+}
+
+export interface User extends SoftDeleteFields {
   id: string;
   uid: string;
   name: string;
@@ -41,7 +57,7 @@ export interface RolePermissions {
   auditLogs: boolean;
 }
 
-export interface Course {
+export interface Course extends SoftDeleteFields {
   id: string;
   name: string;
   code: string;
@@ -56,7 +72,7 @@ export interface Course {
   createdByUid?: string;
 }
 
-export interface Batch {
+export interface Batch extends SoftDeleteFields {
   id: string;
   name: string;
   courseId: string;
@@ -69,7 +85,7 @@ export interface Batch {
   createdByUid?: string;
 }
 
-export interface Student {
+export interface Student extends SoftDeleteFields {
   id: string;
   studentIdAuto?: string;
   name: string;
@@ -177,7 +193,8 @@ export interface AuditLog {
     | "Delete"
     | "Payment"
     | "Restore"
-    | "Export";
+    | "Export"
+    | "Purge";
   timestamp: string;
   category?:
     | "Student"
@@ -193,14 +210,15 @@ export interface AuditLog {
     | "Expense"
     | "Settings"
     | "Auth"
-    | "Export";
+    | "Export"
+    | "RecycleBin";
   description?: string;
   userEmail?: string;
   userRole?: UserRole | string;
   targetUserId?: string;
 }
 
-export interface Notification {
+export interface Notification extends SoftDeleteFields {
   id: string;
   title: string;
   message: string;
@@ -224,9 +242,10 @@ export interface InstituteSettings {
   attendanceGreenThreshold?: number;
   attendanceAmberThreshold?: number;
   attendanceEditWindowDays?: number;
+  recycleBinRetentionDays?: number;
 }
 
-export interface StudentAttendanceSummary {
+export interface StudentAttendanceSummary extends SoftDeleteFields {
   id: string; // `${studentId}_${month}`
   studentId: string;
   batchId: string;
@@ -246,7 +265,7 @@ export interface StudentAttendanceSummary {
 
 export type SalaryType = "Fixed Monthly" | "Per Lecture" | "Per Batch";
 
-export interface FacultyProfile {
+export interface FacultyProfile extends SoftDeleteFields {
   id: string;
   name: string;
   email: string;
@@ -264,7 +283,7 @@ export interface FacultyProfile {
   updatedAt?: any;
 }
 
-export interface TrainerBatchAssignment {
+export interface TrainerBatchAssignment extends SoftDeleteFields {
   id: string;
   facultyId: string;
   batchId: string;
@@ -306,7 +325,7 @@ export interface TrainerPayroll {
 
 export type TeacherApprovalStatus = "Pending" | "Approved" | "Rejected";
 
-export interface TeacherProfile {
+export interface TeacherProfile extends SoftDeleteFields {
   id: string; // Firebase Auth uid
   uid: string;
   name: string;
@@ -336,7 +355,7 @@ export interface TeacherProfile {
   updatedAt?: any;
 }
 
-export interface TeacherInvite {
+export interface TeacherInvite extends SoftDeleteFields {
   id: string;
   email: string;
   name: string;
@@ -350,7 +369,7 @@ export interface TeacherInvite {
   updatedAt?: any;
 }
 
-export interface BatchAssignment {
+export interface BatchAssignment extends SoftDeleteFields {
   id: string; // `${teacherId}_${batchId}`
   teacherId: string;
   teacherName: string;
@@ -368,7 +387,7 @@ export interface BatchAssignment {
 }
 
 /** Fee-free student projection readable ONLY by active teachers for their assigned batches */
-export interface StudentRosterItem {
+export interface StudentRosterItem extends SoftDeleteFields {
   id: string;
   studentIdAuto?: string;
   name: string;
@@ -382,7 +401,7 @@ export interface StudentRosterItem {
 }
 
 /** Fee-free course & syllabus projection readable by active teachers */
-export interface CourseSyllabusItem {
+export interface CourseSyllabusItem extends SoftDeleteFields {
   id: string;
   name: string;
   code: string;
@@ -390,6 +409,23 @@ export interface CourseSyllabusItem {
   syllabus: string[];
   active: boolean;
   status: "Active" | "Inactive";
+  updatedAt?: any;
+}
+
+export interface RecycleBinDocumentItem extends SoftDeleteFields {
+  id: string;
+  title: string;
+  documentKind: "photo" | "resume" | "id_proof" | "admission_form" | "other";
+  parentCollection: "students" | "teachers" | "facultyProfiles" | "other";
+  parentId: string;
+  parentName?: string;
+  parentField?: string;
+  previousValue?: string;
+  fileUrl?: string;
+  fileName?: string;
+  storagePath?: string;
+  fileSizeBytes?: number;
+  createdAt?: any;
   updatedAt?: any;
 }
 

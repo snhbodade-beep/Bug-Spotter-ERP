@@ -7,7 +7,9 @@ import {
   ChevronRight,
   BookOpen,
   Download,
-  Briefcase
+  Briefcase,
+  Trash2,
+  AlertTriangle
 } from "lucide-react";
 import {
   Batch,
@@ -28,7 +30,7 @@ import {
 } from "../types";
 import { formatINRFromPaise, toPaise } from "../utils/money";
 import { clearFormDraft, loadFormDraft, saveFormDraft } from "../utils/authSecurity";
-import { canEditRecord, isAdminOrSuperRole } from "../utils/rbac";
+import { canDeleteRecord, canEditRecord, isAdminOrSuperRole } from "../utils/rbac";
 import FacultyManagementPanel from "./FacultyManagementPanel";
 
 interface CourseBatchModuleProps {
@@ -43,10 +45,13 @@ interface CourseBatchModuleProps {
   batchAssignments?: BatchAssignment[];
   settings?: InstituteSettings | null;
   onAddCourse: (payload: any) => void;
+  onDeleteCourse?: (course: Course, reason?: string) => Promise<void>;
   onAddBatch: (payload: any) => void;
   onUpdateBatch: (id: string, payload: any) => void;
+  onDeleteBatch?: (batch: Batch, reason?: string) => Promise<void>;
   onCreateFaculty?: (payload: any) => Promise<void>;
   onUpdateFaculty?: (id: string, payload: any) => Promise<void>;
+  onDeleteFaculty?: (faculty: FacultyProfile, reason?: string) => Promise<void>;
   onCreateAssignment?: (payload: any) => Promise<void>;
   onUpdateAssignment?: (id: string, payload: any) => Promise<void>;
   onDeleteAssignment?: (id: string, label?: string) => Promise<void>;
@@ -86,6 +91,17 @@ interface CourseBatchModuleProps {
     teacher: TeacherProfile,
     nextRole: Exclude<UserRole, "TEACHER">
   ) => Promise<void>;
+  onDeleteTeacher?: (teacher: TeacherProfile, reason?: string) => Promise<void>;
+  onDeleteTeacherDocument?: (payload: {
+    entityType: "teacher";
+    entityId: string;
+    entityName: string;
+    documentKind: "resume" | "teacherPhoto";
+    documentLabel: string;
+    fileUrl?: string;
+    fileName?: string;
+    reason?: string;
+  }) => Promise<void>;
   viewMode?: "courses" | "batches";
   canWrite?: boolean;
   draftUserEmail?: string | null;
@@ -113,10 +129,13 @@ export default function CourseBatchModule({
   batchAssignments = [],
   settings,
   onAddCourse,
+  onDeleteCourse,
   onAddBatch,
   onUpdateBatch,
+  onDeleteBatch,
   onCreateFaculty,
   onUpdateFaculty,
+  onDeleteFaculty,
   onCreateAssignment,
   onUpdateAssignment,
   onDeleteAssignment,
@@ -130,6 +149,8 @@ export default function CourseBatchModule({
   onAssignTeacherBatches,
   onToggleTeacherActive,
   onResetTeacherRole,
+  onDeleteTeacher,
+  onDeleteTeacherDocument,
   viewMode = "courses",
   canWrite = true,
   draftUserEmail,
@@ -166,6 +187,11 @@ export default function CourseBatchModule({
   const [bMaxSeats, setBMaxSeats] = useState(30);
   const [batchFormError, setBatchFormError] = useState("");
   const [confirmCompleteBatchId, setConfirmCompleteBatchId] = useState<string | null>(null);
+  const [softDeleteTarget, setSoftDeleteTarget] = useState<
+    { kind: "course"; item: Course } | { kind: "batch"; item: Batch } | null
+  >(null);
+  const [softDeleteReason, setSoftDeleteReason] = useState("");
+  const [softDeleting, setSoftDeleting] = useState(false);
 
   const draftInitRef = useRef(false);
 
@@ -568,9 +594,25 @@ export default function CourseBatchModule({
                         CODE: {course.code}
                       </span>
                     </div>
-                    <span className="text-erp-ink font-extrabold font-mono tabular-nums text-sm">
-                      {formatINRFromPaise(course.totalFee)}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-erp-ink font-extrabold font-mono tabular-nums text-sm">
+                        {formatINRFromPaise(course.totalFee)}
+                      </span>
+                      {onDeleteCourse &&
+                        (currentUser ? canDeleteRecord(currentUser, course) : canWrite) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSoftDeleteReason("");
+                              setSoftDeleteTarget({ kind: "course", item: course });
+                            }}
+                            title={`Move ${course.name} to Recycle Bin`}
+                            className="p-1.5 text-erp-muted hover:text-[var(--erp-danger)] hover:bg-[var(--erp-danger-soft)] rounded-[8px] transition-colors"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                    </div>
                   </div>
                   <h4 className="text-base font-bold text-erp-ink pt-1.5">{course.name}</h4>
                   <div className="flex items-center gap-1.5 text-erp-muted text-xs font-medium">
@@ -888,6 +930,20 @@ export default function CourseBatchModule({
                           >
                             {batch.status}
                           </span>
+                          {onDeleteBatch &&
+                            (currentUser ? canDeleteRecord(currentUser, batch) : canWrite) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSoftDeleteReason("");
+                                  setSoftDeleteTarget({ kind: "batch", item: batch });
+                                }}
+                                title={`Move ${batch.name} to Recycle Bin`}
+                                className="p-1.5 text-erp-muted hover:text-[var(--erp-danger)] hover:bg-[var(--erp-danger-soft)] rounded-[8px] transition-colors inline-flex align-middle ml-1"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
                         </td>
                       </tr>
                     );
@@ -921,6 +977,7 @@ export default function CourseBatchModule({
           batchAssignments={batchAssignments}
           onCreateFaculty={onCreateFaculty || (async () => {})}
           onUpdateFaculty={onUpdateFaculty || (async () => {})}
+          onDeleteFaculty={onDeleteFaculty}
           onCreateAssignment={onCreateAssignment || (async () => {})}
           onUpdateAssignment={onUpdateAssignment || (async () => {})}
           onDeleteAssignment={onDeleteAssignment || (async () => {})}
@@ -939,7 +996,86 @@ export default function CourseBatchModule({
           onAssignTeacherBatches={onAssignTeacherBatches}
           onToggleTeacherActive={onToggleTeacherActive}
           onResetTeacherRole={onResetTeacherRole}
+          onDeleteTeacher={onDeleteTeacher}
+          onDeleteTeacherDocument={onDeleteTeacherDocument}
         />
+      )}
+
+      {/* MODAL: SOFT DELETE COURSE OR BATCH */}
+      {softDeleteTarget && (
+        <div
+          className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4 z-50"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="erp-card w-full max-w-md p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-[12px] bg-[var(--erp-danger-soft)] border border-[var(--erp-danger-border)] text-[var(--erp-danger)] shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h4 className="text-base font-bold text-erp-ink">
+                  Move {softDeleteTarget.kind === "course" ? "Course" : "Batch"} to Recycle Bin?
+                </h4>
+                <p className="text-xs text-erp-muted leading-relaxed">
+                  <strong>{softDeleteTarget.item.name}</strong> will be moved to the Recycle Bin and hidden from active lists and dropdowns. Existing student payment ledgers remain intact.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-1.5 text-xs">
+              <label className="font-semibold text-erp-ink block">
+                Reason for Deletion (Optional)
+              </label>
+              <textarea
+                rows={2}
+                maxLength={500}
+                value={softDeleteReason}
+                onChange={(e) => setSoftDeleteReason(e.target.value)}
+                placeholder="Optional note stored in Recycle Bin and Audit Log..."
+                className="erp-input w-full px-3 py-2 text-xs"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-erp-border">
+              <button
+                type="button"
+                disabled={softDeleting}
+                onClick={() => {
+                  setSoftDeleteTarget(null);
+                  setSoftDeleteReason("");
+                }}
+                className="erp-btn-secondary px-4 py-2 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={softDeleting}
+                onClick={async () => {
+                  if (!softDeleteTarget || softDeleting) return;
+                  setSoftDeleting(true);
+                  try {
+                    const reasonArg = softDeleteReason.trim() || undefined;
+                    if (softDeleteTarget.kind === "course" && onDeleteCourse) {
+                      await onDeleteCourse(softDeleteTarget.item, reasonArg);
+                    } else if (softDeleteTarget.kind === "batch" && onDeleteBatch) {
+                      await onDeleteBatch(softDeleteTarget.item, reasonArg);
+                    }
+                    setSoftDeleteTarget(null);
+                    setSoftDeleteReason("");
+                  } finally {
+                    setSoftDeleting(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-[10px] bg-[var(--erp-danger)] text-white text-xs font-semibold hover:opacity-90 disabled:opacity-45 inline-flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{softDeleting ? "Moving..." : "Move to Recycle Bin"}</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

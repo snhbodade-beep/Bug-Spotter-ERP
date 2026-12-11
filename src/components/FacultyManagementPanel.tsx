@@ -58,6 +58,7 @@ interface FacultyManagementPanelProps {
   batchAssignments?: BatchAssignment[];
   onCreateFaculty: (payload: any) => Promise<void>;
   onUpdateFaculty: (id: string, payload: any) => Promise<void>;
+  onDeleteFaculty?: (faculty: FacultyProfile, reason?: string) => Promise<void>;
   onCreateAssignment: (payload: any) => Promise<void>;
   onUpdateAssignment: (id: string, payload: any) => Promise<void>;
   onDeleteAssignment: (id: string, label?: string) => Promise<void>;
@@ -97,6 +98,17 @@ interface FacultyManagementPanelProps {
     teacher: TeacherProfile,
     nextRole: Exclude<UserRole, "TEACHER">
   ) => Promise<void>;
+  onDeleteTeacher?: (teacher: TeacherProfile, reason?: string) => Promise<void>;
+  onDeleteTeacherDocument?: (payload: {
+    entityType: "teacher";
+    entityId: string;
+    entityName: string;
+    documentKind: "resume" | "teacherPhoto";
+    documentLabel: string;
+    fileUrl?: string;
+    fileName?: string;
+    reason?: string;
+  }) => Promise<void>;
 }
 
 const SALARY_TYPES: SalaryType[] = ["Fixed Monthly", "Per Lecture", "Per Batch"];
@@ -115,6 +127,7 @@ export default function FacultyManagementPanel({
   batchAssignments = [],
   onCreateFaculty,
   onUpdateFaculty,
+  onDeleteFaculty,
   onCreateAssignment,
   onUpdateAssignment,
   onDeleteAssignment,
@@ -127,7 +140,9 @@ export default function FacultyManagementPanel({
   onRejectTeacher,
   onAssignTeacherBatches,
   onToggleTeacherActive,
-  onResetTeacherRole
+  onResetTeacherRole,
+  onDeleteTeacher,
+  onDeleteTeacherDocument
 }: FacultyManagementPanelProps) {
   const [innerTab, setInnerTab] = useState<"profile" | "assignments" | "payroll" | "requests">(
     "profile"
@@ -227,6 +242,14 @@ export default function FacultyManagementPanel({
   const [resetRoleTargets, setResetRoleTargets] = useState<
     Record<string, Exclude<UserRole, "TEACHER">>
   >({});
+  const [softDeleteModal, setSoftDeleteModal] = useState<{
+    title: string;
+    subtitle: string;
+    detail: string;
+    onConfirm: (reason?: string) => Promise<void>;
+  } | null>(null);
+  const [softDeleteReason, setSoftDeleteReason] = useState("");
+  const [softDeleting, setSoftDeleting] = useState(false);
 
   const showNotice = (msg: string) => {
     setBannerError("");
@@ -1105,6 +1128,25 @@ export default function FacultyManagementPanel({
                               <Edit3 className="w-3.5 h-3.5" /> Edit
                             </button>
                           )}
+                          {canEdit && onDeleteFaculty && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSoftDeleteReason("");
+                                setSoftDeleteModal({
+                                  title: "Move Faculty Profile to Recycle Bin?",
+                                  subtitle: `${fac.name} (${fac.email})`,
+                                  detail:
+                                    "The faculty profile and its active batch assignments will move to the Recycle Bin. Historical Trainer Payroll & Expense records remain untouched.",
+                                  onConfirm: (reason) => onDeleteFaculty(fac, reason)
+                                });
+                              }}
+                              title={`Move ${fac.name} to Recycle Bin`}
+                              className="erp-btn px-2 py-1 text-erp-muted hover:text-[var(--erp-danger)] hover:bg-[var(--erp-danger-soft)] inline-flex items-center gap-1 text-xs font-medium"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </td>
                       </tr>
                     );
@@ -1839,21 +1881,81 @@ export default function FacultyManagementPanel({
                       </div>
                     )}
 
-                    {(t.resumeUrl || t.resumeFileName) && (
-                      <div className="text-[11px] flex items-center gap-2 text-erp-muted">
-                        <FileText className="w-3.5 h-3.5 text-erp-primary shrink-0" />
-                        {t.resumeUrl ? (
-                          <a
-                            href={t.resumeUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-erp-primary hover:underline font-semibold inline-flex items-center gap-1"
+                    {(t.resumeUrl || t.resumeFileName || t.photoUrl) && (
+                      <div className="text-[11px] flex flex-wrap items-center gap-3 text-erp-muted">
+                        {(t.resumeUrl || t.resumeFileName) && (
+                          <span className="inline-flex items-center gap-1.5">
+                            <FileText className="w-3.5 h-3.5 text-erp-primary shrink-0" />
+                            {t.resumeUrl ? (
+                              <a
+                                href={t.resumeUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-erp-primary hover:underline font-semibold inline-flex items-center gap-1"
+                              >
+                                <span>{t.resumeFileName || "View Uploaded Resume"}</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            ) : (
+                              <span className="font-mono">{t.resumeFileName}</span>
+                            )}
+                            {canEdit && onDeleteTeacherDocument && (
+                              <button
+                                type="button"
+                                title="Move resume document reference to Recycle Bin"
+                                onClick={() => {
+                                  setSoftDeleteReason("");
+                                  setSoftDeleteModal({
+                                    title: "Move Resume Reference to Recycle Bin?",
+                                    subtitle: `${t.name} · ${t.resumeFileName || "Resume"}`,
+                                    detail:
+                                      "Removes the resume reference from the trainer profile while keeping the file intact in Firebase Storage for recovery.",
+                                    onConfirm: (reason) =>
+                                      onDeleteTeacherDocument({
+                                        entityType: "teacher",
+                                        entityId: t.uid,
+                                        entityName: t.name,
+                                        documentKind: "resume",
+                                        documentLabel: "Trainer Resume",
+                                        fileUrl: t.resumeUrl,
+                                        fileName: t.resumeFileName,
+                                        reason
+                                      })
+                                  });
+                                }}
+                                className="p-0.5 text-erp-muted hover:text-[var(--erp-danger)] rounded"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            )}
+                          </span>
+                        )}
+                        {t.photoUrl && canEdit && onDeleteTeacherDocument && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSoftDeleteReason("");
+                              setSoftDeleteModal({
+                                title: "Move Trainer Photo Reference to Recycle Bin?",
+                                subtitle: t.name,
+                                detail:
+                                  "Clears the profile photo reference while preserving the uploaded Storage file.",
+                                onConfirm: (reason) =>
+                                  onDeleteTeacherDocument({
+                                    entityType: "teacher",
+                                    entityId: t.uid,
+                                    entityName: t.name,
+                                    documentKind: "teacherPhoto",
+                                    documentLabel: "Trainer Profile Photo",
+                                    fileUrl: t.photoUrl,
+                                    reason
+                                  })
+                              });
+                            }}
+                            className="text-[10px] text-erp-muted hover:text-[var(--erp-danger)] inline-flex items-center gap-1 underline"
                           >
-                            <span>{t.resumeFileName || "View Uploaded Resume"}</span>
-                            <ExternalLink className="w-3 h-3" />
-                          </a>
-                        ) : (
-                          <span className="font-mono">{t.resumeFileName}</span>
+                            <Trash2 className="w-3 h-3" /> Remove Photo
+                          </button>
                         )}
                       </div>
                     )}
@@ -1884,6 +1986,25 @@ export default function FacultyManagementPanel({
                       >
                         <XCircle className="w-3.5 h-3.5" /> Reject
                       </button>
+                      {canEdit && onDeleteTeacher && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSoftDeleteReason("");
+                            setSoftDeleteModal({
+                              title: "Move Trainer Application to Recycle Bin?",
+                              subtitle: `${t.name} (${t.email})`,
+                              detail:
+                                "Soft-deletes the trainer application and revokes portal sign-in access immediately.",
+                              onConfirm: (reason) => onDeleteTeacher(t, reason)
+                            });
+                          }}
+                          title={`Move ${t.name} to Recycle Bin`}
+                          className="erp-btn px-2.5 py-2 text-xs font-semibold text-erp-muted hover:text-[var(--erp-danger)] hover:bg-[var(--erp-danger-soft)] border border-erp-border inline-flex items-center"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -1930,6 +2051,83 @@ export default function FacultyManagementPanel({
                             <div className="text-[11px] text-erp-muted">
                               {t.qualification} &middot; {t.experienceYears} yr(s)
                             </div>
+                            {(t.resumeUrl || t.resumeFileName || t.photoUrl) && (
+                              <div className="flex flex-wrap items-center gap-2 mt-1 text-[10px] text-erp-muted">
+                                {(t.resumeUrl || t.resumeFileName) && (
+                                  <span className="inline-flex items-center gap-1">
+                                    {t.resumeUrl ? (
+                                      <a
+                                        href={t.resumeUrl}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="text-erp-primary hover:underline font-semibold inline-flex items-center gap-0.5"
+                                      >
+                                        <span>{t.resumeFileName || "Resume"}</span>
+                                        <ExternalLink className="w-2.5 h-2.5" />
+                                      </a>
+                                    ) : (
+                                      <span className="font-mono">{t.resumeFileName}</span>
+                                    )}
+                                    {canEdit && onDeleteTeacherDocument && (
+                                      <button
+                                        type="button"
+                                        title="Move resume reference to Recycle Bin"
+                                        onClick={() => {
+                                          setSoftDeleteReason("");
+                                          setSoftDeleteModal({
+                                            title: "Move Resume Reference to Recycle Bin?",
+                                            subtitle: `${t.name} · ${t.resumeFileName || "Resume"}`,
+                                            detail:
+                                              "Removes the resume reference from the trainer record while preserving the Storage file.",
+                                            onConfirm: (reason) =>
+                                              onDeleteTeacherDocument({
+                                                entityType: "teacher",
+                                                entityId: t.uid,
+                                                entityName: t.name,
+                                                documentKind: "resume",
+                                                documentLabel: "Trainer Resume",
+                                                fileUrl: t.resumeUrl,
+                                                fileName: t.resumeFileName,
+                                                reason
+                                              })
+                                          });
+                                        }}
+                                        className="p-0.5 text-erp-muted hover:text-[var(--erp-danger)] rounded"
+                                      >
+                                        <Trash2 className="w-3 h-3" />
+                                      </button>
+                                    )}
+                                  </span>
+                                )}
+                                {t.photoUrl && canEdit && onDeleteTeacherDocument && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSoftDeleteReason("");
+                                      setSoftDeleteModal({
+                                        title: "Move Trainer Photo Reference to Recycle Bin?",
+                                        subtitle: t.name,
+                                        detail:
+                                          "Clears the profile photo reference while preserving the Storage file.",
+                                        onConfirm: (reason) =>
+                                          onDeleteTeacherDocument({
+                                            entityType: "teacher",
+                                            entityId: t.uid,
+                                            entityName: t.name,
+                                            documentKind: "teacherPhoto",
+                                            documentLabel: "Trainer Profile Photo",
+                                            fileUrl: t.photoUrl,
+                                            reason
+                                          })
+                                      });
+                                    }}
+                                    className="text-[10px] text-erp-muted hover:text-[var(--erp-danger)] inline-flex items-center gap-0.5 underline"
+                                  >
+                                    <Trash2 className="w-2.5 h-2.5" /> Photo
+                                  </button>
+                                )}
+                              </div>
+                            )}
                           </td>
                           <td className="p-3.5">
                             {tBatches.length > 0 ? (
@@ -2054,6 +2252,27 @@ export default function FacultyManagementPanel({
                                     <ShieldCheck className="w-3 h-3 text-erp-primary" /> Reset Role
                                   </button>
                                 </span>
+                              )}
+
+                              {canEdit && onDeleteTeacher && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => {
+                                    setSoftDeleteReason("");
+                                    setSoftDeleteModal({
+                                      title: "Move Trainer Account to Recycle Bin?",
+                                      subtitle: `${t.name} (${t.email})`,
+                                      detail:
+                                        "Soft-deletes this trainer profile, revokes portal access immediately, and hides linked batch assignments. Historical payroll & expense records remain preserved.",
+                                      onConfirm: (reason) => onDeleteTeacher(t, reason)
+                                    });
+                                  }}
+                                  title={`Move ${t.name} to Recycle Bin`}
+                                  className="erp-btn px-2 py-1 text-erp-muted hover:text-[var(--erp-danger)] hover:bg-[var(--erp-danger-soft)] border border-erp-border inline-flex items-center"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
                               )}
                             </div>
                           </td>
@@ -2838,6 +3057,77 @@ export default function FacultyManagementPanel({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* MODAL: SOFT DELETE FACULTY / TEACHER / DOCUMENT */}
+      {softDeleteModal && (
+        <div
+          className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4 z-50"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="erp-card w-full max-w-md p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-[12px] bg-[var(--erp-danger-soft)] border border-[var(--erp-danger-border)] text-[var(--erp-danger)] shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h4 className="text-base font-bold text-erp-ink">{softDeleteModal.title}</h4>
+                <p className="text-xs font-semibold text-erp-ink">{softDeleteModal.subtitle}</p>
+                <p className="text-xs text-erp-muted leading-relaxed">{softDeleteModal.detail}</p>
+              </div>
+            </div>
+
+            <div className="space-y-1.5 text-xs">
+              <label className="font-semibold text-erp-ink block">
+                Reason for Deletion (Optional)
+              </label>
+              <textarea
+                rows={2}
+                maxLength={500}
+                value={softDeleteReason}
+                onChange={(e) => setSoftDeleteReason(e.target.value)}
+                placeholder="Optional note stored in Recycle Bin and Audit Log..."
+                className="erp-input w-full px-3 py-2 text-xs"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-erp-border">
+              <button
+                type="button"
+                disabled={softDeleting}
+                onClick={() => {
+                  setSoftDeleteModal(null);
+                  setSoftDeleteReason("");
+                }}
+                className="erp-btn-secondary px-4 py-2 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={softDeleting}
+                onClick={async () => {
+                  if (!softDeleteModal || softDeleting) return;
+                  setSoftDeleting(true);
+                  try {
+                    await softDeleteModal.onConfirm(softDeleteReason.trim() || undefined);
+                    setSoftDeleteModal(null);
+                    setSoftDeleteReason("");
+                  } catch (err: any) {
+                    showError(err?.message || "Failed to move item to Recycle Bin.");
+                  } finally {
+                    setSoftDeleting(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-[10px] bg-[var(--erp-danger)] text-white text-xs font-semibold hover:opacity-90 disabled:opacity-45 inline-flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{softDeleting ? "Moving..." : "Move to Recycle Bin"}</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

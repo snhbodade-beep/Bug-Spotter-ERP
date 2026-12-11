@@ -141,6 +141,22 @@ service cloud.firestore {
         );
     }
 
+    function isValidSoftDeleteMeta(data) {
+      return (!data.keys().hasAny(['isDeleted']) || data.isDeleted is bool)
+        && (!data.keys().hasAny(['deletedAt']) || data.deletedAt is timestamp)
+        && (!data.keys().hasAny(['deletedBy']) || isValidId(data.deletedBy))
+        && (!data.keys().hasAny(['deletedByName']) || (data.deletedByName is string && data.deletedByName.size() <= 120))
+        && (!data.keys().hasAny(['deletedByEmail']) || (data.deletedByEmail is string && data.deletedByEmail.size() <= 160))
+        && (!data.keys().hasAny(['deletedByRole']) || (data.deletedByRole is string && data.deletedByRole.size() <= 60))
+        && (!data.keys().hasAny(['deleteReason']) || (data.deleteReason is string && data.deleteReason.size() <= 500))
+        && (!data.keys().hasAny(['expiresAt']) || data.expiresAt is timestamp)
+        && (!data.keys().hasAny(['originalCollection']) || (data.originalCollection is string && data.originalCollection.size() <= 80))
+        && (!data.keys().hasAny(['deleteBatchId']) || (data.deleteBatchId is string && data.deleteBatchId.size() <= 128))
+        && (!data.keys().hasAny(['restoredAt']) || data.restoredAt is timestamp)
+        && (!data.keys().hasAny(['restoredBy']) || isValidId(data.restoredBy))
+        && (!data.keys().hasAny(['restoredByName']) || (data.restoredByName is string && data.restoredByName.size() <= 120));
+    }
+
     // ---------------------------------------------------------
     // Entity Validation Blueprints
     // ---------------------------------------------------------
@@ -165,7 +181,10 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'id', 'name', 'email', 'mobile', 'role', 'status', 'teacherId', 'inviteId',
           'authProvider', 'createdAt', 'lastLoginAt', 'createdDate', 'twoFactorEnabled',
-          'failedLoginAttempts', 'lockedUntil', 'updatedAt', 'photoUrl'
+          'failedLoginAttempts', 'lockedUntil', 'updatedAt', 'photoUrl',
+          'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+          'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+          'restoredAt', 'restoredBy', 'restoredByName'
         ])
         && (!data.keys().hasAny(['uid']) || isValidId(data.uid))
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
@@ -177,7 +196,8 @@ service cloud.firestore {
         && data.status in ['active', 'disabled', 'pending', 'rejected']
         && (!data.keys().hasAny(['authProvider']) || data.authProvider in ['password', 'google'])
         && (!data.keys().hasAny(['createdAt']) || data.createdAt is timestamp || data.createdAt is string)
-        && (!data.keys().hasAny(['lastLoginAt']) || data.lastLoginAt is timestamp || data.lastLoginAt is string);
+        && (!data.keys().hasAny(['lastLoginAt']) || data.lastLoginAt is timestamp || data.lastLoginAt is string)
+        && isValidSoftDeleteMeta(data);
     }
 
     function isValidTeacherProfile(data) {
@@ -187,7 +207,10 @@ service cloud.firestore {
           'experienceYears', 'experienceSummary', 'photoUrl', 'resumeUrl', 'resumeFileName',
           'address', 'bankAccountOrUpi', 'approvalStatus', 'active', 'assignedBatchIds',
           'facultyProfileId', 'inviteId', 'rejectionReason', 'salaryType', 'baseSalary',
-          'ratePerLecture', 'approvedByUid', 'approvedAt', 'createdAt', 'updatedAt'
+          'ratePerLecture', 'approvedByUid', 'approvedAt', 'createdAt', 'updatedAt',
+          'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+          'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+          'restoredAt', 'restoredBy', 'restoredByName'
         ])
         && isValidId(data.id)
         && isValidId(data.uid)
@@ -215,12 +238,19 @@ service cloud.firestore {
         && (!data.keys().hasAny(['approvedByUid']) || isValidId(data.approvedByUid))
         && (!data.keys().hasAny(['approvedAt']) || data.approvedAt is timestamp)
         && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && data.updatedAt is timestamp
+        && isValidSoftDeleteMeta(data);
     }
 
     function isValidTeacherInvite(data) {
       return data.keys().hasAll(['id', 'email', 'name', 'inviteToken', 'invitedByUid', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'email', 'name', 'inviteToken', 'invitedByUid', 'invitedByName', 'status', 'acceptedByUid', 'acceptedAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'email', 'name', 'inviteToken', 'invitedByUid', 'invitedByName',
+          'status', 'acceptedByUid', 'acceptedAt', 'createdAt', 'updatedAt',
+          'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+          'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+          'restoredAt', 'restoredBy', 'restoredByName'
+        ])
         && isValidId(data.id)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
@@ -231,12 +261,20 @@ service cloud.firestore {
         && (!data.keys().hasAny(['acceptedByUid']) || isValidId(data.acceptedByUid))
         && (!data.keys().hasAny(['acceptedAt']) || data.acceptedAt is timestamp)
         && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && data.updatedAt is timestamp
+        && isValidSoftDeleteMeta(data);
     }
 
     function isValidBatchAssignment(data) {
       return data.keys().hasAll(['id', 'teacherId', 'batchId', 'courseId', 'subjectRole', 'startDate', 'status', 'createdByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'teacherId', 'teacherName', 'batchId', 'batchName', 'courseId', 'subjectRole', 'hoursPerWeek', 'startDate', 'endDate', 'status', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'teacherId', 'teacherName', 'batchId', 'batchName', 'courseId',
+          'subjectRole', 'hoursPerWeek', 'startDate', 'endDate', 'status',
+          'createdByUid', 'createdAt', 'updatedAt',
+          'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+          'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+          'restoredAt', 'restoredBy', 'restoredByName'
+        ])
         && isValidId(data.id)
         && isValidId(data.teacherId)
         && (!data.keys().hasAny(['teacherName']) || (data.teacherName is string && data.teacherName.size() <= 120))
@@ -250,12 +288,19 @@ service cloud.firestore {
         && data.status in ['Active', 'Completed']
         && isValidId(data.createdByUid)
         && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && data.updatedAt is timestamp
+        && isValidSoftDeleteMeta(data);
     }
 
     function isValidStudentRosterItem(data) {
       return data.keys().hasAll(['id', 'name', 'email', 'phone', 'courseId', 'batchId', 'status', 'registrationDate', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'studentIdAuto', 'name', 'email', 'phone', 'courseId', 'batchId', 'status', 'registrationDate', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'studentIdAuto', 'name', 'email', 'phone', 'courseId', 'batchId',
+          'status', 'registrationDate', 'updatedAt',
+          'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+          'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+          'restoredAt', 'restoredBy', 'restoredByName'
+        ])
         && isValidId(data.id)
         && (!data.keys().hasAny(['studentIdAuto']) || (data.studentIdAuto is string && data.studentIdAuto.size() <= 64))
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
@@ -265,12 +310,18 @@ service cloud.firestore {
         && isValidId(data.batchId)
         && data.status in ['Active', 'Completed', 'Dropped', 'DropOut', 'Hold']
         && data.registrationDate is string && data.registrationDate.size() <= 40
-        && data.updatedAt is timestamp;
+        && data.updatedAt is timestamp
+        && isValidSoftDeleteMeta(data);
     }
 
     function isValidCourseSyllabusItem(data) {
       return data.keys().hasAll(['id', 'name', 'code', 'duration', 'syllabus', 'active', 'status', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'name', 'code', 'duration', 'syllabus', 'active', 'status', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'name', 'code', 'duration', 'syllabus', 'active', 'status', 'updatedAt',
+          'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+          'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+          'restoredAt', 'restoredBy', 'restoredByName'
+        ])
         && isValidId(data.id)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
         && data.code is string && data.code.size() >= 1 && data.code.size() <= 32
@@ -278,7 +329,8 @@ service cloud.firestore {
         && data.syllabus is list && data.syllabus.size() <= 30 && (data.syllabus.size() == 0 || (data.syllabus[0] is string && data.syllabus[0].size() <= 200))
         && data.active is bool
         && data.status in ['Active', 'Inactive']
-        && data.updatedAt is timestamp;
+        && data.updatedAt is timestamp
+        && isValidSoftDeleteMeta(data);
     }
 
     function isValidTeacherPublicPolicy(data) {
@@ -360,7 +412,13 @@ service cloud.firestore {
 
     function isValidCourse(data) {
       return data.keys().hasAll(['id', 'name', 'code', 'duration', 'totalFee', 'syllabus', 'active', 'status', 'createdByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'name', 'code', 'duration', 'totalFee', 'syllabus', 'active', 'status', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'name', 'code', 'duration', 'totalFee', 'syllabus', 'active', 'status',
+          'createdByUid', 'createdAt', 'updatedAt',
+          'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+          'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+          'restoredAt', 'restoredBy', 'restoredByName'
+        ])
         && isValidId(data.id)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
         && data.code is string && data.code.size() >= 1 && data.code.size() <= 32
@@ -371,12 +429,19 @@ service cloud.firestore {
         && data.status in ['Active', 'Inactive']
         && isValidId(data.createdByUid)
         && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && data.updatedAt is timestamp
+        && isValidSoftDeleteMeta(data);
     }
 
     function isValidBatch(data) {
       return data.keys().hasAll(['id', 'name', 'courseId', 'trainer', 'startDate', 'timings', 'status', 'maxSeats', 'filledSeats', 'createdByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'name', 'courseId', 'trainer', 'startDate', 'timings', 'status', 'maxSeats', 'filledSeats', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'name', 'courseId', 'trainer', 'startDate', 'timings', 'status',
+          'maxSeats', 'filledSeats', 'createdByUid', 'createdAt', 'updatedAt',
+          'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+          'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+          'restoredAt', 'restoredBy', 'restoredByName'
+        ])
         && isValidId(data.id)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
         && isValidId(data.courseId)
@@ -388,7 +453,8 @@ service cloud.firestore {
         && isNonNegNumber(data.filledSeats)
         && isValidId(data.createdByUid)
         && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && data.updatedAt is timestamp
+        && isValidSoftDeleteMeta(data);
     }
 
     function isValidStudent(data) {
@@ -399,7 +465,10 @@ service cloud.firestore {
           'batchId', 'registrationDate', 'status', 'notes', 'paymentScheme', 'totalFee', 'discount',
           'discountType', 'netPayable', 'documentPhotoStatus', 'documentIdProofStatus',
           'documentAdmissionFormStatus', 'guardianName', 'guardianPhone', 'updatedBy',
-          'installments', 'createdByUid', 'createdAt', 'updatedAt'
+          'installments', 'createdByUid', 'createdAt', 'updatedAt',
+          'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+          'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+          'restoredAt', 'restoredBy', 'restoredByName'
         ])
         && isValidId(data.id)
         && data.studentIdAuto is string && data.studentIdAuto.size() >= 1 && data.studentIdAuto.size() <= 64
@@ -442,7 +511,8 @@ service cloud.firestore {
         ))
         && isValidId(data.createdByUid)
         && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && data.updatedAt is timestamp
+        && isValidSoftDeleteMeta(data);
     }
 
     function isValidPayment(data) {
@@ -485,7 +555,13 @@ service cloud.firestore {
 
     function isValidNotification(data) {
       return data.keys().hasAll(['id', 'title', 'message', 'type', 'timestamp', 'read', 'createdByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'title', 'message', 'type', 'timestamp', 'read', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'title', 'message', 'type', 'timestamp', 'read',
+          'createdByUid', 'createdAt', 'updatedAt',
+          'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+          'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+          'restoredAt', 'restoredBy', 'restoredByName'
+        ])
         && isValidId(data.id)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
         && data.message is string && data.message.size() >= 1 && data.message.size() <= 600
@@ -494,7 +570,8 @@ service cloud.firestore {
         && data.read is bool
         && isValidId(data.createdByUid)
         && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && data.updatedAt is timestamp
+        && isValidSoftDeleteMeta(data);
     }
 
     function isValidAuditLog(data) {
@@ -502,9 +579,9 @@ service cloud.firestore {
         && data.keys().hasOnly(['id', 'userId', 'action', 'timestamp', 'category', 'description', 'userEmail', 'userRole', 'targetUserId'])
         && isValidId(data.id)
         && isValidId(data.userId)
-        && data.action in ['login', 'logout', 'register', 'role change', 'status change', 'Create', 'Update', 'Delete', 'Payment', 'Restore', 'Export']
+        && data.action in ['login', 'logout', 'register', 'role change', 'status change', 'Create', 'Update', 'Delete', 'Payment', 'Restore', 'Purge', 'Export']
         && data.timestamp is timestamp
-        && (!data.keys().hasAny(['category']) || data.category in ['Auth', 'Student', 'Attendance', 'Course', 'Batch', 'Faculty', 'Teacher', 'Syllabus', 'Marks', 'Payroll', 'Fees', 'Expense', 'Settings', 'Export'])
+        && (!data.keys().hasAny(['category']) || data.category in ['Auth', 'Student', 'Attendance', 'Course', 'Batch', 'Faculty', 'Teacher', 'Syllabus', 'Marks', 'Payroll', 'Fees', 'Expense', 'Settings', 'Export', 'RecycleBin'])
         && (!data.keys().hasAny(['description']) || (data.description is string && data.description.size() >= 1 && data.description.size() <= 600))
         && (!data.keys().hasAny(['userEmail']) || (data.userEmail is string && data.userEmail.size() <= 160))
         && (!data.keys().hasAny(['userRole']) || (data.userRole is string && data.userRole.size() <= 60))
@@ -513,7 +590,7 @@ service cloud.firestore {
 
     function isValidSettings(data) {
       return data.keys().hasAll(['instituteName', 'address', 'phone', 'email', 'gstNumber', 'discountPolicy', 'gracePeriodDays', 'taxRate', 'showDemoSwitcher', 'updatedByUid', 'updatedAt'])
-        && data.keys().hasOnly(['instituteName', 'logoPlaceholder', 'address', 'phone', 'email', 'gstNumber', 'discountPolicy', 'gracePeriodDays', 'taxRate', 'showDemoSwitcher', 'attendanceGreenThreshold', 'attendanceAmberThreshold', 'attendanceEditWindowDays', 'updatedByUid', 'updatedAt'])
+        && data.keys().hasOnly(['instituteName', 'logoPlaceholder', 'address', 'phone', 'email', 'gstNumber', 'discountPolicy', 'gracePeriodDays', 'taxRate', 'showDemoSwitcher', 'attendanceGreenThreshold', 'attendanceAmberThreshold', 'attendanceEditWindowDays', 'recycleBinRetentionDays', 'updatedByUid', 'updatedAt'])
         && data.instituteName is string && data.instituteName.size() >= 1 && data.instituteName.size() <= 200
         && (!data.keys().hasAny(['logoPlaceholder']) || (data.logoPlaceholder is string && data.logoPlaceholder.size() <= 100))
         && data.address is string && data.address.size() >= 1 && data.address.size() <= 400
@@ -527,6 +604,7 @@ service cloud.firestore {
         && (!data.keys().hasAny(['attendanceGreenThreshold']) || (isNonNegNumber(data.attendanceGreenThreshold) && data.attendanceGreenThreshold <= 100))
         && (!data.keys().hasAny(['attendanceAmberThreshold']) || (isNonNegNumber(data.attendanceAmberThreshold) && data.attendanceAmberThreshold <= 100))
         && (!data.keys().hasAny(['attendanceEditWindowDays']) || (isNonNegNumber(data.attendanceEditWindowDays) && data.attendanceEditWindowDays <= 365))
+        && (!data.keys().hasAny(['recycleBinRetentionDays']) || (isNonNegNumber(data.recycleBinRetentionDays) && data.recycleBinRetentionDays >= 1 && data.recycleBinRetentionDays <= 3650))
         && isValidId(data.updatedByUid)
         && data.updatedAt is timestamp;
     }
@@ -581,7 +659,14 @@ service cloud.firestore {
 
     function isValidStudentAttendanceSummary(data) {
       return data.keys().hasAll(['id', 'studentId', 'batchId', 'courseId', 'month', 'totalClasses', 'attendedClasses', 'absentClasses', 'leaves', 'attendancePercentage', 'updatedBy', 'updatedByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'studentId', 'batchId', 'courseId', 'month', 'totalClasses', 'attendedClasses', 'absentClasses', 'leaves', 'attendancePercentage', 'remarks', 'updatedBy', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'studentId', 'batchId', 'courseId', 'month', 'totalClasses',
+          'attendedClasses', 'absentClasses', 'leaves', 'attendancePercentage',
+          'remarks', 'updatedBy', 'updatedByUid', 'createdAt', 'updatedAt',
+          'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+          'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+          'restoredAt', 'restoredBy', 'restoredByName'
+        ])
         && isValidId(data.id)
         && isValidId(data.studentId)
         && isValidId(data.batchId)
@@ -596,12 +681,20 @@ service cloud.firestore {
         && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 160
         && isValidId(data.updatedByUid)
         && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && data.updatedAt is timestamp
+        && isValidSoftDeleteMeta(data);
     }
 
     function isValidFacultyProfile(data) {
       return data.keys().hasAll(['id', 'name', 'email', 'phone', 'specialization', 'status', 'salaryType', 'baseSalary', 'ratePerLecture', 'joiningDate', 'createdByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'name', 'email', 'phone', 'specialization', 'status', 'salaryType', 'baseSalary', 'ratePerLecture', 'joiningDate', 'bankAccountOrUpi', 'notes', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'name', 'email', 'phone', 'specialization', 'status', 'salaryType',
+          'baseSalary', 'ratePerLecture', 'joiningDate', 'bankAccountOrUpi',
+          'notes', 'createdByUid', 'createdAt', 'updatedAt',
+          'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+          'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+          'restoredAt', 'restoredBy', 'restoredByName'
+        ])
         && isValidId(data.id)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
@@ -616,12 +709,19 @@ service cloud.firestore {
         && (!data.keys().hasAny(['notes']) || (data.notes is string && data.notes.size() <= 500))
         && isValidId(data.createdByUid)
         && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && data.updatedAt is timestamp
+        && isValidSoftDeleteMeta(data);
     }
 
     function isValidTrainerBatchAssignment(data) {
       return data.keys().hasAll(['id', 'facultyId', 'batchId', 'courseId', 'subjectRole', 'startDate', 'status', 'createdByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'facultyId', 'batchId', 'courseId', 'subjectRole', 'hoursPerWeek', 'startDate', 'endDate', 'status', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'facultyId', 'batchId', 'courseId', 'subjectRole', 'hoursPerWeek',
+          'startDate', 'endDate', 'status', 'createdByUid', 'createdAt', 'updatedAt',
+          'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+          'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+          'restoredAt', 'restoredBy', 'restoredByName'
+        ])
         && isValidId(data.id)
         && isValidId(data.facultyId)
         && isValidId(data.batchId)
@@ -633,7 +733,8 @@ service cloud.firestore {
         && data.status in ['Active', 'Completed']
         && isValidId(data.createdByUid)
         && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && data.updatedAt is timestamp
+        && isValidSoftDeleteMeta(data);
     }
 
     function isValidTrainerPayroll(data) {
@@ -659,6 +760,39 @@ service cloud.firestore {
         && (!data.keys().hasAny(['linkedExpenseId']) || isValidId(data.linkedExpenseId))
         && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 160
         && isValidId(data.updatedByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRecycleBinDocument(data) {
+      return data.keys().hasAll([
+          'id', 'entityType', 'entityId', 'entityName', 'documentKind', 'documentLabel',
+          'isDeleted', 'deletedAt', 'deletedBy', 'expiresAt', 'originalCollection',
+          'deleteBatchId', 'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'entityType', 'entityId', 'entityName', 'documentKind', 'documentLabel',
+          'fileUrl', 'fileName', 'studentField',
+          'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+          'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+          'restoredAt', 'restoredBy', 'restoredByName',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.entityType in ['student', 'teacher']
+        && isValidId(data.entityId)
+        && data.entityName is string && data.entityName.size() >= 1 && data.entityName.size() <= 160
+        && data.documentKind in ['photo', 'idProof', 'admissionForm', 'resume', 'teacherPhoto']
+        && data.documentLabel is string && data.documentLabel.size() >= 1 && data.documentLabel.size() <= 160
+        && (!data.keys().hasAny(['fileUrl']) || (data.fileUrl is string && data.fileUrl.size() <= 1000))
+        && (!data.keys().hasAny(['fileName']) || (data.fileName is string && data.fileName.size() <= 200))
+        && (!data.keys().hasAny(['studentField']) || data.studentField in ['documentPhotoStatus', 'documentIdProofStatus', 'documentAdmissionFormStatus'])
+        && isValidSoftDeleteMeta(data)
+        && data.isDeleted is bool
+        && data.deletedAt is timestamp
+        && isValidId(data.deletedBy)
+        && data.expiresAt is timestamp
+        && isValidId(data.createdByUid)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -717,7 +851,12 @@ service cloud.firestore {
           || (
             isSuperAdmin()
             && request.auth.uid != userId
-            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'name', 'mobile', 'teacherId', 'inviteId'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'role', 'status', 'name', 'mobile', 'teacherId', 'inviteId',
+              'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+              'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+              'restoredAt', 'restoredBy', 'restoredByName'
+            ])
           )
           || (
             isAdmin()
@@ -725,7 +864,12 @@ service cloud.firestore {
             && existing().role == 'TEACHER'
             && incoming().role == 'TEACHER'
             && incoming().status in ['active', 'disabled', 'rejected']
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'teacherId'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'teacherId',
+              'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+              'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+              'restoredAt', 'restoredBy', 'restoredByName'
+            ])
           )
         );
 
@@ -780,7 +924,10 @@ service cloud.firestore {
               'photoUrl', 'resumeUrl', 'resumeFileName', 'address', 'bankAccountOrUpi',
               'approvalStatus', 'active', 'assignedBatchIds', 'facultyProfileId',
               'rejectionReason', 'salaryType', 'baseSalary', 'ratePerLecture',
-              'approvedByUid', 'approvedAt', 'updatedAt'
+              'approvedByUid', 'approvedAt', 'updatedAt',
+              'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+              'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+              'restoredAt', 'restoredBy', 'restoredByName'
             ])
           )
         );
@@ -812,7 +959,12 @@ service cloud.firestore {
         && (
           (
             isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'name', 'acceptedByUid', 'acceptedAt', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'name', 'acceptedByUid', 'acceptedAt', 'updatedAt',
+              'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+              'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+              'restoredAt', 'restoredBy', 'restoredByName'
+            ])
           )
           || (
             isSignedIn()
@@ -854,7 +1006,10 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'teacherName', 'batchName', 'courseId', 'subjectRole', 'hoursPerWeek',
-          'startDate', 'endDate', 'status', 'updatedAt'
+          'startDate', 'endDate', 'status', 'updatedAt',
+          'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+          'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+          'restoredAt', 'restoredBy', 'restoredByName'
         ]);
 
       allow delete: if isValidId(assignmentId) && isAdmin();
@@ -1073,7 +1228,12 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (isAdmin() || (isContributor() && existing().createdByUid == request.auth.uid))
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'duration', 'totalFee', 'syllabus', 'active', 'status', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'code', 'duration', 'totalFee', 'syllabus', 'active', 'status', 'updatedAt',
+          'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+          'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+          'restoredAt', 'restoredBy', 'restoredByName'
+        ]);
       allow delete: if isValidId(courseId)
         && (isAdmin() || (isContributor() && existing().createdByUid == request.auth.uid));
     }
@@ -1099,7 +1259,12 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (isAdmin() || (isContributor() && existing().createdByUid == request.auth.uid))
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'trainer', 'startDate', 'timings', 'status', 'maxSeats', 'filledSeats', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'trainer', 'startDate', 'timings', 'status', 'maxSeats', 'filledSeats', 'updatedAt',
+          'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+          'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+          'restoredAt', 'restoredBy', 'restoredByName'
+        ]);
       allow delete: if isValidId(batchId)
         && (isAdmin() || (isContributor() && existing().createdByUid == request.auth.uid));
     }
@@ -1131,7 +1296,10 @@ service cloud.firestore {
           'gender', 'qualification', 'college', 'academicStatus', 'joiningDate', 'trainer',
           'courseId', 'batchId', 'status', 'notes', 'installments', 'documentPhotoStatus',
           'documentIdProofStatus', 'documentAdmissionFormStatus',
-          'guardianName', 'guardianPhone', 'updatedBy', 'updatedAt'
+          'guardianName', 'guardianPhone', 'updatedBy', 'updatedAt',
+          'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+          'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+          'restoredAt', 'restoredBy', 'restoredByName'
         ]);
       allow delete: if isValidId(studentId)
         && (isAdmin() || (isContributor() && existing().createdByUid == request.auth.uid));
@@ -1191,7 +1359,12 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (isAdmin() || existing().createdByUid == request.auth.uid)
-        && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'read', 'updatedAt',
+          'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+          'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+          'restoredAt', 'restoredBy', 'restoredByName'
+        ]);
       allow delete: if isValidId(notificationId) && isSuperAdmin();
     }
 
@@ -1212,7 +1385,7 @@ service cloud.firestore {
           'instituteName', 'logoPlaceholder', 'address', 'phone', 'email',
           'gstNumber', 'discountPolicy', 'gracePeriodDays', 'taxRate',
           'showDemoSwitcher', 'attendanceGreenThreshold', 'attendanceAmberThreshold',
-          'attendanceEditWindowDays', 'updatedByUid', 'updatedAt'
+          'attendanceEditWindowDays', 'recycleBinRetentionDays', 'updatedByUid', 'updatedAt'
         ]);
       allow delete: if isValidId(settingId) && isSuperAdmin();
     }
@@ -1297,11 +1470,21 @@ service cloud.firestore {
         && incoming().studentId == existing().studentId
         && incoming().month == existing().month
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedByUid == request.auth.uid
+        && (
+          incoming().updatedByUid == request.auth.uid
+          || (
+            incoming().isDeleted == true
+            && incoming().updatedByUid == existing().updatedByUid
+            && incoming().deletedBy == request.auth.uid
+          )
+        )
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'batchId', 'courseId', 'totalClasses', 'attendedClasses', 'absentClasses',
-          'leaves', 'attendancePercentage', 'remarks', 'updatedBy', 'updatedByUid', 'updatedAt'
+          'leaves', 'attendancePercentage', 'remarks', 'updatedBy', 'updatedByUid', 'updatedAt',
+          'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+          'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+          'restoredAt', 'restoredBy', 'restoredByName'
         ]);
       allow delete: if isValidId(recordId) && isSuperAdmin();
     }
@@ -1326,7 +1509,10 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'email', 'phone', 'specialization', 'status', 'salaryType',
           'baseSalary', 'ratePerLecture', 'joiningDate', 'bankAccountOrUpi',
-          'notes', 'updatedAt'
+          'notes', 'updatedAt',
+          'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+          'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+          'restoredAt', 'restoredBy', 'restoredByName'
         ]);
       allow delete: if isValidId(facultyId) && isSuperAdmin();
     }
@@ -1353,7 +1539,10 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'facultyId', 'batchId', 'courseId', 'subjectRole', 'hoursPerWeek',
-          'startDate', 'endDate', 'status', 'updatedAt'
+          'startDate', 'endDate', 'status', 'updatedAt',
+          'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+          'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+          'restoredAt', 'restoredBy', 'restoredByName'
         ]);
       allow delete: if isValidId(assignmentId) && isAdmin();
     }
@@ -1385,6 +1574,27 @@ service cloud.firestore {
           'linkedExpenseId', 'updatedBy', 'updatedByUid', 'updatedAt'
         ]);
       allow delete: if isValidId(payrollId) && isSuperAdmin();
+    }
+
+    match /recycleBinDocuments/{docId} {
+      allow get: if isValidId(docId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(docId)
+        && canCreateContent()
+        && isValidRecycleBinDocument(incoming())
+        && incoming().id == docId
+        && incoming().createdByUid == request.auth.uid
+        && incoming().deletedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(docId)
+        && isAdmin()
+        && isValidRecycleBinDocument(incoming())
+        && incoming().id == existing().id
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(docId) && isSuperAdmin();
     }
   }
 }
