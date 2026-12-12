@@ -10,6 +10,7 @@ import {
   writeBatch
 } from "firebase/firestore";
 import {
+  auth,
   db,
   functions,
   handleFirestoreError,
@@ -584,9 +585,13 @@ export async function assignTeacherBatchesAction(
   const unassignedBatches: Batch[] = [];
   for (const oldAsg of teacherExisting) {
     if (!selectedSet.has(oldAsg.batchId)) {
+      const effectiveActor =
+        auth.currentUser?.uid && actor.uid !== auth.currentUser.uid
+          ? { ...actor, uid: auth.currentUser.uid }
+          : actor;
       batch.update(
         doc(db, "batchAssignments", oldAsg.id),
-        buildSoftDeleteFields(actor, {
+        buildSoftDeleteFields(effectiveActor, {
           originalCollection: "batchAssignments",
           reason: `Unassigned batch ${oldAsg.batchName || oldAsg.batchId} from trainer ${teacher.name}`
         })
@@ -766,7 +771,11 @@ export async function resetTeacherRoleAction(
     const { active: activeAssignments } = await fetchActiveDocs<{ id: string }>(
       query(collection(db, "batchAssignments"), where("teacherId", "==", teacher.uid))
     );
-    const softDeletePayload = buildSoftDeleteFields(actor, {
+    const effectiveActor =
+      auth.currentUser?.uid && actor.uid !== auth.currentUser.uid
+        ? { ...actor, uid: auth.currentUser.uid }
+        : actor;
+    const softDeletePayload = buildSoftDeleteFields(effectiveActor, {
       originalCollection: "batchAssignments",
       reason: `Role reset for ${teacher.name} to ${nextRole}`
     });

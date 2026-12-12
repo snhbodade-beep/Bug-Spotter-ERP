@@ -800,7 +800,43 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "entityType", "entityId", "entityName", "documentKind", "documentLabel", "isDeleted", "deletedAt", "deletedBy", "expiresAt", "originalCollection", "deleteBatchId", "createdByUid", "createdAt", "updatedAt"]
+      "required": ["id", "entityType", "entityId", "entityName", "documentKind", "documentLabel", "isDeleted", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "BackupRecord": {
+      "title": "BackupRecord",
+      "description": "Metadata manifest for a full workspace snapshot stored in Firestore chunks.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "trigger": { "type": "string", "enum": ["manual", "scheduled", "pre_reset", "import"] },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdByEmail": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "totalRecords": { "type": "number" },
+        "totalBytes": { "type": "number" },
+        "chunkCount": { "type": "number" },
+        "checksum": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "collectionCounts": { "type": "object" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "trigger", "createdByUid", "createdByName", "createdAt", "totalRecords", "totalBytes", "chunkCount", "checksum", "collectionCounts", "version"]
+    },
+    "BackupChunk": {
+      "title": "BackupChunk",
+      "description": "Chunked JSON snapshot slice belonging to a BackupRecord.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "backupId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "index": { "type": "number" },
+        "totalChunks": { "type": "number" },
+        "payload": { "type": "string", "minLength": 1, "maxLength": 450000 },
+        "byteLength": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "backupId", "index", "totalChunks", "payload", "byteLength", "createdAt"]
     },
     "NotificationRule": {
       "title": "NotificationRule",
@@ -1020,6 +1056,14 @@
     "/recycleBinDocuments/{docId}": {
       "schema": { "$ref": "#/entities/RecycleBinDocument" },
       "description": "Soft-deleted document metadata references awaiting recovery or retention expiry."
+    },
+    "/backups/{backupId}": {
+      "schema": { "$ref": "#/entities/BackupRecord" },
+      "description": "Cloud snapshot manifests restricted to Super Admin."
+    },
+    "/backups/{backupId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/BackupChunk" },
+      "description": "Chunked JSON payload documents for cloud backup snapshots."
     }
   }
 }

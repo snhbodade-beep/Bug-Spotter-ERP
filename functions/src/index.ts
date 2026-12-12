@@ -1,6 +1,6 @@
 import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
-import { FieldValue, getFirestore } from "firebase-admin/firestore";
+import { DocumentReference, FieldValue, getFirestore, Timestamp } from "firebase-admin/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import {
   onDocumentCreated,
@@ -1823,5 +1823,809 @@ export const scheduledMonthlyLowAttendance = onSchedule(
     }
   }
 );
+
+function parseServerTsMs(raw: any): number | null {
+  if (!raw) return null;
+  if (typeof raw?.toDate === "function") {
+    const d = raw.toDate();
+    return Number.isNaN(d.getTime()) ? null : d.getTime();
+  }
+  if (typeof raw === "object" && typeof raw.seconds === "number") {
+    return raw.seconds * 1000;
+  }
+  const ms = new Date(String(raw)).getTime();
+  return Number.isNaN(ms) ? null : ms;
+}
+
+async function fetchServerRecycleBinSnapshot(
+  db: ReturnType<typeof getDb>,
+  withinDays: number,
+  nowMs: number
+): Promise<{ totalSoftDeleted: number; expiringSoon: number }> {
+  const cols = ["students", "teachers", "courses", "batches", "facultyProfiles", "recycleBinDocuments"];
+  const windowEndMs = nowMs + Math.max(1, withinDays) * 86400000;
+  let totalSoftDeleted = 0;
+  let expiringSoon = 0;
+
+  await Promise.all(
+    cols.map(async (colName) => {
+      try {
+        const snap = await db
+          .collection(colName)
+          .where("isDeleted", "==", true)
+          .limit(200)
+          .get();
+        for (const docSnap of snap.docs) {
+          totalSoftDeleted++;
+          const expMs = parseServerTsMs(docSnap.data()?.expiresAt);
+          if (expMs !== null && expMs <= windowEndMs) {
+            expiringSoon++;
+          }
+        }
+      } catch {
+        // continue gracefully if a collection has no index yet
+      }
+    })
+  );
+
+  return { totalSoftDeleted, expiringSoon };
+}
+
+/**
+ * Step 4 Scheduled Job (daily 20:00 IST): Admin Daily Operations Digest (`rule-admin-daily-digest`).
+ */
+export const scheduledAdminDailyDigest = onSchedule(
+  { schedule: "0 20 * * *", timeZone: "Asia/Kolkata", region: REGION },
+  async () => {
+    const db = getDb();
+    const now = new Date();
+    const todayIst = getServerIstDateString(now);
+    const monthKey = todayIst.slice(0, 7);
+
+    const cfg = await resolveServerRuleAndTemplate(db, {
+      ruleId: "rule-admin-daily-digest",
+      templateId: "tpl-daily-digest",
+      category: "System",
+      priority: "low",
+      channels: ["in_app", "email"],
+      respectQuietHours: true,
+      inAppTitle: "Daily Operations Summary",
+      inAppBody: "Daily digest ready for {month}: collections, overdue alerts, and pending approvals.",
+      emailSubject: "BugSpotter Daily Operations Digest",
+      emailBody: "Hello {name}, your daily BugSpotter ERP summary is ready in the Notifications center.",
+      smsBody: "BugSpotter ERP: Daily summary ready.",
+      dltTemplateId: "DLT-BS-DAILY-DIGEST"
+    });
+    if (!cfg.enabled) return;
+
+    const [
+      settingsSnap,
+      paymentsSnap,
+      studentsSnap,
+      teachersSnap,
+      attendanceSnap,
+      adminUsersSnap,
+      binStats
+    ] = await Promise.all([
+      db.doc("settings/default").get(),
+      db.collection("payments").limit(500).get(),
+      db.collection("students").where("status", "==", "Active").limit(500).get(),
+      db.collection("teachers").where("approvalStatus", "==", "Pending").limit(200).get(),
+      db.collection("studentAttendanceSummary").where("month", "==", monthKey).limit(500).get(),
+      db.collection("users").where("role", "in", ["ADMIN", "SUPER_ADMIN"]).limit(50).get(),
+      fetchServerRecycleBinSnapshot(db, 7, now.getTime())
+    ]);
+
+    let todayCollectionsCount = 0;
+    let todayCollectionsPaise = 0;
+    for (const pDoc of paymentsSnap.docs) {
+      const p = pDoc.data() || {};
+      if (p.isDeleted === true) continue;
+      if (String(p.paymentDate || "").startsWith(todayIst)) {
+        todayCollectionsCount++;
+        todayCollectionsPaise += Math.max(0, Math.round(Number(p.amountPaid || 0)));
+      }
+    }
+
+    let overdueCount = 0;
+    let overduePaise = 0;
+    let upcomingCount = 0;
+    const activeStudentIds = new Set<string>();
+    for (const stDoc of studentsSnap.docs) {
+      const st = stDoc.data() || {};
+      if (st.isDeleted === true) continue;
+      activeStudentIds.add(stDoc.id);
+      const installments = Array.isArray(st.installments) ? st.installments : [];
+      for (const inst of installments) {
+        if (!inst || inst.status === "Paid") continue;
+        const duePaise = Math.max(
+          0,
+          Math.round(Number(inst.amount || 0)) - Math.round(Number(inst.amountPaidSoFar || 0))
+        );
+        if (duePaise <= 0) continue;
+        const diff = diffServerIsoDays(todayIst, String(inst.dueDate || ""));
+        if (inst.status === "Overdue" || (diff !== null && diff < 0)) {
+          overdueCount++;
+          overduePaise += duePaise;
+        } else if (diff !== null && diff >= 0 && diff <= 3) {
+          upcomingCount++;
+        }
+      }
+    }
+
+    const pendingTrainerApprovalsCount = teachersSnap.docs.filter(
+      (d) => d.data()?.isDeleted !== true
+    ).length;
+
+    const settings = settingsSnap.exists ? settingsSnap.data() || {} : {};
+    const green = Math.min(100, Math.max(1, Number(settings.attendanceGreenThreshold ?? 85)));
+    const amber = Math.min(green, Math.max(0, Number(settings.attendanceAmberThreshold ?? 75)));
+    const lowAttendanceFlagsCount = attendanceSnap.docs.filter((d) => {
+      const s = d.data() || {};
+      return (
+        s.isDeleted !== true &&
+        activeStudentIds.has(String(s.studentId || "")) &&
+        Number(s.attendancePercentage ?? 100) < amber
+      );
+    }).length;
+
+    const summaryParts = [
+      `Collections today: ${todayCollectionsCount} (${formatServerInrFromPaise(todayCollectionsPaise)})`,
+      `Overdue fees: ${overdueCount} (${formatServerInrFromPaise(overduePaise)})`,
+      `Upcoming T-3 dues: ${upcomingCount}`,
+      `Pending trainer approvals: ${pendingTrainerApprovalsCount}`,
+      `Low attendance (${monthKey}): ${lowAttendanceFlagsCount}`
+    ];
+    if (binStats.expiringSoon > 0) {
+      summaryParts.push(`Recycle Bin expiring in 7d: ${binStats.expiringSoon}`);
+    }
+    const summaryLine = summaryParts.join(" · ");
+
+    let dispatched = 0;
+    for (const userDoc of adminUsersSnap.docs) {
+      const u = userDoc.data() || {};
+      if (u.isDeleted === true || u.status !== "active") continue;
+      const role = String(u.role || "ADMIN");
+      if (role !== "ADMIN" && role !== "SUPER_ADMIN") continue;
+
+      const name = String(u.name || u.email || "Administrator");
+      await dispatchNotificationPipeline(db, {
+        ruleId: cfg.ruleId,
+        templateId: cfg.templateId,
+        category: cfg.category,
+        priority: cfg.priority,
+        recipientId: userDoc.id,
+        recipientEmail: String(u.email || "") || undefined,
+        recipientPhone: String(u.mobile || "") || undefined,
+        recipientLabel: name,
+        recipientRole: role,
+        title: `Daily Operations Digest (${todayIst})`,
+        message: summaryLine,
+        emailSubject: `BugSpotter Daily Operations Digest (${todayIst})`,
+        emailBody: `Hello ${name}, here is the BugSpotter ERP daily operations summary for ${todayIst}: ${summaryLine}`,
+        smsBody: renderServerTemplate(cfg.smsBody, { name, month: todayIst }),
+        dltTemplateId: cfg.dltTemplateId,
+        monthLabel: todayIst,
+        dedupeKey: buildServerDedupeKey(cfg.ruleId, userDoc.id, todayIst),
+        channels: cfg.channels,
+        respectQuietHours: cfg.respectQuietHours,
+        link: {
+          tab: pendingTrainerApprovalsCount > 0 ? "courses" : "notifications",
+          label: pendingTrainerApprovalsCount > 0 ? "Review Faculty & Dues" : "Notifications Center"
+        },
+        actorUid: "system",
+        targetIsDeleted: false
+      });
+      dispatched++;
+    }
+
+    if (dispatched > 0) {
+      const logId = `log-${Date.now()}-${Math.floor(Math.random() * 100000)}`;
+      await db.doc(`auditLogs/${logId}`).set({
+        id: logId,
+        userId: "system",
+        action: "Create",
+        timestamp: FieldValue.serverTimestamp(),
+        category: "Notifications",
+        description: `Scheduled Admin Daily Operations Digest (${todayIst}) dispatched to ${dispatched} admin account(s).`,
+        userRole: "SYSTEM"
+      });
+    }
+  }
+);
+
+/**
+ * Step 4 Scheduled Job (1st of month 08:30 IST): Super Admin Monthly Finance & SMS Cost Digest.
+ * Strictly isolated to SUPER_ADMIN accounts only.
+ */
+export const scheduledSuperAdminMonthlyDigest = onSchedule(
+  { schedule: "30 8 1 * *", timeZone: "Asia/Kolkata", region: REGION },
+  async () => {
+    const db = getDb();
+    const todayIst = getServerIstDateString();
+    const [yrStr, moStr] = todayIst.split("-");
+    const prevDate = new Date(Date.UTC(Number(yrStr), Number(moStr) - 2, 1));
+    const targetMonth = `${prevDate.getUTCFullYear()}-${String(prevDate.getUTCMonth() + 1).padStart(2, "0")}`;
+
+    const cfg = await resolveServerRuleAndTemplate(db, {
+      ruleId: "rule-superadmin-monthly-digest",
+      templateId: "tpl-monthly-digest",
+      category: "System",
+      priority: "normal",
+      channels: ["in_app", "email"],
+      respectQuietHours: true,
+      inAppTitle: "Monthly Financial Digest: {month}",
+      inAppBody: "Monthly revenue, expenses, payroll, and SMS cost summary for {month} is ready.",
+      emailSubject: "BugSpotter Monthly Digest ({month})",
+      emailBody: "Hello {name}, the monthly financial & operations digest for {month} is available.",
+      smsBody: "BugSpotter ERP: Monthly digest for {month} is ready.",
+      dltTemplateId: "DLT-BS-MONTHLY-DIGEST"
+    });
+    if (!cfg.enabled) return;
+
+    const [settingsSnap, paymentsSnap, expensesSnap, payrollSnap, superAdminsSnap] =
+      await Promise.all([
+        db.doc("settings/default").get(),
+        db.collection("payments").limit(500).get(),
+        db.collection("expenses").limit(500).get(),
+        db.collection("trainerPayroll").where("month", "==", targetMonth).limit(300).get(),
+        db.collection("users").where("role", "==", "SUPER_ADMIN").limit(25).get()
+      ]);
+
+    let revenuePaise = 0;
+    let revenueCount = 0;
+    for (const pDoc of paymentsSnap.docs) {
+      const p = pDoc.data() || {};
+      if (p.isDeleted === true) continue;
+      if (String(p.paymentDate || "").startsWith(targetMonth)) {
+        revenueCount++;
+        revenuePaise += Math.max(0, Math.round(Number(p.amountPaid || 0)));
+      }
+    }
+
+    let operatingExpensesPaise = 0;
+    let linkedPayrollExpensesPaise = 0;
+    for (const eDoc of expensesSnap.docs) {
+      const e = eDoc.data() || {};
+      if (e.isDeleted === true) continue;
+      if (String(e.date || "").startsWith(targetMonth)) {
+        const amt = Math.max(0, Math.round(Number(e.amount || 0)));
+        if (e.linkedPayrollId) linkedPayrollExpensesPaise += amt;
+        else operatingExpensesPaise += amt;
+      }
+    }
+
+    let payrollPaidPaise = 0;
+    let payrollPaidCount = 0;
+    let payrollPendingPaise = 0;
+    let payrollPendingCount = 0;
+    for (const payDoc of payrollSnap.docs) {
+      const pay = payDoc.data() || {};
+      if (pay.isDeleted === true) continue;
+      const net = Math.max(0, Math.round(Number(pay.netPayable || 0)));
+      if (pay.status === "Paid") {
+        payrollPaidCount++;
+        payrollPaidPaise += net;
+      } else {
+        payrollPendingCount++;
+        payrollPendingPaise += net;
+      }
+    }
+
+    const totalOutflowPaise =
+      operatingExpensesPaise + Math.max(linkedPayrollExpensesPaise, payrollPaidPaise);
+    const netSurplusPaise = revenuePaise - totalOutflowPaise;
+
+    const settings = settingsSnap.exists ? settingsSnap.data() || {} : {};
+    const monthlySmsUsed =
+      settings.monthlySmsMonth === targetMonth
+        ? Math.max(0, Math.round(Number(settings.monthlySmsCount ?? 0)))
+        : 0;
+    const dailySmsCap = Math.max(0, Math.round(Number(settings.dailySmsCap ?? 250)));
+    const estimatedSmsCostPaise = monthlySmsUsed * 25;
+
+    const surplusLabel =
+      netSurplusPaise >= 0
+        ? `Net surplus: ${formatServerInrFromPaise(netSurplusPaise)}`
+        : `Net deficit: -${formatServerInrFromPaise(Math.abs(netSurplusPaise))}`;
+
+    const summaryLine = [
+      `Revenue: ${formatServerInrFromPaise(revenuePaise)} (${revenueCount} receipts)`,
+      `Operating expenses: ${formatServerInrFromPaise(operatingExpensesPaise)}`,
+      `Payroll paid: ${formatServerInrFromPaise(payrollPaidPaise)} (${payrollPaidCount}) / pending: ${formatServerInrFromPaise(payrollPendingPaise)} (${payrollPendingCount})`,
+      surplusLabel,
+      `SMS sent: ${monthlySmsUsed} (est. ${formatServerInrFromPaise(estimatedSmsCostPaise)}, cap ${dailySmsCap}/day)`
+    ].join(" · ");
+
+    let dispatched = 0;
+    for (const saDoc of superAdminsSnap.docs) {
+      const sa = saDoc.data() || {};
+      if (sa.isDeleted === true || sa.status !== "active" || sa.role !== "SUPER_ADMIN") continue;
+      const name = String(sa.name || sa.email || "Super Admin");
+      await dispatchNotificationPipeline(db, {
+        ruleId: cfg.ruleId,
+        templateId: cfg.templateId,
+        category: cfg.category,
+        priority: cfg.priority,
+        recipientId: saDoc.id,
+        recipientEmail: String(sa.email || "") || undefined,
+        recipientPhone: String(sa.mobile || "") || undefined,
+        recipientLabel: name,
+        recipientRole: "SUPER_ADMIN",
+        title: `Monthly Finance & SMS Digest (${targetMonth})`,
+        message: summaryLine,
+        emailSubject: `BugSpotter Monthly Finance Digest (${targetMonth})`,
+        emailBody: `Hello ${name}, monthly executive finance & SMS digest for ${targetMonth}: ${summaryLine}`,
+        smsBody: renderServerTemplate(cfg.smsBody, { name, month: targetMonth }),
+        dltTemplateId: cfg.dltTemplateId,
+        monthLabel: targetMonth,
+        dedupeKey: buildServerDedupeKey(cfg.ruleId, saDoc.id, targetMonth),
+        channels: cfg.channels,
+        respectQuietHours: cfg.respectQuietHours,
+        link: { tab: "reports", label: "Financial Reports" },
+        actorUid: "system",
+        targetIsDeleted: false
+      });
+      dispatched++;
+    }
+
+    if (dispatched > 0) {
+      const logId = `log-${Date.now()}-${Math.floor(Math.random() * 100000)}`;
+      await db.doc(`auditLogs/${logId}`).set({
+        id: logId,
+        userId: "system",
+        action: "Create",
+        timestamp: FieldValue.serverTimestamp(),
+        category: "Notifications",
+        description: `Scheduled Super Admin Monthly Finance Digest (${targetMonth}) dispatched to ${dispatched} Super Admin(s).`,
+        userRole: "SYSTEM"
+      });
+    }
+  }
+);
+
+/**
+ * Step 4 Scheduled Job (Jan 1 09:00 IST): Super Admin Annual Governance, Finance & Archive Retention Digest.
+ * Strictly isolated to SUPER_ADMIN accounts only.
+ */
+export const scheduledSuperAdminAnnualDigest = onSchedule(
+  { schedule: "0 9 1 1 *", timeZone: "Asia/Kolkata", region: REGION },
+  async () => {
+    const db = getDb();
+    const now = new Date();
+    const todayIst = getServerIstDateString(now);
+    const targetYear = String(Math.max(2000, Number(todayIst.slice(0, 4)) - 1));
+
+    const cfg = await resolveServerRuleAndTemplate(db, {
+      ruleId: "rule-superadmin-yearly-digest",
+      templateId: "tpl-yearly-digest",
+      category: "System",
+      priority: "low",
+      channels: ["in_app", "email"],
+      respectQuietHours: true,
+      inAppTitle: "Annual Audit & Retention Summary",
+      inAppBody: "Annual workspace summary and retention audit notice.",
+      emailSubject: "BugSpotter Annual Summary",
+      emailBody: "Hello {name}, your annual BugSpotter ERP governance report is ready.",
+      smsBody: "BugSpotter ERP: Annual governance summary ready.",
+      dltTemplateId: "DLT-BS-YEARLY-DIGEST"
+    });
+    if (!cfg.enabled) return;
+
+    const [
+      settingsSnap,
+      paymentsSnap,
+      expensesSnap,
+      payrollSnap,
+      studentsSnap,
+      auditSnap,
+      superAdminsSnap,
+      binStats
+    ] = await Promise.all([
+      db.doc("settings/default").get(),
+      db.collection("payments").limit(500).get(),
+      db.collection("expenses").limit(500).get(),
+      db.collection("trainerPayroll").limit(500).get(),
+      db.collection("students").limit(500).get(),
+      db.collection("auditLogs").limit(500).get(),
+      db.collection("users").where("role", "==", "SUPER_ADMIN").limit(25).get(),
+      fetchServerRecycleBinSnapshot(db, 30, now.getTime())
+    ]);
+
+    let revenuePaise = 0;
+    for (const pDoc of paymentsSnap.docs) {
+      const p = pDoc.data() || {};
+      if (p.isDeleted === true) continue;
+      if (String(p.paymentDate || "").startsWith(targetYear)) {
+        revenuePaise += Math.max(0, Math.round(Number(p.amountPaid || 0)));
+      }
+    }
+
+    let operatingExpensesPaise = 0;
+    let linkedPayrollExpensesPaise = 0;
+    for (const eDoc of expensesSnap.docs) {
+      const e = eDoc.data() || {};
+      if (e.isDeleted === true) continue;
+      if (String(e.date || "").startsWith(targetYear)) {
+        const amt = Math.max(0, Math.round(Number(e.amount || 0)));
+        if (e.linkedPayrollId) linkedPayrollExpensesPaise += amt;
+        else operatingExpensesPaise += amt;
+      }
+    }
+
+    let payrollPaidPaise = 0;
+    for (const payDoc of payrollSnap.docs) {
+      const pay = payDoc.data() || {};
+      if (pay.isDeleted === true) continue;
+      if (String(pay.month || "").startsWith(targetYear) && pay.status === "Paid") {
+        payrollPaidPaise += Math.max(0, Math.round(Number(pay.netPayable || 0)));
+      }
+    }
+
+    const totalOutflowPaise =
+      operatingExpensesPaise + Math.max(linkedPayrollExpensesPaise, payrollPaidPaise);
+    const netSurplusPaise = revenuePaise - totalOutflowPaise;
+
+    let activeStudentsCount = 0;
+    let completedStudentsCount = 0;
+    let otherStudentsCount = 0;
+    for (const stDoc of studentsSnap.docs) {
+      const st = stDoc.data() || {};
+      if (st.isDeleted === true) continue;
+      if (st.status === "Active") activeStudentsCount++;
+      else if (st.status === "Completed") completedStudentsCount++;
+      else otherStudentsCount++;
+    }
+
+    const settings = settingsSnap.exists ? settingsSnap.data() || {} : {};
+    const retentionDays = Math.min(
+      3650,
+      Math.max(1, Math.round(Number(settings.recycleBinRetentionDays ?? 90)))
+    );
+
+    const surplusText =
+      netSurplusPaise >= 0
+        ? `Net surplus: ${formatServerInrFromPaise(netSurplusPaise)}`
+        : `Net deficit: -${formatServerInrFromPaise(Math.abs(netSurplusPaise))}`;
+
+    const summaryLine = [
+      `${targetYear} Revenue: ${formatServerInrFromPaise(revenuePaise)}`,
+      `Outflow: ${formatServerInrFromPaise(totalOutflowPaise)} (${surplusText})`,
+      `Students — Active: ${activeStudentsCount}, Completed: ${completedStudentsCount}, Other: ${otherStudentsCount}`,
+      `Recycle Bin: ${binStats.totalSoftDeleted} item(s) (${binStats.expiringSoon} expiring in 30d, ${retentionDays}d retention)`,
+      `Audit log events: ${auditSnap.size}`
+    ].join(" · ");
+
+    let dispatched = 0;
+    for (const saDoc of superAdminsSnap.docs) {
+      const sa = saDoc.data() || {};
+      if (sa.isDeleted === true || sa.status !== "active" || sa.role !== "SUPER_ADMIN") continue;
+      const name = String(sa.name || sa.email || "Super Admin");
+      await dispatchNotificationPipeline(db, {
+        ruleId: cfg.ruleId,
+        templateId: cfg.templateId,
+        category: cfg.category,
+        priority: cfg.priority,
+        recipientId: saDoc.id,
+        recipientEmail: String(sa.email || "") || undefined,
+        recipientPhone: String(sa.mobile || "") || undefined,
+        recipientLabel: name,
+        recipientRole: "SUPER_ADMIN",
+        title: `Annual Governance & Retention Digest (${targetYear})`,
+        message: summaryLine,
+        emailSubject: `BugSpotter Annual Governance Summary (${targetYear})`,
+        emailBody: `Hello ${name}, annual executive governance & Recycle Bin retention digest for ${targetYear}: ${summaryLine}`,
+        smsBody: renderServerTemplate(cfg.smsBody, { name }),
+        dltTemplateId: cfg.dltTemplateId,
+        monthLabel: targetYear,
+        dedupeKey: buildServerDedupeKey(cfg.ruleId, saDoc.id, targetYear),
+        channels: cfg.channels,
+        respectQuietHours: cfg.respectQuietHours,
+        link: { tab: "settings", label: "Audit & Retention Settings" },
+        actorUid: "system",
+        targetIsDeleted: false
+      });
+      dispatched++;
+    }
+
+    if (dispatched > 0) {
+      const logId = `log-${Date.now()}-${Math.floor(Math.random() * 100000)}`;
+      await db.doc(`auditLogs/${logId}`).set({
+        id: logId,
+        userId: "system",
+        action: "Create",
+        timestamp: FieldValue.serverTimestamp(),
+        category: "Notifications",
+        description: `Scheduled Super Admin Annual Governance Digest (${targetYear}) dispatched to ${dispatched} Super Admin(s).`,
+        userRole: "SYSTEM"
+      });
+    }
+  }
+);
+
+const SERVER_PURGEABLE_COLLECTIONS = [
+  "students",
+  "studentRoster",
+  "courses",
+  "courseSyllabi",
+  "batches",
+  "facultyProfiles",
+  "trainerBatchAssignments",
+  "teachers",
+  "teacherInvites",
+  "batchAssignments",
+  "studentAttendanceSummary",
+  "recycleBinDocuments",
+  "notifications",
+  "users"
+] as const;
+
+const SERVER_BACKUP_COLLECTIONS = [
+  "settings",
+  "settingsPublic",
+  "rolePermissions",
+  "meta",
+  "users",
+  "courses",
+  "courseSyllabi",
+  "batches",
+  "facultyProfiles",
+  "teachers",
+  "teacherInvites",
+  "students",
+  "studentRoster",
+  "studentAttendanceSummary",
+  "batchAssignments",
+  "trainerBatchAssignments",
+  "attendance",
+  "syllabusProgress",
+  "assessments",
+  "marks",
+  "payments",
+  "trainerPayroll",
+  "expenses",
+  "notifications",
+  "notificationRules",
+  "notificationTemplates",
+  "notificationPreferences",
+  "notificationLogs",
+  "recycleBinDocuments",
+  "exportHistory",
+  "auditLogs"
+] as const;
+
+function serializeServerBackupVal(val: unknown): any {
+  if (val === null || val === undefined) return val;
+  if (val instanceof Date) {
+    return { __bsTimestampIso: val.toISOString() };
+  }
+  if (typeof val === "object" && val !== null && "toDate" in val && typeof (val as { toDate: () => Date }).toDate === "function") {
+    return { __bsTimestampIso: (val as { toDate: () => Date }).toDate().toISOString() };
+  }
+  if (Array.isArray(val)) {
+    return val.map(serializeServerBackupVal);
+  }
+  if (typeof val === "object") {
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      if (v !== undefined) out[k] = serializeServerBackupVal(v);
+    }
+    return out;
+  }
+  return val;
+}
+
+function sortKeysDeepServer(obj: unknown): any {
+  if (obj === null || typeof obj !== "object") return obj;
+  if (Array.isArray(obj)) return obj.map(sortKeysDeepServer);
+  const out: Record<string, any> = {};
+  for (const k of Object.keys(obj as Record<string, unknown>).sort()) {
+    out[k] = sortKeysDeepServer((obj as Record<string, unknown>)[k]);
+  }
+  return out;
+}
+
+function computeServerBackupChecksum(
+  collections: Record<string, Array<{ id: string; data: Record<string, any> }>>
+): string {
+  const ordered: Record<string, Array<{ id: string; data: Record<string, any> }>> = {};
+  for (const name of Object.keys(collections).sort()) {
+    ordered[name] = [...(collections[name] || [])]
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map((item) => ({ id: item.id, data: sortKeysDeepServer(item.data) }));
+  }
+  const canonical = JSON.stringify(ordered);
+  let h1 = 0x811c9dc5;
+  let h2 = 0x84222325;
+  for (let i = 0; i < canonical.length; i++) {
+    const code = canonical.charCodeAt(i);
+    h1 ^= code;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= (code + (i & 0xff)) & 0xffff;
+    h2 = Math.imul(h2, 0x01000193);
+  }
+  const p1 = (h1 >>> 0).toString(16).padStart(8, "0");
+  const p2 = (h2 >>> 0).toString(16).padStart(8, "0");
+  return `fnv-${p1}${p2}-${canonical.length.toString(16)}`;
+}
+
+/**
+ * Scheduled Daily Recycle Bin Purge (01:00 IST):
+ * Permanently removes expired soft-deleted records (`expiresAt <= now`) across non-financial collections.
+ * Never deletes payments, trainerPayroll, or expenses.
+ */
+export const scheduledRecycleBinPurge = onSchedule(
+  { schedule: "0 1 * * *", timeZone: "Asia/Kolkata", region: REGION },
+  async () => {
+    const db = getDb();
+    const nowTs = Timestamp.now();
+    let purgedCount = 0;
+    const refsToDelete: DocumentReference[] = [];
+
+    for (const colName of SERVER_PURGEABLE_COLLECTIONS) {
+      const snap = await db
+        .collection(colName)
+        .where("isDeleted", "==", true)
+        .where("expiresAt", "<=", nowTs)
+        .limit(300)
+        .get();
+
+      for (const d of snap.docs) {
+        const data = d.data() || {};
+        if (colName === "users" && data.role === "SUPER_ADMIN") continue;
+        refsToDelete.push(d.ref);
+      }
+    }
+
+    const MAX_OPS = 420;
+    for (let i = 0; i < refsToDelete.length; i += MAX_OPS) {
+      const wb = db.batch();
+      const slice = refsToDelete.slice(i, i + MAX_OPS);
+      for (const ref of slice) {
+        wb.delete(ref);
+      }
+      await wb.commit();
+      purgedCount += slice.length;
+    }
+
+    if (purgedCount > 0) {
+      const logId = `log-${Date.now()}-${Math.floor(Math.random() * 100000)}`;
+      await db.doc(`auditLogs/${logId}`).set({
+        id: logId,
+        userId: "system",
+        action: "Purge",
+        timestamp: FieldValue.serverTimestamp(),
+        category: "RecycleBin",
+        description: `Scheduled Recycle Bin purge permanently deleted ${purgedCount} expired record(s).`,
+        userRole: "SYSTEM"
+      });
+    }
+  }
+);
+
+/**
+ * Scheduled Daily Full Backup (02:00 IST):
+ * Captures chunked JSON snapshots across all workspace collections and retains the latest 30 scheduled backups.
+ */
+export const scheduledDailyBackup = onSchedule(
+  { schedule: "0 2 * * *", timeZone: "Asia/Kolkata", region: REGION },
+  async () => {
+    const db = getDb();
+    const backupId = `bkp-${Date.now()}-${Math.floor(Math.random() * 100000)}`;
+    const collectionsData: Record<string, Array<{ id: string; data: Record<string, any> }>> = {};
+    const collectionCounts: Record<string, number> = {};
+    let totalRecords = 0;
+
+    for (const colName of SERVER_BACKUP_COLLECTIONS) {
+      const snap = await db.collection(colName).get();
+      const docsList = snap.docs.map((d) => ({
+        id: d.id,
+        data: serializeServerBackupVal(d.data())
+      }));
+      collectionsData[colName] = docsList;
+      collectionCounts[colName] = docsList.length;
+      totalRecords += docsList.length;
+    }
+
+    const checksum = computeServerBackupChecksum(collectionsData);
+    const snapshot = {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      trigger: "scheduled",
+      createdByUid: "system",
+      createdByName: "Scheduled Daily Backup",
+      notes: "Automated 02:00 IST snapshot",
+      checksum,
+      collections: collectionsData
+    };
+
+    const jsonText = JSON.stringify(snapshot);
+    const maxChunkChars = 320_000;
+    const rawChunks: string[] = [];
+    for (let offset = 0; offset < jsonText.length; offset += maxChunkChars) {
+      rawChunks.push(jsonText.slice(offset, offset + maxChunkChars));
+    }
+    if (rawChunks.length === 0) rawChunks.push("{}");
+
+    const wbManifest = db.batch();
+    wbManifest.set(db.doc(`backups/${backupId}`), {
+      id: backupId,
+      trigger: "scheduled",
+      createdByUid: "system",
+      createdByName: "Scheduled Daily Backup",
+      createdAt: FieldValue.serverTimestamp(),
+      totalRecords,
+      totalBytes: jsonText.length,
+      chunkCount: rawChunks.length,
+      checksum,
+      collectionCounts,
+      notes: "Automated 02:00 IST snapshot",
+      version: 1
+    });
+
+    const ops: Array<{ ref: DocumentReference; data: Record<string, any> }> = [];
+    rawChunks.forEach((payload, index) => {
+      const chunkId = `chunk-${String(index).padStart(4, "0")}`;
+      ops.push({
+        ref: db.doc(`backups/${backupId}/chunks/${chunkId}`),
+        data: {
+          id: chunkId,
+          backupId,
+          index,
+          totalChunks: rawChunks.length,
+          payload,
+          byteLength: payload.length,
+          createdAt: FieldValue.serverTimestamp()
+        }
+      });
+    });
+
+    await wbManifest.commit();
+
+    const MAX_OPS = 380;
+    for (let i = 0; i < ops.length; i += MAX_OPS) {
+      const wb = db.batch();
+      for (const item of ops.slice(i, i + MAX_OPS)) {
+        wb.set(item.ref, item.data);
+      }
+      await wb.commit();
+    }
+
+    // Retain only the newest 30 scheduled backups
+    const oldScheduledSnap = await db
+      .collection("backups")
+      .where("trigger", "==", "scheduled")
+      .orderBy("createdAt", "desc")
+      .get();
+
+    if (oldScheduledSnap.docs.length > 30) {
+      const toPrune = oldScheduledSnap.docs.slice(30);
+      for (const oldDoc of toPrune) {
+        const chunksSnap = await oldDoc.ref.collection("chunks").get();
+        const delRefs = [...chunksSnap.docs.map((c) => c.ref), oldDoc.ref];
+        for (let i = 0; i < delRefs.length; i += 420) {
+          const wb = db.batch();
+          delRefs.slice(i, i + 420).forEach((r) => wb.delete(r));
+          await wb.commit();
+        }
+      }
+    }
+
+    const logId = `log-${Date.now()}-${Math.floor(Math.random() * 100000)}`;
+    await db.doc(`auditLogs/${logId}`).set({
+      id: logId,
+      userId: "system",
+      action: "Export",
+      timestamp: FieldValue.serverTimestamp(),
+      category: "Settings",
+      description: `Scheduled daily backup ${backupId} captured ${totalRecords} records (${Math.round(
+        jsonText.length / 1024
+      )} KB).`,
+      userRole: "SYSTEM"
+    });
+  }
+);
+
+
 
 

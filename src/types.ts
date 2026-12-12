@@ -716,3 +716,89 @@ export interface ExportPreviewResult {
   sampleRows: Array<Record<string, any>>;
   maskedFieldsNotice: string[];
 }
+
+export type RecycleBinCollectionName =
+  | "students"
+  | "courses"
+  | "batches"
+  | "facultyProfiles"
+  | "teachers"
+  | "teacherInvites"
+  | "batchAssignments"
+  | "trainerBatchAssignments"
+  | "studentAttendanceSummary"
+  | "recycleBinDocuments"
+  | "users"
+  | "notifications";
+
+export interface RecycleBinEntry {
+  id: string;
+  collection: RecycleBinCollectionName;
+  label: string;
+  secondaryLabel: string;
+  deletedAt: Date | null;
+  deletedBy: string;
+  deletedByName: string;
+  deletedByEmail: string;
+  deletedByRole: string;
+  deleteReason: string;
+  expiresAt: Date | null;
+  daysRemaining: number | null;
+  deleteBatchId: string;
+  rawData: Record<string, any>;
+}
+
+export type BackupTrigger = "manual" | "scheduled" | "pre_reset" | "import";
+
+export type BackupRestoreMode = "merge" | "replace";
+
+export interface BackupRecord {
+  id: string;
+  trigger: BackupTrigger;
+  createdByUid: string;
+  createdByName: string;
+  createdByEmail?: string;
+  createdAt: any;
+  totalRecords: number;
+  totalBytes: number;
+  chunkCount: number;
+  checksum: string;
+  collectionCounts: Record<string, number>;
+  notes?: string;
+  version: number;
+}
+
+export interface BackupChunk {
+  id: string;
+  backupId: string;
+  index: number;
+  totalChunks: number;
+  payload: string;
+  byteLength: number;
+  createdAt: any;
+}
+
+export interface BackupSnapshotPayload {
+  version: number;
+  exportedAt: string;
+  trigger: BackupTrigger;
+  createdByUid: string;
+  createdByName: string;
+  createdByEmail?: string;
+  notes?: string;
+  checksum: string;
+  collections: Record<string, Array<{ id: string; data: Record<string, any> }>>;
+}
+
+export interface BackupRestorePreview {
+  version: number;
+  exportedAt: string;
+  trigger: BackupTrigger;
+  createdByName: string;
+  notes?: string;
+  checksumValid: boolean;
+  checksum: string;
+  totalRecords: number;
+  collectionCounts: Array<{ collection: string; count: number }>;
+}
+

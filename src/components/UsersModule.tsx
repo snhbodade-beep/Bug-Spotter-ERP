@@ -304,7 +304,7 @@ export default function UsersModule({
                 {canManageUsers && isMe && (
                   <div className="pt-3 border-t border-erp-border text-[11px] text-erp-muted flex items-center gap-1.5">
                     <ShieldCheck className="w-3.5 h-3.5 text-erp-primary shrink-0" />
-                    <span>Active SUPER_ADMIN session (self-modification locked).</span>
+                    <span>Active SUPER_ADMIN session (role &amp; status protected from self-lockout).</span>
                   </div>
                 )}
               </div>
@@ -409,6 +409,28 @@ export default function UsersModule({
                   <Check className="w-4 h-4 text-[var(--erp-success)] mx-auto" />
                 </td>
                 <td className="p-3.5 text-center font-semibold text-[var(--erp-warning-ink)]">No Finance / Own Batches</td>
+              </tr>
+              <tr className="erp-table-row">
+                <td className="p-3.5 font-semibold text-erp-ink">Recycle Bin Inspection &amp; Soft-Delete Restore</td>
+                <td className="p-3.5 text-center">
+                  <Check className="w-4 h-4 text-[var(--erp-success)] mx-auto" />
+                </td>
+                <td className="p-3.5 text-center">
+                  <Check className="w-4 h-4 text-[var(--erp-success)] mx-auto" />
+                </td>
+                <td className="p-3.5 text-center">—</td>
+                <td className="p-3.5 text-center">—</td>
+                <td className="p-3.5 text-center">—</td>
+              </tr>
+              <tr className="erp-table-row">
+                <td className="p-3.5 font-semibold text-erp-ink">Permanent Purge &amp; Full Cloud Backup / Restore</td>
+                <td className="p-3.5 text-center">
+                  <Check className="w-4 h-4 text-[var(--erp-success)] mx-auto" />
+                </td>
+                <td className="p-3.5 text-center">—</td>
+                <td className="p-3.5 text-center">—</td>
+                <td className="p-3.5 text-center">—</td>
+                <td className="p-3.5 text-center">—</td>
               </tr>
             </tbody>
           </table>

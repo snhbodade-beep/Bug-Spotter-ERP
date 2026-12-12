@@ -10,18 +10,28 @@ import {
   CheckCircle2,
   Phone,
   AlertTriangle,
-  Bell
+  Bell,
+  ArchiveRestore,
+  HardDriveDownload
 } from "lucide-react";
-import { AuditLog, InstituteSettings } from "../types";
+import { AuditLog, Batch, InstituteSettings, User } from "../types";
 import type { StudentPhoneMigrationResult } from "../services/erpFirestore";
 import PrismaErModule from "./PrismaErModule";
+import RecycleBinPanel from "./RecycleBinPanel";
+import BackupRestorePanel from "./BackupRestorePanel";
 import {
   clearFormDraft,
   loadFormDraft,
   saveFormDraft,
   setDemoSwitcherVisibilityPref
 } from "../utils/authSecurity";
-import { formatTimestampReadable } from "../utils/rbac";
+import {
+  canAccessRecycleBin,
+  canManageBackups,
+  formatTimestampReadable
+} from "../utils/rbac";
+
+type SettingsSubTab = "settings" | "logs" | "recycle-bin" | "backup" | "schema";
 
 interface SettingsAuditModuleProps {
   settings: InstituteSettings;
@@ -32,6 +42,10 @@ interface SettingsAuditModuleProps {
   onOpenNotificationsCenter?: () => void;
   canEditSettings?: boolean;
   draftUserEmail?: string | null;
+  currentUser?: User | null;
+  batches?: Batch[];
+  onRefreshWorkspace?: () => Promise<void> | void;
+  initialSubTab?: SettingsSubTab;
 }
 
 const DRAFT_KEY = "settings-form";
@@ -44,9 +58,21 @@ export default function SettingsAuditModule({
   onMigrateStudentPhones,
   onOpenNotificationsCenter,
   canEditSettings = true,
-  draftUserEmail
+  draftUserEmail,
+  currentUser,
+  batches = [],
+  onRefreshWorkspace,
+  initialSubTab
 }: SettingsAuditModuleProps) {
-  const [activeSubTab, setActiveSubTab] = useState<"settings" | "logs" | "schema">("settings");
+  const canShowRecycleBin = Boolean(currentUser && canAccessRecycleBin(currentUser.role));
+  const canShowBackups = Boolean(currentUser && canManageBackups(currentUser.role));
+  const [activeSubTab, setActiveSubTab] = useState<SettingsSubTab>(initialSubTab || "settings");
+
+  useEffect(() => {
+    if (initialSubTab) {
+      setActiveSubTab(initialSubTab);
+    }
+  }, [initialSubTab]);
 
   // Search for audit logs
   const [auditSearch, setAuditSearch] = useState("");
@@ -69,6 +95,9 @@ export default function SettingsAuditModule({
   );
   const [attEditWindowDays, setAttEditWindowDays] = useState(
     Number(settings.attendanceEditWindowDays ?? 7)
+  );
+  const [recycleBinRetentionDays, setRecycleBinRetentionDays] = useState(
+    Number(settings.recycleBinRetentionDays ?? 90)
   );
   const [showDemoSwitcherFlag, setShowDemoSwitcherFlag] = useState<boolean>(
     settings.showDemoSwitcher !== undefined ? settings.showDemoSwitcher : true
@@ -129,6 +158,9 @@ export default function SettingsAuditModule({
       if (saved.attGreenThreshold !== undefined) setAttGreenThreshold(Number(saved.attGreenThreshold));
       if (saved.attAmberThreshold !== undefined) setAttAmberThreshold(Number(saved.attAmberThreshold));
       if (saved.attEditWindowDays !== undefined) setAttEditWindowDays(Number(saved.attEditWindowDays));
+      if (saved.recycleBinRetentionDays !== undefined) {
+        setRecycleBinRetentionDays(Number(saved.recycleBinRetentionDays));
+      }
       if (saved.showDemoSwitcherFlag !== undefined) setShowDemoSwitcherFlag(saved.showDemoSwitcherFlag);
       if (saved.notifEnabled !== undefined) setNotifEnabled(Boolean(saved.notifEnabled));
       if (saved.notifSendHourIst !== undefined) setNotifSendHourIst(Number(saved.notifSendHourIst));
@@ -160,6 +192,7 @@ export default function SettingsAuditModule({
     setAttGreenThreshold(Number(settings.attendanceGreenThreshold ?? 85));
     setAttAmberThreshold(Number(settings.attendanceAmberThreshold ?? 75));
     setAttEditWindowDays(Number(settings.attendanceEditWindowDays ?? 7));
+    setRecycleBinRetentionDays(Number(settings.recycleBinRetentionDays ?? 90));
     setShowDemoSwitcherFlag(settings.showDemoSwitcher !== undefined ? settings.showDemoSwitcher : true);
     setNotifEnabled(settings.notificationsEnabled ?? true);
     setNotifSendHourIst(Number(settings.notificationSendHourIst ?? 9));
@@ -189,6 +222,7 @@ export default function SettingsAuditModule({
     Number(attGreenThreshold) !== Number(settings.attendanceGreenThreshold ?? 85) ||
     Number(attAmberThreshold) !== Number(settings.attendanceAmberThreshold ?? 75) ||
     Number(attEditWindowDays) !== Number(settings.attendanceEditWindowDays ?? 7) ||
+    Number(recycleBinRetentionDays) !== Number(settings.recycleBinRetentionDays ?? 90) ||
     showDemoSwitcherFlag !== (settings.showDemoSwitcher !== undefined ? settings.showDemoSwitcher : true) ||
     notifEnabled !== (settings.notificationsEnabled ?? true) ||
     Number(notifSendHourIst) !== Number(settings.notificationSendHourIst ?? 9) ||
@@ -219,6 +253,7 @@ export default function SettingsAuditModule({
         attGreenThreshold,
         attAmberThreshold,
         attEditWindowDays,
+        recycleBinRetentionDays,
         showDemoSwitcherFlag,
         notifEnabled,
         notifSendHourIst,
@@ -252,6 +287,7 @@ export default function SettingsAuditModule({
     attGreenThreshold,
     attAmberThreshold,
     attEditWindowDays,
+    recycleBinRetentionDays,
     showDemoSwitcherFlag,
     notifEnabled,
     notifSendHourIst,
@@ -283,6 +319,7 @@ export default function SettingsAuditModule({
           attGreenThreshold,
           attAmberThreshold,
           attEditWindowDays,
+          recycleBinRetentionDays,
           showDemoSwitcherFlag,
           notifEnabled,
           notifSendHourIst,
@@ -317,6 +354,7 @@ export default function SettingsAuditModule({
     attGreenThreshold,
     attAmberThreshold,
     attEditWindowDays,
+    recycleBinRetentionDays,
     showDemoSwitcherFlag,
     notifEnabled,
     notifSendHourIst,
@@ -339,11 +377,13 @@ export default function SettingsAuditModule({
     const cleanGreen = Math.min(100, Math.max(1, Math.round(Number(attGreenThreshold || 85))));
     const cleanAmber = Math.min(cleanGreen, Math.max(0, Math.round(Number(attAmberThreshold || 75))));
     const cleanWindowDays = Math.min(90, Math.max(1, Math.round(Number(attEditWindowDays || 7))));
+    const cleanRetentionDays = Math.min(3650, Math.max(1, Math.round(Number(recycleBinRetentionDays || 90))));
     const cleanSendHour = Math.min(23, Math.max(0, Math.round(Number(notifSendHourIst || 9))));
     const cleanSmsCap = Math.min(10000, Math.max(0, Math.round(Number(dailySmsCap || 0))));
     setAttGreenThreshold(cleanGreen);
     setAttAmberThreshold(cleanAmber);
     setAttEditWindowDays(cleanWindowDays);
+    setRecycleBinRetentionDays(cleanRetentionDays);
     setNotifSendHourIst(cleanSendHour);
     setDailySmsCap(cleanSmsCap);
     setDemoSwitcherVisibilityPref(showDemoSwitcherFlag);
@@ -359,6 +399,7 @@ export default function SettingsAuditModule({
       attendanceGreenThreshold: cleanGreen,
       attendanceAmberThreshold: cleanAmber,
       attendanceEditWindowDays: cleanWindowDays,
+      recycleBinRetentionDays: cleanRetentionDays,
       showDemoSwitcher: showDemoSwitcherFlag,
       notificationsEnabled: notifEnabled,
       notificationSendHourIst: cleanSendHour,
@@ -443,6 +484,36 @@ export default function SettingsAuditModule({
             <Activity className="w-4 h-4" /> Chronological Audit Logs ({logs.length})
           </span>
         </button>
+        {canShowRecycleBin && (
+          <button
+            type="button"
+            onClick={() => setActiveSubTab("recycle-bin")}
+            className={`px-3.5 py-2 text-xs font-semibold transition-all rounded-[10px] cursor-pointer ${
+              activeSubTab === "recycle-bin"
+                ? "erp-sidebar-active"
+                : "text-erp-muted hover:text-erp-ink hover:bg-[var(--erp-bg-hover)]"
+            }`}
+          >
+            <span className="flex items-center gap-1.5">
+              <ArchiveRestore className="w-4 h-4" /> Recycle Bin &amp; Recovery
+            </span>
+          </button>
+        )}
+        {canShowBackups && (
+          <button
+            type="button"
+            onClick={() => setActiveSubTab("backup")}
+            className={`px-3.5 py-2 text-xs font-semibold transition-all rounded-[10px] cursor-pointer ${
+              activeSubTab === "backup"
+                ? "erp-sidebar-active"
+                : "text-erp-muted hover:text-erp-ink hover:bg-[var(--erp-bg-hover)]"
+            }`}
+          >
+            <span className="flex items-center gap-1.5">
+              <HardDriveDownload className="w-4 h-4" /> Backup &amp; Restore
+            </span>
+          </button>
+        )}
         <button
           onClick={() => setActiveSubTab("schema")}
           className={`px-3.5 py-2 text-xs font-semibold transition-all rounded-[10px] ${
@@ -635,6 +706,25 @@ export default function SettingsAuditModule({
                   />
                   <span className="text-[10px] text-erp-muted block">
                     Days teachers can edit daily attendance without admin override
+                  </span>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase tracking-wider">
+                    Recycle Bin Retention Window (Days)
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={1}
+                    max={3650}
+                    disabled={!canEditSettings}
+                    value={recycleBinRetentionDays}
+                    onChange={(e) => setRecycleBinRetentionDays(Number(e.target.value))}
+                    className="erp-input w-full text-sm px-3 py-2 font-mono tabular-nums disabled:opacity-60"
+                  />
+                  <span className="text-[10px] text-erp-muted block">
+                    Days soft-deleted records remain recoverable before automated purge (default 90)
                   </span>
                 </div>
 
@@ -1027,7 +1117,8 @@ export default function SettingsAuditModule({
               </div>
 
               <p className="text-xs text-erp-muted leading-relaxed">
-                Archive current snapshot to a backup key and reload the standard cohort demo database.
+                Automatically saves a full cloud <span className="font-mono">pre_reset</span> backup snapshot before
+                reloading the standard cohort demo dataset.
               </p>
 
               {!confirmResetOpen ? (
@@ -1043,7 +1134,7 @@ export default function SettingsAuditModule({
               ) : (
                 <div className="p-3 bg-[var(--erp-danger-soft)] border border-[var(--erp-danger-border)] rounded-[10px] space-y-2.5 text-xs">
                   <p className="text-[var(--erp-danger-ink)] font-semibold">
-                    Archive existing data to backup and restore factory sample dataset?
+                    Create a pre-reset cloud backup snapshot and restore the factory sample dataset?
                   </p>
                   <div className="flex justify-end gap-2">
                     <button
@@ -1114,7 +1205,8 @@ export default function SettingsAuditModule({
               <option value="Fees">Fees &amp; Billing</option>
               <option value="Expense">Expense book</option>
               <option value="Notifications">Notifications &amp; Delivery</option>
-              <option value="Settings">System settings</option>
+              <option value="RecycleBin">Recycle Bin &amp; Purge</option>
+              <option value="Settings">System settings &amp; Backups</option>
             </select>
           </div>
 
@@ -1161,6 +1253,21 @@ export default function SettingsAuditModule({
             </table>
           </div>
         </div>
+      )}
+
+      {activeSubTab === "recycle-bin" && currentUser && canShowRecycleBin && (
+        <RecycleBinPanel
+          currentUser={currentUser}
+          batches={batches}
+          onRefreshWorkspace={onRefreshWorkspace}
+        />
+      )}
+
+      {activeSubTab === "backup" && currentUser && canShowBackups && (
+        <BackupRestorePanel
+          currentUser={currentUser}
+          onWorkspaceRestored={onRefreshWorkspace}
+        />
       )}
 
       {activeSubTab === "schema" && <PrismaErModule />}

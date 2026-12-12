@@ -3,34 +3,53 @@ import assert from "node:assert/strict";
 import {
   DEFAULT_NOTIFICATION_RULES,
   DEFAULT_NOTIFICATION_TEMPLATES,
+  buildAdminDailyDigestData,
   buildContributorChangeVariables,
   buildDedupeKey,
   buildDefaultNotificationPreferences,
+  buildDeliveryLogsCsv,
   buildPayrollNotificationVariables,
+  buildSuperAdminAnnualDigestData,
+  buildSuperAdminMonthlyDigestData,
   canUserReadNotification,
   classifyStudentInstallmentsForReminders,
+  countExpiringRecycleBinItems,
   diffDaysIsoDate,
+  filterDeliveryLogs,
   findLinkedTeacherForFaculty,
   formatActorAttribution,
+  getDigestTargetUsers,
   getIstDateString,
   getLowAttendanceAlertThreshold,
   getPeriodKeyForDedupe,
+  getPreviousIstMonth,
+  getPreviousIstYear,
   getSmsAllowanceStatus,
   isNotificationTargetEligible,
   isStudentEligibleForNotification,
   isWithinQuietHours,
   mergeNotificationPreferences,
   renderTemplateString,
+  resolveBroadcastTargets,
   resolveChannelsForDispatch,
   resolveEffectiveRuleAndTemplate,
-  sanitizePayrollChannelText
+  sanitizePayrollChannelText,
+  summarizeDeliveryLogs
 } from "../src/utils/notificationEngine.ts";
 import type {
+  Batch,
+  Course,
+  Expense,
+  FeePayment,
   Notification,
+  NotificationLog,
   NotificationRule,
   NotificationTemplate,
   Student,
-  TeacherProfile
+  StudentAttendanceSummary,
+  TeacherProfile,
+  TrainerPayroll,
+  User
 } from "../src/types.ts";
 
 describe("Notification Engine Core (notificationEngine.ts)", () => {
@@ -404,4 +423,687 @@ describe("Notification Engine Core (notificationEngine.ts)", () => {
     assert.equal(deletedRes.overdue.length, 0);
     assert.equal(deletedRes.upcoming.length, 0);
   });
+
+  it("isolates Super Admin monthly & annual digests from Admin/staff and targets active non-deleted digest recipients", () => {
+    const monthlyDigest: Notification = {
+      id: "n-sa-month",
+      ruleId: "rule-superadmin-monthly-digest",
+      role: "SUPER_ADMIN",
+      recipientId: "sa-1",
+      createdByUid: "sa-1",
+      category: "System",
+      title: "Monthly Finance Digest",
+      message: "Confidential P&L",
+      type: "info",
+      timestamp: new Date().toISOString(),
+      read: false
+    };
+    const yearlyDigest: Notification = {
+      id: "n-sa-year",
+      ruleId: "rule-superadmin-yearly-digest",
+      role: "SUPER_ADMIN",
+      recipientId: "sa-1",
+      createdByUid: "sa-2",
+      category: "System",
+      title: "Annual Governance Digest",
+      message: "Retention summary",
+      type: "info",
+      timestamp: new Date().toISOString(),
+      read: false
+    };
+
+    // ADMIN, TEACHER, CONTRIBUTOR must never read another Super Admin's digest
+    assert.equal(canUserReadNotification(monthlyDigest, "admin-1", "ADMIN"), false);
+    assert.equal(canUserReadNotification(yearlyDigest, "admin-1", "ADMIN"), false);
+    assert.equal(canUserReadNotification(monthlyDigest, "teacher-1", "TEACHER"), false);
+    assert.equal(canUserReadNotification(monthlyDigest, "contrib-1", "CONTRIBUTOR"), false);
+    assert.equal(canUserReadNotification(monthlyDigest, "sa-2", "SUPER_ADMIN"), true);
+    assert.equal(canUserReadNotification(yearlyDigest, "sa-1", "SUPER_ADMIN"), true);
+
+    const sampleUsers: User[] = [
+      {
+        id: "sa-1",
+        uid: "sa-1",
+        name: "Super Admin",
+        email: "sa@bugspotter.in",
+        role: "SUPER_ADMIN",
+        status: "active",
+        authProvider: "password"
+      },
+      {
+        id: "admin-1",
+        uid: "admin-1",
+        name: "Operations Admin",
+        email: "admin@bugspotter.in",
+        role: "ADMIN",
+        status: "active",
+        authProvider: "password"
+      },
+      {
+        id: "admin-deleted",
+        uid: "admin-deleted",
+        name: "Deleted Admin",
+        email: "deladmin@bugspotter.in",
+        role: "ADMIN",
+        status: "active",
+        isDeleted: true,
+        authProvider: "password"
+      },
+      {
+        id: "sa-disabled",
+        uid: "sa-disabled",
+        name: "Disabled SA",
+        email: "dis@bugspotter.in",
+        role: "SUPER_ADMIN",
+        status: "disabled",
+        authProvider: "password"
+      },
+      {
+        id: "teacher-1",
+        uid: "teacher-1",
+        name: "Trainer",
+        email: "t@bugspotter.in",
+        role: "TEACHER",
+        status: "active",
+        authProvider: "password"
+      }
+    ];
+
+    assert.deepEqual(
+      getDigestTargetUsers(sampleUsers, "rule-admin-daily-digest").map((u) => u.uid),
+      ["sa-1", "admin-1"]
+    );
+    assert.deepEqual(
+      getDigestTargetUsers(sampleUsers, "rule-superadmin-monthly-digest").map((u) => u.uid),
+      ["sa-1"]
+    );
+    assert.deepEqual(
+      getDigestTargetUsers(sampleUsers, "rule-superadmin-yearly-digest").map((u) => u.uid),
+      ["sa-1"]
+    );
+  });
+
+  it("handles January IST rollover for previous month/year and builds Admin Daily Digest excluding Recycle Bin records", () => {
+    // 2027-01-01 09:00 IST = 2027-01-01 03:30 UTC
+    const janFirstIst = new Date("2027-01-01T03:30:00.000Z");
+    assert.equal(getPreviousIstMonth(janFirstIst), "2026-12");
+    assert.equal(getPreviousIstYear(janFirstIst), "2026");
+
+    const now = new Date("2026-04-11T05:00:00.000Z"); // 2026-04-11 10:30 IST
+    const payments: Array<FeePayment & { isDeleted?: boolean }> = [
+      {
+        id: "p1",
+        studentId: "s1",
+        studentName: "Riya",
+        courseName: "QA",
+        amountPaid: 1500000,
+        paymentDate: "2026-04-11T09:15:00+05:30",
+        paymentMethod: "UPI",
+        receiptNumber: "RCPT-1"
+      },
+      {
+        id: "p2-old",
+        studentId: "s1",
+        studentName: "Riya",
+        courseName: "QA",
+        amountPaid: 500000,
+        paymentDate: "2026-04-10",
+        paymentMethod: "Cash",
+        receiptNumber: "RCPT-2"
+      },
+      {
+        id: "p3-del",
+        studentId: "s1",
+        studentName: "Riya",
+        courseName: "QA",
+        amountPaid: 999900,
+        paymentDate: "2026-04-11",
+        paymentMethod: "Cash",
+        receiptNumber: "RCPT-3",
+        isDeleted: true
+      }
+    ];
+
+    const students: Student[] = [
+      {
+        id: "s1",
+        name: "Riya",
+        email: "riya@example.com",
+        phone: "9820411223",
+        courseId: "c1",
+        batchId: "b1",
+        registrationDate: "2026-01-10",
+        status: "Active",
+        paymentScheme: "Installments",
+        totalFee: 3000000,
+        discount: 0,
+        netPayable: 3000000,
+        installments: [
+          { id: "i1", dueDate: "2026-04-08", amount: 500000, status: "Overdue" },
+          { id: "i2", dueDate: "2026-04-14", amount: 600000, status: "Pending" }
+        ]
+      },
+      {
+        id: "s-del",
+        name: "Deleted Student",
+        email: "del@example.com",
+        phone: "9820411224",
+        courseId: "c1",
+        batchId: "b1",
+        registrationDate: "2026-01-10",
+        status: "Active",
+        isDeleted: true,
+        expiresAt: new Date("2026-04-14T00:00:00.000Z").toISOString(),
+        paymentScheme: "Installments",
+        totalFee: 3000000,
+        discount: 0,
+        netPayable: 3000000,
+        installments: [{ id: "i-del", dueDate: "2026-04-01", amount: 900000, status: "Overdue" }]
+      }
+    ];
+
+    const teachers: TeacherProfile[] = [
+      {
+        id: "t-pending",
+        uid: "t-pending",
+        name: "Pending Trainer",
+        email: "pt@bugspotter.in",
+        phone: "9820411225",
+        qualification: "B.Tech",
+        skills: [],
+        experienceYears: 2,
+        experienceSummary: "2 yrs",
+        approvalStatus: "Pending",
+        active: false,
+        assignedBatchIds: []
+      },
+      {
+        id: "t-pending-del",
+        uid: "t-pending-del",
+        name: "Deleted Pending",
+        email: "ptdel@bugspotter.in",
+        phone: "9820411226",
+        qualification: "B.Tech",
+        skills: [],
+        experienceYears: 2,
+        experienceSummary: "2 yrs",
+        approvalStatus: "Pending",
+        active: false,
+        assignedBatchIds: [],
+        isDeleted: true
+      }
+    ];
+
+    const attendanceSummaries: StudentAttendanceSummary[] = [
+      {
+        id: "att1",
+        studentId: "s1",
+        batchId: "b1",
+        courseId: "c1",
+        month: "2026-04",
+        totalClasses: 20,
+        attendedClasses: 12,
+        absentClasses: 8,
+        leaves: 0,
+        attendancePercentage: 60,
+        updatedBy: "admin-1"
+      },
+      {
+        id: "att-del-stu",
+        studentId: "s-del",
+        batchId: "b1",
+        courseId: "c1",
+        month: "2026-04",
+        totalClasses: 20,
+        attendedClasses: 5,
+        absentClasses: 15,
+        leaves: 0,
+        attendancePercentage: 25,
+        updatedBy: "admin-1"
+      }
+    ];
+
+    const daily = buildAdminDailyDigestData({
+      payments,
+      students,
+      teachers,
+      attendanceSummaries,
+      recycleBinItems: [
+        { isDeleted: true, expiresAt: new Date("2026-04-16T00:00:00.000Z").toISOString() },
+        { isDeleted: true, expiresAt: new Date("2026-06-01T00:00:00.000Z").toISOString() }
+      ],
+      settings: { attendanceGreenThreshold: 85, attendanceAmberThreshold: 75 },
+      now
+    });
+
+    assert.equal(daily.dateYmd, "2026-04-11");
+    assert.equal(daily.todayCollectionsCount, 1);
+    assert.equal(daily.todayCollectionsPaise, 1500000);
+    assert.equal(daily.overdueInstallmentsCount, 1);
+    assert.equal(daily.overdueInstallmentsPaise, 500000);
+    assert.equal(daily.upcomingInstallmentsCount, 1);
+    assert.equal(daily.upcomingInstallmentsPaise, 600000);
+    assert.equal(daily.pendingTrainerApprovalsCount, 1);
+    assert.equal(daily.lowAttendanceFlagsCount, 1);
+    // s-del expires 2026-04-14 (within 7d) + 1 extra recycleBinItem expires 2026-04-16 (within 7d) = 2
+    assert.equal(daily.expiringRecycleBinCount, 2);
+    assert.ok(daily.summaryLine.includes("Recycle Bin expiring in 7d: 2"));
+  });
+
+  it("builds Super Admin Monthly & Annual Digests with integer paise, no linked-payroll double counting, and retention metrics", () => {
+    const payments: FeePayment[] = [
+      {
+        id: "p1",
+        studentId: "s1",
+        studentName: "Riya",
+        courseName: "QA",
+        amountPaid: 5000000, // ₹50,000
+        paymentDate: "2026-03-15",
+        paymentMethod: "UPI",
+        receiptNumber: "R1"
+      },
+      {
+        id: "p2",
+        studentId: "s2",
+        studentName: "Kabir",
+        courseName: "SDET",
+        amountPaid: 2000000, // ₹20,000
+        paymentDate: "2026-04-02",
+        paymentMethod: "Card",
+        receiptNumber: "R2"
+      }
+    ];
+
+    const expenses: Expense[] = [
+      {
+        id: "e1",
+        date: "2026-03-10",
+        category: "Office Rent",
+        amount: 1000000, // ₹10,000 operating
+        vendor: "Landlord",
+        paidTo: "Landlord",
+        description: "Rent",
+        paymentMethod: "Bank Transfer",
+        status: "Paid"
+      },
+      {
+        id: "e2-linked",
+        date: "2026-03-31",
+        category: "Trainer Salaries",
+        amount: 1500000, // ₹15,000 linked to payroll pay1
+        vendor: "Trainer",
+        paidTo: "Trainer",
+        description: "Payroll",
+        paymentMethod: "Bank Transfer",
+        status: "Paid",
+        linkedPayrollId: "pay1"
+      }
+    ];
+
+    const payrolls: TrainerPayroll[] = [
+      {
+        id: "pay1",
+        facultyId: "f1",
+        facultyName: "Trainer A",
+        month: "2026-03",
+        salaryType: "Fixed Monthly",
+        baseAmount: 1500000,
+        lecturesTaken: 0,
+        ratePerLecture: 0,
+        bonus: 0,
+        deductions: 0,
+        advanceAdjusted: 0,
+        netPayable: 1500000,
+        status: "Paid",
+        updatedBy: "admin-1"
+      },
+      {
+        id: "pay2",
+        facultyId: "f2",
+        facultyName: "Trainer B",
+        month: "2026-03",
+        salaryType: "Fixed Monthly",
+        baseAmount: 800000,
+        lecturesTaken: 0,
+        ratePerLecture: 0,
+        bonus: 0,
+        deductions: 0,
+        advanceAdjusted: 0,
+        netPayable: 800000,
+        status: "Pending",
+        updatedBy: "admin-1"
+      }
+    ];
+
+    const monthly = buildSuperAdminMonthlyDigestData({
+      targetMonth: "2026-03",
+      payments,
+      expenses,
+      trainerPayrolls: payrolls,
+      settings: { monthlySmsMonth: "2026-03", monthlySmsCount: 40, dailySmsCap: 250 }
+    });
+
+    assert.equal(monthly.revenuePaise, 5000000);
+    assert.equal(monthly.operatingExpensesPaise, 1000000);
+    assert.equal(monthly.payrollPaidPaise, 1500000);
+    assert.equal(monthly.payrollPendingPaise, 800000);
+    // Outflow = 10,000 operating + 15,000 paid payroll (linked expense not double counted) = 25,000 (2500000 paise)
+    assert.equal(monthly.totalOutflowPaise, 2500000);
+    assert.equal(monthly.netSurplusPaise, 2500000);
+    assert.equal(monthly.monthlySmsUsed, 40);
+    assert.equal(monthly.estimatedSmsCostPaise, 1000); // 40 * 25 paise = ₹10
+
+    const annualNow = new Date("2026-04-11T05:00:00.000Z");
+    const annual = buildSuperAdminAnnualDigestData({
+      targetYear: "2026",
+      payments,
+      expenses,
+      trainerPayrolls: payrolls,
+      students: [
+        {
+          id: "s1",
+          name: "A",
+          email: "a@b.com",
+          phone: "9820411223",
+          courseId: "c1",
+          batchId: "b1",
+          registrationDate: "2026-01-01",
+          status: "Active",
+          paymentScheme: "One-Time",
+          totalFee: 100000,
+          discount: 0,
+          netPayable: 100000,
+          installments: []
+        },
+        {
+          id: "s2",
+          name: "B",
+          email: "b@b.com",
+          phone: "9820411224",
+          courseId: "c1",
+          batchId: "b1",
+          registrationDate: "2026-01-01",
+          status: "Completed",
+          paymentScheme: "One-Time",
+          totalFee: 100000,
+          discount: 0,
+          netPayable: 100000,
+          installments: []
+        },
+        {
+          id: "s3-del",
+          name: "Deleted",
+          email: "d@b.com",
+          phone: "9820411225",
+          courseId: "c1",
+          batchId: "b1",
+          registrationDate: "2026-01-01",
+          status: "Active",
+          isDeleted: true,
+          expiresAt: new Date("2026-05-01T00:00:00.000Z").toISOString(),
+          paymentScheme: "One-Time",
+          totalFee: 100000,
+          discount: 0,
+          netPayable: 100000,
+          installments: []
+        }
+      ],
+      auditLogsCount: 142,
+      settings: { recycleBinRetentionDays: 60 },
+      now: annualNow
+    });
+
+    assert.equal(annual.revenuePaise, 7000000);
+    assert.equal(annual.totalOutflowPaise, 2500000);
+    assert.equal(annual.netSurplusPaise, 4500000);
+    assert.equal(annual.activeStudentsCount, 1);
+    assert.equal(annual.completedStudentsCount, 1);
+    assert.equal(annual.softDeletedCount, 1);
+    assert.equal(annual.expiringRecycleBinCount, 1);
+    assert.equal(annual.retentionDays, 60);
+    assert.equal(annual.auditLogsCount, 142);
+
+    const binCheck = countExpiringRecycleBinItems(
+      [
+        { isDeleted: false, expiresAt: "2026-04-12T00:00:00.000Z" },
+        { isDeleted: true, expiresAt: "2026-04-15T00:00:00.000Z" },
+        { isDeleted: true, expiresAt: "2026-07-01T00:00:00.000Z" }
+      ],
+      annualNow,
+      7
+    );
+    assert.equal(binCheck.totalSoftDeleted, 2);
+    assert.equal(binCheck.expiringSoon, 1);
+  });
+
+  it("resolves manual broadcast audiences excluding Recycle Bin & inactive records and enriches trainer contacts", () => {
+    const courses: Course[] = [
+      {
+        id: "c1",
+        name: "QA Automation",
+        code: "QA-1",
+        duration: "3M",
+        totalFee: 3000000,
+        syllabus: [],
+        active: true
+      }
+    ];
+    const batches: Batch[] = [
+      {
+        id: "b1",
+        name: "SDET-01",
+        courseId: "c1",
+        trainer: "Trainer A",
+        startDate: "2026-03-01",
+        timings: "10 AM",
+        status: "Active",
+        maxSeats: 30,
+        filledSeats: 10
+      }
+    ];
+    const users: User[] = [
+      {
+        id: "u-admin",
+        uid: "u-admin",
+        name: "Admin One",
+        email: "admin@bugspotter.in",
+        mobile: "9820411223",
+        role: "ADMIN",
+        status: "active",
+        authProvider: "password"
+      },
+      {
+        id: "u-teacher",
+        uid: "u-teacher",
+        name: "Trainer A",
+        email: "trainer@bugspotter.in",
+        role: "TEACHER",
+        status: "active",
+        authProvider: "password"
+      },
+      {
+        id: "u-del",
+        uid: "u-del",
+        name: "Deleted User",
+        email: "del@bugspotter.in",
+        role: "CONTRIBUTOR",
+        status: "active",
+        isDeleted: true,
+        authProvider: "password"
+      },
+      {
+        id: "u-dis",
+        uid: "u-dis",
+        name: "Disabled User",
+        email: "dis@bugspotter.in",
+        role: "ADMIN",
+        status: "disabled",
+        authProvider: "password"
+      }
+    ];
+    const teachers: TeacherProfile[] = [
+      {
+        id: "u-teacher",
+        uid: "u-teacher",
+        name: "Trainer A",
+        email: "trainer@bugspotter.in",
+        phone: "+91 98204 11229",
+        qualification: "B.Tech",
+        skills: [],
+        experienceYears: 5,
+        experienceSummary: "5 yrs",
+        approvalStatus: "Approved",
+        active: true,
+        assignedBatchIds: ["b1"]
+      }
+    ];
+    const students: Student[] = [
+      {
+        id: "s1",
+        name: "Riya",
+        email: "riya@example.com",
+        phone: "9820411224",
+        courseId: "c1",
+        batchId: "b1",
+        registrationDate: "2026-03-01",
+        status: "Active",
+        paymentScheme: "One-Time",
+        totalFee: 3000000,
+        discount: 0,
+        netPayable: 3000000,
+        installments: []
+      },
+      {
+        id: "s2-del",
+        name: "Deleted Stu",
+        email: "sdel@example.com",
+        phone: "9820411225",
+        courseId: "c1",
+        batchId: "b1",
+        registrationDate: "2026-03-01",
+        status: "Active",
+        isDeleted: true,
+        paymentScheme: "One-Time",
+        totalFee: 3000000,
+        discount: 0,
+        netPayable: 3000000,
+        installments: []
+      },
+      {
+        id: "s3-drop",
+        name: "Dropped Stu",
+        email: "sdrop@example.com",
+        phone: "9820411226",
+        courseId: "c1",
+        batchId: "b1",
+        registrationDate: "2026-03-01",
+        status: "Dropped",
+        paymentScheme: "One-Time",
+        totalFee: 3000000,
+        discount: 0,
+        netPayable: 3000000,
+        installments: []
+      }
+    ];
+
+    const staffRes = resolveBroadcastTargets({
+      audienceType: "all_staff",
+      users,
+      teachers,
+      students,
+      courses,
+      batches
+    });
+    assert.equal(staffRes.totalMatched, 2);
+    assert.equal(staffRes.excludedDeletedCount, 1);
+    assert.equal(staffRes.excludedInactiveCount, 1);
+    assert.equal(staffRes.withValidPhoneCount, 2);
+    assert.equal(staffRes.targets.find((t) => t.recipientId === "u-teacher")?.recipientPhone, "+91 98204 11229");
+
+    const batchRes = resolveBroadcastTargets({
+      audienceType: "batch_students",
+      users,
+      teachers,
+      students,
+      courses,
+      batches,
+      selectedBatchId: "b1"
+    });
+    assert.equal(batchRes.totalMatched, 1);
+    assert.equal(batchRes.excludedDeletedCount, 1);
+    assert.equal(batchRes.excludedInactiveCount, 1);
+    assert.equal(batchRes.targets[0].courseName, "QA Automation");
+    assert.equal(batchRes.targets[0].batchName, "SDET-01");
+  });
+
+  it("filters Delivery Logs with Super Admin privacy isolation, summarizes counts, and builds formula-safe CSV", () => {
+    const now = new Date("2026-04-11T05:00:00.000Z"); // 2026-04-11 10:30 IST
+    const logs: NotificationLog[] = [
+      {
+        id: "l1",
+        ruleId: "rule-superadmin-monthly-digest",
+        category: "System",
+        priority: "normal",
+        recipientLabel: "Super Admin",
+        channel: "email",
+        status: "sent",
+        attempts: 1,
+        subjectOrTitle: "Monthly P&L Digest",
+        bodyPreview: "Net surplus ₹2,50,000",
+        createdAt: "2026-04-11T04:00:00.000Z"
+      },
+      {
+        id: "l2",
+        ruleId: "rule-manual-broadcast",
+        category: "Students",
+        priority: "high",
+        recipientLabel: "+91 98204 11224",
+        channel: "sms",
+        status: "queued",
+        attempts: 0,
+        quietHoursDeferred: true,
+        subjectOrTitle: "=FORMULA_TEST Holiday",
+        bodyPreview: "Classes resume Monday",
+        createdAt: "2026-04-11T03:00:00.000Z"
+      },
+      {
+        id: "l3",
+        ruleId: "rule-fee-receipt",
+        category: "Fees",
+        priority: "normal",
+        recipientLabel: "bad-phone",
+        channel: "sms",
+        status: "failed",
+        attempts: 2,
+        errorMessage: "Invalid mobile number",
+        subjectOrTitle: "Fee Receipt",
+        bodyPreview: "Received ₹10,000",
+        createdAt: "2026-03-01T03:00:00.000Z"
+      }
+    ];
+
+    const adminVisible = filterDeliveryLogs(logs, { viewerRole: "ADMIN", now });
+    assert.equal(adminVisible.length, 2);
+    assert.equal(adminVisible.some((l) => l.id === "l1"), false);
+
+    const saToday = filterDeliveryLogs(logs, {
+      viewerRole: "SUPER_ADMIN",
+      dateWindow: "today",
+      now
+    });
+    assert.equal(saToday.length, 2);
+
+    const summary = summarizeDeliveryLogs(logs);
+    assert.equal(summary.total, 3);
+    assert.equal(summary.sent, 1);
+    assert.equal(summary.queued, 1);
+    assert.equal(summary.failed, 1);
+
+    const csv = buildDeliveryLogsCsv(adminVisible);
+    assert.ok(csv.startsWith("\uFEFF"));
+    assert.ok(csv.includes("'=FORMULA_TEST Holiday"));
+    assert.ok(csv.includes("Invalid mobile number"));
+  });
 });
+
+

@@ -90,7 +90,10 @@ export const ALLOWED_TABS_BY_ROLE: Record<UserRole, string[]> = {
     "users",
     "audit-logs",
     "settings",
-    "ai"
+    "ai",
+    "recycle-bin",
+    "backup",
+    ...TEACHER_ROUTE_TABS
   ],
   ADMIN: [
     "dashboard",
@@ -105,6 +108,7 @@ export const ALLOWED_TABS_BY_ROLE: Record<UserRole, string[]> = {
     "notifications",
     "users",
     "audit-logs",
+    "recycle-bin",
     "ai"
   ],
   CONTRIBUTOR: [
@@ -125,6 +129,7 @@ export const ALLOWED_TABS_BY_ROLE: Record<UserRole, string[]> = {
 
 export function canAccessTab(role: UserRole | undefined | null, tabId: string): boolean {
   if (!role) return false;
+  if (role === "SUPER_ADMIN") return true;
   return (ALLOWED_TABS_BY_ROLE[role] || []).includes(tabId);
 }
 
@@ -151,6 +156,18 @@ export function isActiveTeacherUser(user?: User | null): boolean {
 
 export function canCreateRecords(role?: UserRole | null): boolean {
   return role === "SUPER_ADMIN" || role === "ADMIN" || role === "CONTRIBUTOR";
+}
+
+export function canAccessRecycleBin(role?: UserRole | null): boolean {
+  return role === "SUPER_ADMIN" || role === "ADMIN";
+}
+
+export function canPurgeRecycleBin(role?: UserRole | null): boolean {
+  return role === "SUPER_ADMIN";
+}
+
+export function canManageBackups(role?: UserRole | null): boolean {
+  return role === "SUPER_ADMIN";
 }
 
 export function canEditRecord(

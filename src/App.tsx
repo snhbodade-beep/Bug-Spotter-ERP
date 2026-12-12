@@ -80,10 +80,12 @@ import {
 import { DEMO_ACCOUNTS, DEMO_MODE, DEMO_PASSWORD, type DemoAccountDescriptor } from "./config/demoConfig";
 import {
   ALLOWED_TABS_BY_ROLE,
+  canAccessRecycleBin,
   canAccessTab,
   canCreateRecords,
   canDeleteRecord,
   canEditRecord,
+  canManageBackups,
   formatTimestampReadable,
   getRequiredRolesLabelForTab,
   isAdminOrSuperRole,
@@ -152,8 +154,20 @@ import {
   deleteTrainerBatchAssignmentDoc,
   generateTrainerPayrollForMonthDocs,
   updateTrainerPayrollDoc,
-  markTrainerPayrollPaidDoc
+  markTrainerPayrollPaidDoc,
+  retryNotificationLogDoc,
+  flushQueuedNotificationLogs,
+  appendAuditLogDoc
 } from "./services/erpFirestore";
+import {
+  dispatchAdminDailyDigest,
+  dispatchSuperAdminAnnualDigest,
+  dispatchSuperAdminMonthlyDigest
+} from "./services/adminDigestNotifications";
+import {
+  dispatchManualBroadcast,
+  type ManualBroadcastInput
+} from "./services/broadcastNotifications";
 import { isRecordDeleted } from "./utils/softDelete";
 import {
   approveTeacherApplicationAction,
@@ -183,6 +197,8 @@ import GlobalSearchResults from "./components/GlobalSearchResults";
 import JoinTrainerPage, { type JoinTrainerInviteContext } from "./components/JoinTrainerPage";
 import PendingApprovalScreen from "./components/PendingApprovalScreen";
 import TeacherPortalView from "./components/TeacherPortalView";
+import RecycleBinPanel from "./components/RecycleBinPanel";
+import BackupRestorePanel from "./components/BackupRestorePanel";
 import { searchErpWorkspace } from "./utils/globalSearch";
 import {
   DEFAULT_NOTIFICATION_RULES,
@@ -208,6 +224,8 @@ const KNOWN_ROUTE_TABS = new Set<string>([
   "users",
   "audit-logs",
   "settings",
+  "recycle-bin",
+  "backup",
   "ai",
   ...TEACHER_ROUTE_TABS
 ]);
@@ -1568,6 +1586,111 @@ export default function App() {
     });
     await reloadData();
     return res;
+  };
+
+  const handleTriggerAdminDailyDigest = async (): Promise<string> => {
+    if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
+      throw new Error("Only Admin or Super Admin can dispatch the Daily Operations Digest.");
+    }
+    const res = await dispatchAdminDailyDigest(currentUser, {
+      ...staffNotificationContext,
+      payments,
+      attendanceSummaries
+    });
+    await reloadData();
+    if (res.sentCount > 0) {
+      return `Sent Daily Operations Digest (${res.summary.dateYmd}) to ${res.sentCount} admin(s). ${res.summary.summaryLine}`;
+    }
+    if (res.dedupedCount > 0) {
+      return `Daily Operations Digest for ${res.summary.dateYmd} was already sent today (deduplication active). Snapshot: ${res.summary.summaryLine}`;
+    }
+    return `Daily digest checked (${res.summary.dateYmd}) — rule disabled or no eligible channels.`;
+  };
+
+  const handleTriggerSuperAdminMonthlyDigest = async (): Promise<string> => {
+    if (!currentUser || !isSuperAdminRole(currentUser.role)) {
+      throw new Error("Only Super Admin can dispatch the Monthly Financial Digest.");
+    }
+    const res = await dispatchSuperAdminMonthlyDigest(currentUser, {
+      ...staffNotificationContext,
+      payments,
+      expenses,
+      trainerPayrolls
+    });
+    await reloadData();
+    if (res.sentCount > 0) {
+      return `Sent Monthly Finance Digest (${res.summary.targetMonth}) to ${res.sentCount} Super Admin(s). ${res.summary.summaryLine}`;
+    }
+    if (res.dedupedCount > 0) {
+      return `Monthly Finance Digest for ${res.summary.targetMonth} was already dispatched this month. Snapshot: ${res.summary.summaryLine}`;
+    }
+    return `Monthly digest checked (${res.summary.targetMonth}) — rule disabled or no eligible channels.`;
+  };
+
+  const handleTriggerSuperAdminAnnualDigest = async (): Promise<string> => {
+    if (!currentUser || !isSuperAdminRole(currentUser.role)) {
+      throw new Error("Only Super Admin can dispatch the Annual Governance Digest.");
+    }
+    const res = await dispatchSuperAdminAnnualDigest(currentUser, {
+      ...staffNotificationContext,
+      payments,
+      expenses,
+      trainerPayrolls,
+      auditLogs: logs
+    });
+    await reloadData();
+    if (res.sentCount > 0) {
+      return `Sent Annual Governance Digest (${res.summary.targetYear}) to ${res.sentCount} Super Admin(s). ${res.summary.summaryLine}`;
+    }
+    if (res.dedupedCount > 0) {
+      return `Annual Governance Digest for ${res.summary.targetYear} was already dispatched this year. Snapshot: ${res.summary.summaryLine}`;
+    }
+    return `Annual digest checked (${res.summary.targetYear}) — rule disabled or no eligible channels.`;
+  };
+
+  const handleSendManualBroadcast = async (payload: ManualBroadcastInput) => {
+    if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
+      throw new Error("Only Admin or Super Admin can send manual broadcasts.");
+    }
+    const res = await dispatchManualBroadcast(currentUser, payload, {
+      users,
+      teachers,
+      students,
+      courses,
+      batches,
+      settings
+    });
+    await reloadData();
+    return res;
+  };
+
+  const handleRetryNotificationLog = async (entry: NotificationLog) => {
+    if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
+      throw new Error("Only Admin or Super Admin can retry notification deliveries.");
+    }
+    const res = await retryNotificationLogDoc(currentUser, entry, settings);
+    await reloadData();
+    return res;
+  };
+
+  const handleFlushQueuedLogs = async () => {
+    if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
+      throw new Error("Only Admin or Super Admin can flush queued deliveries.");
+    }
+    const res = await flushQueuedNotificationLogs(currentUser, notificationLogs, settings);
+    await reloadData();
+    return res;
+  };
+
+  const handleExportDeliveryLogAudit = async (exportedCount: number) => {
+    if (!currentUser || !isAdminOrSuperRole(currentUser.role)) return;
+    await appendAuditLogDoc(
+      currentUser,
+      "Export",
+      "Export",
+      `Exported ${exportedCount} notification delivery log row(s) to CSV.`
+    );
+    await reloadData();
   };
 
   const handleFetchInsights = async () => {
@@ -3040,6 +3163,32 @@ export default function App() {
                   onSaveRule={handleSaveNotificationRule}
                   onSaveTemplate={handleSaveNotificationTemplate}
                   onSendTestNotification={handleSendTestNotification}
+                  onTriggerDailyDigest={
+                    isAdminOrSuperRole(effectiveUser?.role) ? handleTriggerAdminDailyDigest : undefined
+                  }
+                  onTriggerMonthlyDigest={
+                    isSuperAdminRole(effectiveUser?.role) ? handleTriggerSuperAdminMonthlyDigest : undefined
+                  }
+                  onTriggerAnnualDigest={
+                    isSuperAdminRole(effectiveUser?.role) ? handleTriggerSuperAdminAnnualDigest : undefined
+                  }
+                  users={users}
+                  teachers={teachers}
+                  students={students}
+                  courses={courses}
+                  batches={batches}
+                  onSendManualBroadcast={
+                    isAdminOrSuperRole(effectiveUser?.role) ? handleSendManualBroadcast : undefined
+                  }
+                  onRetryNotificationLog={
+                    isAdminOrSuperRole(effectiveUser?.role) ? handleRetryNotificationLog : undefined
+                  }
+                  onFlushQueuedLogs={
+                    isAdminOrSuperRole(effectiveUser?.role) ? handleFlushQueuedLogs : undefined
+                  }
+                  onExportDeliveryLogAudit={
+                    isAdminOrSuperRole(effectiveUser?.role) ? handleExportDeliveryLogAudit : undefined
+                  }
                   onOpenSettings={
                     canManageSettings ? () => navigateToTab("settings") : undefined
                   }
@@ -3071,6 +3220,9 @@ export default function App() {
               {activeTab === "audit-logs" && (
                 <AuditLogsModule
                   logs={logs}
+                  currentUser={effectiveUser}
+                  batches={batches}
+                  onRefreshWorkspace={reloadData}
                   onOpenExport={
                     canUserExport(effectiveUser?.role) && isModuleAllowedForRole(effectiveUser?.role, "audit_records")
                       ? (opts) => openExportModal({ ...opts, module: "audit_records", title: "Export System Audit Trail" })
@@ -3093,6 +3245,38 @@ export default function App() {
                   }
                   canEditSettings={canManageSettings}
                   draftUserEmail={currentUser.email}
+                  currentUser={effectiveUser}
+                  batches={batches}
+                  onRefreshWorkspace={reloadData}
+                />
+              )}
+
+              {activeTab === "recycle-bin" && effectiveUser && canAccessRecycleBin(effectiveUser.role) && (
+                <RecycleBinPanel
+                  currentUser={effectiveUser}
+                  batches={batches}
+                  onRefreshWorkspace={reloadData}
+                />
+              )}
+
+              {activeTab === "backup" && effectiveUser && canManageBackups(effectiveUser.role) && (
+                <BackupRestorePanel
+                  currentUser={effectiveUser}
+                  onWorkspaceRestored={reloadData}
+                />
+              )}
+
+              {activeTab.startsWith("teacher-") && isSuperAdminRole(effectiveUser?.role) && effectiveUser && (
+                <TeacherPortalView
+                  activeTab={activeTab}
+                  currentUser={effectiveUser}
+                  teacherProfile={teacherProfile}
+                  batches={batches}
+                  batchAssignments={batchAssignments}
+                  studentRoster={studentRoster}
+                  courseSyllabi={courseSyllabi}
+                  teacherPublicPolicy={teacherPublicPolicy}
+                  onNavigate={(tabId) => navigateToTab(tabId)}
                 />
               )}
 

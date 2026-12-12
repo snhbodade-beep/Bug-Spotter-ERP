@@ -191,3 +191,83 @@ export function buildRestoreFields(
   }
   return payload;
 }
+
+export const PURGEABLE_COLLECTIONS = [
+  "students",
+  "studentRoster",
+  "courses",
+  "courseSyllabi",
+  "batches",
+  "facultyProfiles",
+  "trainerBatchAssignments",
+  "teachers",
+  "teacherInvites",
+  "batchAssignments",
+  "studentAttendanceSummary",
+  "recycleBinDocuments",
+  "notifications",
+  "users"
+] as const;
+
+export function coerceToDate(value: unknown): Date | null {
+  if (!value) return null;
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value;
+  }
+  if (typeof value === "object" && value !== null) {
+    if ("toDate" in value && typeof (value as { toDate: () => Date }).toDate === "function") {
+      const d = (value as { toDate: () => Date }).toDate();
+      return Number.isNaN(d.getTime()) ? null : d;
+    }
+    if ("seconds" in value && typeof (value as { seconds: unknown }).seconds === "number") {
+      const d = new Date((value as { seconds: number }).seconds * 1000);
+      return Number.isNaN(d.getTime()) ? null : d;
+    }
+  }
+  if (typeof value === "string" || typeof value === "number") {
+    const d = new Date(value);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  return null;
+}
+
+export function computeDaysRemaining(
+  expiresAt: unknown,
+  now: Date = new Date()
+): number | null {
+  const exp = coerceToDate(expiresAt);
+  if (!exp) return null;
+  const diffMs = exp.getTime() - now.getTime();
+  return Math.max(0, Math.ceil(diffMs / (24 * 60 * 60 * 1000)));
+}
+
+export function isExpiredForPurge(
+  expiresAt: unknown,
+  now: Date = new Date()
+): boolean {
+  const exp = coerceToDate(expiresAt);
+  if (!exp) return false;
+  return exp.getTime() <= now.getTime();
+}
+
+export function buildTeacherRestoreFields(
+  actor: Pick<User, "id" | "uid" | "name">,
+  assignedBatchIds: string[] = []
+): Record<string, any> {
+  return {
+    ...buildRestoreFields(actor),
+    active: true,
+    assignedBatchIds
+  };
+}
+
+export function buildUserRestoreFields(
+  actor: Pick<User, "id" | "uid" | "name">,
+  status: "active" | "disabled" | "pending" | "rejected" = "active"
+): Record<string, any> {
+  return {
+    ...buildRestoreFields(actor, { includeUpdatedAt: false }),
+    status
+  };
+}
+

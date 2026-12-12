@@ -18,9 +18,16 @@ import {
   ListChecks,
   Activity,
   ShieldCheck,
-  Check
+  Check,
+  CalendarClock,
+  Megaphone,
+  RotateCcw,
+  Play,
+  Users
 } from "lucide-react";
 import {
+  Batch,
+  Course,
   ExportFilters,
   ExportScope,
   InstituteSettings,
@@ -32,9 +39,12 @@ import {
   NotificationPriority,
   NotificationRule,
   NotificationTemplate,
+  Student,
+  TeacherProfile,
   User
 } from "../types";
 import {
+  BroadcastAudienceType,
   CRITICAL_NOTIFICATION_CATEGORIES,
   DEFAULT_DAILY_SMS_CAP,
   DEFAULT_NOTIFICATION_RULES,
@@ -43,12 +53,20 @@ import {
   DEFAULT_QUIET_HOURS_START,
   NOTIFICATION_CATEGORIES,
   buildDefaultNotificationPreferences,
+  buildDeliveryLogsCsv,
+  filterDeliveryLogs,
   formatActorAttribution,
   getSmsAllowanceStatus,
   isWithinQuietHours,
   mergeNotificationPreferences,
-  renderTemplateString
+  renderTemplateString,
+  resolveBroadcastTargets,
+  summarizeDeliveryLogs
 } from "../utils/notificationEngine";
+import type {
+  ManualBroadcastInput,
+  ManualBroadcastResult
+} from "../services/broadcastNotifications";
 import { formatTimestampReadable, isAdminOrSuperRole, isSuperAdminRole } from "../utils/rbac";
 
 const TEMPLATE_VARIABLES = ["name", "amount", "due_date", "batch", "course", "month"] as const;
@@ -315,6 +333,24 @@ interface NotificationsModuleProps {
     deferredChannels: NotificationChannel[];
     skipped: Array<{ channel: NotificationChannel; reason: string }>;
   }>;
+  onTriggerDailyDigest?: () => Promise<string>;
+  onTriggerMonthlyDigest?: () => Promise<string>;
+  onTriggerAnnualDigest?: () => Promise<string>;
+  users?: User[];
+  teachers?: TeacherProfile[];
+  students?: Student[];
+  courses?: Course[];
+  batches?: Batch[];
+  onSendManualBroadcast?: (payload: ManualBroadcastInput) => Promise<ManualBroadcastResult>;
+  onRetryNotificationLog?: (
+    entry: NotificationLog
+  ) => Promise<{ status: "sent" | "failed"; reason?: string }>;
+  onFlushQueuedLogs?: () => Promise<{
+    flushedCount: number;
+    failedCount: number;
+    skippedCapCount: number;
+  }>;
+  onExportDeliveryLogAudit?: (exportedCount: number) => Promise<void>;
   onOpenSettings?: () => void;
   canManageRules?: boolean;
   canTriggerScan?: boolean;
@@ -325,7 +361,7 @@ interface NotificationsModuleProps {
   }) => void;
 }
 
-type NotificationsSubTab = "inbox" | "preferences" | "rules" | "logs";
+type NotificationsSubTab = "inbox" | "preferences" | "rules" | "broadcast" | "logs";
 
 export default function NotificationsModule({
   currentUser,
@@ -344,6 +380,18 @@ export default function NotificationsModule({
   onSaveRule,
   onSaveTemplate,
   onSendTestNotification,
+  onTriggerDailyDigest,
+  onTriggerMonthlyDigest,
+  onTriggerAnnualDigest,
+  users = [],
+  teachers = [],
+  students = [],
+  courses = [],
+  batches = [],
+  onSendManualBroadcast,
+  onRetryNotificationLog,
+  onFlushQueuedLogs,
+  onExportDeliveryLogAudit,
   onOpenSettings,
   canManageRules,
   canTriggerScan = true,
@@ -376,6 +424,33 @@ export default function NotificationsModule({
   // Delivery log & test trigger state
   const [logStatusFilter, setLogStatusFilter] = useState<"all" | "queued" | "sent" | "failed" | "read">("all");
   const [logChannelFilter, setLogChannelFilter] = useState<"all" | NotificationChannel>("all");
+  const [logCategoryFilter, setLogCategoryFilter] = useState<"all" | NotificationCategory>("all");
+  const [logDateWindow, setLogDateWindow] = useState<"all" | "today" | "7d" | "30d">("all");
+  const [logSearch, setLogSearch] = useState("");
+  const [retryingLogId, setRetryingLogId] = useState<string | null>(null);
+  const [flushingQueued, setFlushingQueued] = useState(false);
+  const [logActionBanner, setLogActionBanner] = useState("");
+  const [logActionError, setLogActionError] = useState("");
+
+  // Manual broadcast state
+  const [broadcastAudience, setBroadcastAudience] = useState<BroadcastAudienceType>("all_staff");
+  const [broadcastBatchId, setBroadcastBatchId] = useState("");
+  const [broadcastCourseId, setBroadcastCourseId] = useState("");
+  const [broadcastSelectedIds, setBroadcastSelectedIds] = useState<string[]>([]);
+  const [broadcastPickerSearch, setBroadcastPickerSearch] = useState("");
+  const [broadcastCategory, setBroadcastCategory] = useState<NotificationCategory>("System");
+  const [broadcastPriority, setBroadcastPriority] = useState<NotificationPriority>("normal");
+  const [broadcastChannels, setBroadcastChannels] = useState<NotificationChannel[]>(["in_app", "email"]);
+  const [broadcastTitle, setBroadcastTitle] = useState("");
+  const [broadcastMessage, setBroadcastMessage] = useState("");
+  const [broadcastSmsBody, setBroadcastSmsBody] = useState("");
+  const [broadcastDltId, setBroadcastDltId] = useState("");
+  const [broadcastQuietHours, setBroadcastQuietHours] = useState(true);
+  const [broadcastLinkTab, setBroadcastLinkTab] = useState("");
+  const [sendingBroadcast, setSendingBroadcast] = useState(false);
+  const [broadcastBanner, setBroadcastBanner] = useState("");
+  const [broadcastError, setBroadcastError] = useState("");
+
   const [testRuleId, setTestRuleId] = useState<string>(activeRules[0]?.id || "rule-payroll-generated");
   const [testRecipientName, setTestRecipientName] = useState(currentUser?.name || "Aarav Sharma");
   const [testRecipientEmail, setTestRecipientEmail] = useState(currentUser?.email || "trainer@bugspotter.in");
@@ -387,6 +462,11 @@ export default function NotificationsModule({
   const [sendingTest, setSendingTest] = useState(false);
   const [testResultMsg, setTestResultMsg] = useState("");
   const [testErrorMsg, setTestErrorMsg] = useState("");
+  const [runningDigestKind, setRunningDigestKind] = useState<"daily" | "monthly" | "annual" | null>(
+    null
+  );
+  const [digestBanner, setDigestBanner] = useState("");
+  const [digestError, setDigestError] = useState("");
 
   useEffect(() => {
     const match = activeTemplates.find((t) => t.id === selectedTemplateId) || activeTemplates[0];
@@ -435,13 +515,87 @@ export default function NotificationsModule({
     });
   }, [notifications, categoryFilter, dateWindow, notifSearch]);
 
-  const filteredLogs = useMemo(() => {
-    return notificationLogs.filter((entry) => {
-      if (logStatusFilter !== "all" && entry.status !== logStatusFilter) return false;
-      if (logChannelFilter !== "all" && entry.channel !== logChannelFilter) return false;
-      return true;
-    });
-  }, [notificationLogs, logStatusFilter, logChannelFilter]);
+  const filteredLogs = useMemo(
+    () =>
+      filterDeliveryLogs(notificationLogs, {
+        status: logStatusFilter,
+        channel: logChannelFilter,
+        category: logCategoryFilter,
+        dateWindow: logDateWindow,
+        search: logSearch,
+        viewerRole: currentUser?.role
+      }),
+    [
+      notificationLogs,
+      logStatusFilter,
+      logChannelFilter,
+      logCategoryFilter,
+      logDateWindow,
+      logSearch,
+      currentUser?.role
+    ]
+  );
+
+  const deliveryLogStats = useMemo(() => summarizeDeliveryLogs(filteredLogs), [filteredLogs]);
+
+  const activeCoursesList = useMemo(
+    () => courses.filter((c) => c.isDeleted !== true),
+    [courses]
+  );
+  const activeBatchesList = useMemo(
+    () => batches.filter((b) => b.isDeleted !== true),
+    [batches]
+  );
+  const activeUsersPickerList = useMemo(() => {
+    const q = broadcastPickerSearch.trim().toLowerCase();
+    return users.filter(
+      (u) =>
+        u.isDeleted !== true &&
+        u.status === "active" &&
+        (!q ||
+          `${u.name || ""} ${u.email || ""} ${u.role || ""}`.toLowerCase().includes(q))
+    );
+  }, [users, broadcastPickerSearch]);
+  const activeStudentsPickerList = useMemo(() => {
+    const q = broadcastPickerSearch.trim().toLowerCase();
+    return students.filter(
+      (s) =>
+        s.isDeleted !== true &&
+        s.status === "Active" &&
+        (!q ||
+          `${s.name || ""} ${s.email || ""} ${s.phone || ""} ${s.studentIdAuto || ""}`
+            .toLowerCase()
+            .includes(q))
+    );
+  }, [students, broadcastPickerSearch]);
+
+  const broadcastPreview = useMemo(
+    () =>
+      resolveBroadcastTargets({
+        audienceType: broadcastAudience,
+        users,
+        teachers,
+        students,
+        courses,
+        batches,
+        selectedIds: broadcastSelectedIds,
+        selectedBatchId: broadcastBatchId || activeBatchesList[0]?.id,
+        selectedCourseId: broadcastCourseId || activeCoursesList[0]?.id
+      }),
+    [
+      broadcastAudience,
+      users,
+      teachers,
+      students,
+      courses,
+      batches,
+      broadcastSelectedIds,
+      broadcastBatchId,
+      broadcastCourseId,
+      activeBatchesList,
+      activeCoursesList
+    ]
+  );
 
   const smsStats = useMemo(() => getSmsAllowanceStatus(settings), [settings]);
   const quietNow = useMemo(
@@ -595,6 +749,133 @@ export default function NotificationsModule({
     }
   };
 
+  const handleRunDigestTrigger = async (kind: "daily" | "monthly" | "annual") => {
+    const fn =
+      kind === "daily"
+        ? onTriggerDailyDigest
+        : kind === "monthly"
+        ? onTriggerMonthlyDigest
+        : onTriggerAnnualDigest;
+    if (!fn || runningDigestKind) return;
+    setRunningDigestKind(kind);
+    setDigestBanner("");
+    setDigestError("");
+    try {
+      const msg = await fn();
+      setDigestBanner(msg);
+    } catch (err: any) {
+      setDigestError(err?.message || "Failed to generate digest.");
+    } finally {
+      setRunningDigestKind(null);
+    }
+  };
+
+  const handleToggleBroadcastChannel = (channel: NotificationChannel) => {
+    setBroadcastChannels((prev) =>
+      prev.includes(channel) ? prev.filter((c) => c !== channel) : [...prev, channel]
+    );
+  };
+
+  const handleApplyBroadcastTemplate = (templateId: string) => {
+    const tpl = activeTemplates.find((t) => t.id === templateId);
+    if (!tpl) return;
+    setBroadcastCategory(tpl.category);
+    setBroadcastPriority(tpl.priority);
+    setBroadcastTitle(tpl.inAppTitle);
+    setBroadcastMessage(tpl.inAppBody);
+    setBroadcastSmsBody(tpl.smsBody);
+    setBroadcastDltId(tpl.dltTemplateId || "");
+  };
+
+  const handleSendManualBroadcastSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSendManualBroadcast || sendingBroadcast) return;
+    setSendingBroadcast(true);
+    setBroadcastBanner("");
+    setBroadcastError("");
+    try {
+      const result = await onSendManualBroadcast({
+        audienceType: broadcastAudience,
+        selectedIds: broadcastSelectedIds,
+        selectedBatchId: broadcastBatchId || activeBatchesList[0]?.id,
+        selectedCourseId: broadcastCourseId || activeCoursesList[0]?.id,
+        category: broadcastCategory,
+        priority: broadcastPriority,
+        channels: broadcastChannels,
+        title: broadcastTitle.trim(),
+        message: broadcastMessage.trim(),
+        smsBody: broadcastSmsBody.trim() || undefined,
+        dltTemplateId: broadcastDltId.trim() || undefined,
+        respectQuietHours: broadcastQuietHours,
+        linkTab: broadcastLinkTab || undefined,
+        linkLabel: broadcastLinkTab ? "Open Module" : undefined
+      });
+      setBroadcastBanner(
+        `Broadcast dispatched to ${result.recipientsTargeted} active recipient(s): ${result.sentCount} sent (${result.inAppSent} in-app, ${result.emailSent} email, ${result.smsSent} SMS), ${result.queuedCount} queued for quiet hours, ${result.failedOrSkippedCount} skipped/failed.`
+      );
+    } catch (err: any) {
+      setBroadcastError(err?.message || "Manual broadcast failed.");
+    } finally {
+      setSendingBroadcast(false);
+    }
+  };
+
+  const handleRetrySingleLog = async (entry: NotificationLog) => {
+    if (!onRetryNotificationLog || retryingLogId) return;
+    setRetryingLogId(entry.id);
+    setLogActionBanner("");
+    setLogActionError("");
+    try {
+      const res = await onRetryNotificationLog(entry);
+      if (res.status === "sent") {
+        setLogActionBanner(
+          `${entry.status === "queued" ? "Flushed queued" : "Retried"} ${entry.channel.toUpperCase()} delivery for ${entry.recipientLabel}.`
+        );
+      } else {
+        setLogActionError(res.reason || "Retry did not succeed.");
+      }
+    } catch (err: any) {
+      setLogActionError(err?.message || "Failed to retry notification log.");
+    } finally {
+      setRetryingLogId(null);
+    }
+  };
+
+  const handleFlushAllQueued = async () => {
+    if (!onFlushQueuedLogs || flushingQueued) return;
+    setFlushingQueued(true);
+    setLogActionBanner("");
+    setLogActionError("");
+    try {
+      const res = await onFlushQueuedLogs();
+      setLogActionBanner(
+        `Queued flush complete: ${res.flushedCount} sent, ${res.failedCount} failed, ${res.skippedCapCount} skipped (daily SMS cap).`
+      );
+    } catch (err: any) {
+      setLogActionError(err?.message || "Failed to flush queued deliveries.");
+    } finally {
+      setFlushingQueued(false);
+    }
+  };
+
+  const handleDownloadDeliveryLogsCsv = async () => {
+    if (filteredLogs.length === 0) return;
+    const csvContent = buildDeliveryLogsCsv(filteredLogs);
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.setAttribute("download", `bugspotter-delivery-logs-${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    setLogActionBanner(`Exported ${filteredLogs.length} delivery log row(s) to CSV.`);
+    if (onExportDeliveryLogAudit) {
+      await onExportDeliveryLogAudit(filteredLogs.length).catch(() => {});
+    }
+  };
+
   return (
     <div id="notifications-setup" className="space-y-6">
       {/* Sub-tab navigation inside existing Notifications page */}
@@ -645,6 +926,21 @@ export default function NotificationsModule({
                 <ListChecks className="w-4 h-4" />
                 <span>Rules &amp; Templates</span>
               </button>
+
+              {onSendManualBroadcast && (
+                <button
+                  type="button"
+                  onClick={() => setSubTab("broadcast")}
+                  className={`px-3.5 py-2 text-xs font-semibold transition-all rounded-[10px] inline-flex items-center gap-1.5 cursor-pointer ${
+                    subTab === "broadcast"
+                      ? "erp-sidebar-active"
+                      : "text-erp-muted hover:text-erp-ink hover:bg-[var(--erp-bg-hover)]"
+                  }`}
+                >
+                  <Megaphone className="w-4 h-4" />
+                  <span>Manual Broadcast</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -961,6 +1257,82 @@ export default function NotificationsModule({
                 {reminderStatus && (
                   <div className="bg-[var(--erp-primary-soft)] border border-[var(--erp-primary-soft-border)] p-3 rounded-[10px] text-xs font-semibold text-erp-ink leading-relaxed">
                     {reminderStatus}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {isAdminViewer && (onTriggerDailyDigest || (isSuperAdmin && (onTriggerMonthlyDigest || onTriggerAnnualDigest))) && (
+              <div className="erp-card p-6 space-y-4">
+                <div className="flex items-center gap-2.5">
+                  <div className="p-2 bg-[var(--erp-primary-soft)] text-erp-primary rounded-[10px] shrink-0">
+                    <CalendarClock className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-bold text-erp-ink">Admin &amp; Governance Digests</h4>
+                    <p className="text-[10px] text-erp-muted">
+                      Scheduled IST summaries (deduplicated per day / month / year)
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  {onTriggerDailyDigest && (
+                    <button
+                      type="button"
+                      disabled={runningDigestKind !== null}
+                      onClick={() => handleRunDigestTrigger("daily")}
+                      className="erp-btn-secondary w-full py-2 px-3 text-xs font-semibold flex items-center justify-between cursor-pointer disabled:opacity-60"
+                    >
+                      <span>
+                        {runningDigestKind === "daily" ? "Generating Daily Digest..." : "Send Daily Operations Digest"}
+                      </span>
+                      <span className="font-mono text-[10px] text-erp-muted">20:00 IST</span>
+                    </button>
+                  )}
+
+                  {isSuperAdmin && onTriggerMonthlyDigest && (
+                    <button
+                      type="button"
+                      disabled={runningDigestKind !== null}
+                      onClick={() => handleRunDigestTrigger("monthly")}
+                      className="erp-btn-secondary w-full py-2 px-3 text-xs font-semibold flex items-center justify-between cursor-pointer disabled:opacity-60"
+                    >
+                      <span>
+                        {runningDigestKind === "monthly"
+                          ? "Generating Monthly Finance..."
+                          : "Send Monthly Finance & SMS Digest"}
+                      </span>
+                      <span className="font-mono text-[10px] text-erp-muted">Super Admin</span>
+                    </button>
+                  )}
+
+                  {isSuperAdmin && onTriggerAnnualDigest && (
+                    <button
+                      type="button"
+                      disabled={runningDigestKind !== null}
+                      onClick={() => handleRunDigestTrigger("annual")}
+                      className="erp-btn-secondary w-full py-2 px-3 text-xs font-semibold flex items-center justify-between cursor-pointer disabled:opacity-60"
+                    >
+                      <span>
+                        {runningDigestKind === "annual"
+                          ? "Generating Annual Summary..."
+                          : "Send Annual Governance Digest"}
+                      </span>
+                      <span className="font-mono text-[10px] text-erp-muted">Super Admin</span>
+                    </button>
+                  )}
+                </div>
+
+                {digestBanner && (
+                  <div className="bg-[var(--erp-success-soft)] border border-[var(--erp-success-border)] text-[var(--erp-success-ink)] p-3 rounded-[10px] text-xs font-semibold leading-relaxed">
+                    {digestBanner}
+                  </div>
+                )}
+
+                {digestError && (
+                  <div className="bg-[var(--erp-danger-soft)] border border-[var(--erp-danger-border)] text-[var(--erp-danger-ink)] p-3 rounded-[10px] text-xs font-semibold leading-relaxed">
+                    {digestError}
                   </div>
                 )}
               </div>
@@ -1331,7 +1703,407 @@ export default function NotificationsModule({
         </div>
       )}
 
-      {/* TAB 4: ENGINE & DELIVERY LOG */}
+      {/* TAB 4: MANUAL BROADCAST */}
+      {subTab === "broadcast" && isAdminViewer && onSendManualBroadcast && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-8">
+            <form onSubmit={handleSendManualBroadcastSubmit} className="erp-card p-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-erp-border pb-4">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 bg-[var(--erp-primary-soft)] text-erp-primary rounded-[12px] shrink-0">
+                    <Megaphone className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-erp-ink text-base">Manual Announcement &amp; Broadcast</h3>
+                    <p className="text-xs text-erp-muted">
+                      Send targeted notices across In-App, Email, and SMS. Soft-deleted and inactive records are automatically excluded.
+                    </p>
+                  </div>
+                </div>
+
+                <select
+                  aria-label="Prefill from template"
+                  defaultValue=""
+                  onChange={(e) => {
+                    if (e.target.value) handleApplyBroadcastTemplate(e.target.value);
+                  }}
+                  className="erp-input px-3 py-1.5 text-xs"
+                >
+                  <option value="">Prefill from Template (Optional)...</option>
+                  {activeTemplates.map((tpl) => (
+                    <option key={tpl.id} value={tpl.id}>
+                      {tpl.name} ({tpl.category})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {broadcastBanner && (
+                <div className="bg-[var(--erp-success-soft)] border border-[var(--erp-success-border)] text-[var(--erp-success-ink)] px-3.5 py-2.5 rounded-[10px] text-xs font-semibold flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>{broadcastBanner}</span>
+                </div>
+              )}
+
+              {broadcastError && (
+                <div className="bg-[var(--erp-danger-soft)] border border-[var(--erp-danger-border)] text-[var(--erp-danger-ink)] px-3.5 py-2.5 rounded-[10px] text-xs font-semibold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>{broadcastError}</span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase">Target Audience</label>
+                  <select
+                    aria-label="Broadcast audience"
+                    value={broadcastAudience}
+                    onChange={(e) => {
+                      setBroadcastAudience(e.target.value as BroadcastAudienceType);
+                      setBroadcastSelectedIds([]);
+                    }}
+                    className="erp-input w-full px-3 py-2 text-xs"
+                  >
+                    <option value="all_staff">All Active Staff &amp; Trainers</option>
+                    <option value="teachers">Active Trainers Only</option>
+                    <option value="admins">Admins &amp; Super Admins</option>
+                    <option value="specific_users">Selected Staff Members</option>
+                    <option value="all_students">All Active Students (Email / SMS)</option>
+                    <option value="batch_students">Students in Batch (Email / SMS)</option>
+                    <option value="course_students">Students in Course (Email / SMS)</option>
+                    <option value="specific_students">Selected Active Students (Email / SMS)</option>
+                  </select>
+                </div>
+
+                {broadcastAudience === "batch_students" && (
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-erp-muted uppercase">Select Batch</label>
+                    <select
+                      value={broadcastBatchId || activeBatchesList[0]?.id || ""}
+                      onChange={(e) => setBroadcastBatchId(e.target.value)}
+                      className="erp-input w-full px-3 py-2 text-xs"
+                    >
+                      {activeBatchesList.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name} ({b.status})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {broadcastAudience === "course_students" && (
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-erp-muted uppercase">Select Course</label>
+                    <select
+                      value={broadcastCourseId || activeCoursesList[0]?.id || ""}
+                      onChange={(e) => setBroadcastCourseId(e.target.value)}
+                      className="erp-input w-full px-3 py-2 text-xs"
+                    >
+                      {activeCoursesList.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} ({c.code})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase">Category</label>
+                  <select
+                    value={broadcastCategory}
+                    onChange={(e) => setBroadcastCategory(e.target.value as NotificationCategory)}
+                    className="erp-input w-full px-3 py-2 text-xs"
+                  >
+                    {NOTIFICATION_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase">Priority</label>
+                  <select
+                    value={broadcastPriority}
+                    onChange={(e) => setBroadcastPriority(e.target.value as NotificationPriority)}
+                    className="erp-input w-full px-3 py-2 text-xs"
+                  >
+                    <option value="low">Low</option>
+                    <option value="normal">Normal</option>
+                    <option value="high">High</option>
+                    <option value="critical">Critical (Bypasses Quiet Hours)</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase">Link Module (Optional)</label>
+                  <select
+                    value={broadcastLinkTab}
+                    onChange={(e) => setBroadcastLinkTab(e.target.value)}
+                    className="erp-input w-full px-3 py-2 text-xs"
+                  >
+                    <option value="">No deep link</option>
+                    <option value="dashboard">Dashboard</option>
+                    <option value="students">Students &amp; Fees</option>
+                    <option value="installments">Installments</option>
+                    <option value="courses">Courses, Batches &amp; Faculty</option>
+                    <option value="notifications">Notifications</option>
+                  </select>
+                </div>
+              </div>
+
+              {(broadcastAudience === "specific_users" || broadcastAudience === "specific_students") && (
+                <div className="erp-subcard p-3.5 space-y-2.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-erp-ink">
+                      Pick {broadcastAudience === "specific_users" ? "Staff Users" : "Active Students"} ({broadcastSelectedIds.length} selected)
+                    </span>
+                    <input
+                      type="text"
+                      placeholder="Filter names, email, or phone..."
+                      value={broadcastPickerSearch}
+                      onChange={(e) => setBroadcastPickerSearch(e.target.value)}
+                      className="erp-input px-2.5 py-1 text-xs w-56"
+                    />
+                  </div>
+                  <div className="max-h-40 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 pr-1">
+                    {broadcastAudience === "specific_users"
+                      ? activeUsersPickerList.map((u) => {
+                          const uid = u.uid || u.id;
+                          const checked = broadcastSelectedIds.includes(uid);
+                          return (
+                            <label key={uid} className="flex items-center gap-2 p-1.5 rounded hover:bg-[var(--erp-bg-hover)] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) =>
+                                  setBroadcastSelectedIds((prev) =>
+                                    e.target.checked ? [...prev, uid] : prev.filter((id) => id !== uid)
+                                  )
+                                }
+                                className="rounded border-erp-border accent-[var(--erp-primary)]"
+                              />
+                              <span className="truncate font-medium text-erp-ink">{u.name || u.email}</span>
+                              <span className="text-[10px] text-erp-muted font-mono ml-auto">{u.role}</span>
+                            </label>
+                          );
+                        })
+                      : activeStudentsPickerList.map((st) => {
+                          const checked = broadcastSelectedIds.includes(st.id);
+                          return (
+                            <label key={st.id} className="flex items-center gap-2 p-1.5 rounded hover:bg-[var(--erp-bg-hover)] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) =>
+                                  setBroadcastSelectedIds((prev) =>
+                                    e.target.checked ? [...prev, st.id] : prev.filter((id) => id !== st.id)
+                                  )
+                                }
+                                className="rounded border-erp-border accent-[var(--erp-primary)]"
+                              />
+                              <span className="truncate font-medium text-erp-ink">{st.name}</span>
+                              <span className="text-[10px] text-erp-muted font-mono ml-auto">{st.phone || st.email}</span>
+                            </label>
+                          );
+                        })}
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-3 text-xs">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase">
+                    Title / Email Subject <span className="font-mono lowercase text-[10px]">({"{name}"}, {"{course}"}, {"{batch}"}, {"{month}"})</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={180}
+                    placeholder="e.g., Holiday Notice or Revised Schedule for {batch}"
+                    value={broadcastTitle}
+                    onChange={(e) => setBroadcastTitle(e.target.value)}
+                    className="erp-input w-full px-3 py-2 text-xs"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-erp-muted uppercase">Message Body</label>
+                  <textarea
+                    rows={3}
+                    required
+                    maxLength={600}
+                    placeholder="Write the announcement details for {name}..."
+                    value={broadcastMessage}
+                    onChange={(e) => setBroadcastMessage(e.target.value)}
+                    className="erp-input w-full p-2.5 text-xs"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-erp-muted uppercase">
+                      Custom SMS Copy (Optional, max 320 chars)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={320}
+                      placeholder="Defaults to message body if blank"
+                      value={broadcastSmsBody}
+                      onChange={(e) => setBroadcastSmsBody(e.target.value)}
+                      className="erp-input w-full px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-erp-muted uppercase">
+                      DLT Template ID (India SMS, Optional)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={80}
+                      placeholder="e.g., DLT-BS-ANNOUNCE"
+                      value={broadcastDltId}
+                      onChange={(e) => setBroadcastDltId(e.target.value)}
+                      className="erp-input w-full px-3 py-2 text-xs font-mono"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <div className="flex flex-wrap items-center gap-3 text-xs">
+                  <span className="font-semibold text-erp-muted">Channels:</span>
+                  {(["in_app", "email", "sms"] as NotificationChannel[]).map((ch) => (
+                    <label key={ch} className="inline-flex items-center gap-1.5 cursor-pointer font-medium text-erp-ink">
+                      <input
+                        type="checkbox"
+                        checked={broadcastChannels.includes(ch)}
+                        onChange={() => handleToggleBroadcastChannel(ch)}
+                        className="rounded border-erp-border accent-[var(--erp-primary)]"
+                      />
+                      <span className="uppercase">{ch.replace("_", "-")}</span>
+                    </label>
+                  ))}
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer text-erp-muted pl-2 border-l border-erp-border">
+                    <input
+                      type="checkbox"
+                      checked={broadcastQuietHours}
+                      onChange={(e) => setBroadcastQuietHours(e.target.checked)}
+                      className="rounded border-erp-border accent-[var(--erp-primary)]"
+                    />
+                    <span>Respect Quiet Hours (21:00–08:00)</span>
+                  </label>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={sendingBroadcast || broadcastPreview.totalMatched === 0}
+                  className="erp-btn-primary px-4 py-2 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>
+                    {sendingBroadcast
+                      ? "Broadcasting..."
+                      : `Send Broadcast (${broadcastPreview.totalMatched})`}
+                  </span>
+                </button>
+              </div>
+
+              {broadcastCategory === "Payroll" && (
+                <div className="bg-[var(--erp-warning-soft)] border border-[var(--erp-warning-border)] text-[var(--erp-warning-ink)] px-3 py-2 rounded-[10px] text-[11px] font-medium">
+                  Payroll privacy rule active: salary numbers detected in Email or SMS copy are automatically masked externally.
+                </div>
+              )}
+
+              {broadcastChannels.includes("sms") &&
+                broadcastPreview.withValidPhoneCount > smsStats.remainingToday && (
+                  <div className="bg-[var(--erp-warning-soft)] border border-[var(--erp-warning-border)] text-[var(--erp-warning-ink)] px-3 py-2 rounded-[10px] text-[11px] font-medium">
+                    Daily SMS cap warning: {broadcastPreview.withValidPhoneCount} matched phone(s) exceed today&apos;s remaining quota ({smsStats.remainingToday}/{smsStats.cap}). Excess SMS attempts will be logged as cap-failed.
+                  </div>
+                )}
+            </form>
+          </div>
+
+          {/* RIGHT SIDEBAR: LIVE AUDIENCE PREVIEW */}
+          <div className="lg:col-span-4 space-y-6">
+            <div className="erp-card p-6 space-y-4">
+              <div className="flex items-center gap-2.5 border-b border-erp-border pb-3">
+                <div className="p-2 bg-[var(--erp-primary-soft)] text-erp-primary rounded-[10px] shrink-0">
+                  <Users className="w-4 h-4" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-erp-ink">Eligible Audience Preview</h4>
+                  <p className="text-[10px] text-erp-muted">Excludes soft-deleted &amp; inactive records</p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 text-xs">
+                <div className="erp-subcard p-3">
+                  <div className="text-[10px] text-erp-muted uppercase font-semibold">Matched Active</div>
+                  <div className="text-lg font-bold text-erp-ink tabular-nums">{broadcastPreview.totalMatched}</div>
+                </div>
+                <div className="erp-subcard p-3">
+                  <div className="text-[10px] text-erp-muted uppercase font-semibold">Valid SMS Phones</div>
+                  <div className="text-lg font-bold text-erp-ink tabular-nums">{broadcastPreview.withValidPhoneCount}</div>
+                </div>
+                <div className="erp-subcard p-3">
+                  <div className="text-[10px] text-erp-muted uppercase font-semibold">Valid Emails</div>
+                  <div className="text-lg font-bold text-erp-ink tabular-nums">{broadcastPreview.withEmailCount}</div>
+                </div>
+                <div className="erp-subcard p-3">
+                  <div className="text-[10px] text-erp-muted uppercase font-semibold">SMS Cap Left</div>
+                  <div className="text-lg font-bold text-erp-ink tabular-nums">
+                    {smsStats.remainingToday} / {smsStats.cap}
+                  </div>
+                </div>
+              </div>
+
+              {(broadcastPreview.excludedDeletedCount > 0 || broadcastPreview.excludedInactiveCount > 0) && (
+                <div className="text-[11px] text-erp-muted bg-[var(--erp-bg-subtle)] border border-erp-border rounded-[10px] px-3 py-2">
+                  Excluded automatically: {broadcastPreview.excludedDeletedCount} Recycle Bin, {broadcastPreview.excludedInactiveCount} inactive/disabled.
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <div className="text-[10px] font-bold uppercase text-erp-muted tracking-wider">
+                  Sample Recipients
+                </div>
+                {broadcastPreview.targets.length > 0 ? (
+                  <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1 text-xs">
+                    {broadcastPreview.targets.slice(0, 12).map((t) => (
+                      <div key={t.key} className="erp-subcard px-2.5 py-2 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-erp-ink truncate">{t.label}</div>
+                          <div className="text-[10px] text-erp-muted truncate">
+                            {t.recipientEmail || t.recipientPhone || "In-App only"}
+                          </div>
+                        </div>
+                        <span className="font-mono text-[10px] text-erp-muted shrink-0">
+                          {t.recipientRole}
+                        </span>
+                      </div>
+                    ))}
+                    {broadcastPreview.targets.length > 12 && (
+                      <div className="text-[10px] text-erp-muted text-center pt-1">
+                        +{broadcastPreview.targets.length - 12} more matched recipients
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-xs text-erp-muted py-4 text-center">
+                    Select an audience with active recipients to preview targets.
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: ENGINE & DELIVERY LOG */}
       {subTab === "logs" && isAdminViewer && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
@@ -1365,11 +2137,13 @@ export default function NotificationsModule({
             </div>
 
             <div className="erp-card p-4 space-y-1">
-              <div className="text-[11px] font-semibold text-erp-muted">Delivery Providers</div>
-              <div className="text-sm font-bold text-erp-ink uppercase font-mono">
+              <div className="text-[11px] font-semibold text-erp-muted">Filtered Log Breakdown</div>
+              <div className="text-base font-bold text-erp-ink font-mono tabular-nums">
+                {deliveryLogStats.sent + deliveryLogStats.read} Sent · {deliveryLogStats.queued} Queued · {deliveryLogStats.failed} Failed
+              </div>
+              <div className="text-[10px] text-erp-muted">
                 Email: {settings?.emailProvider || "disabled"} · SMS: {settings?.smsProvider || "disabled"}
               </div>
-              <div className="text-[10px] text-erp-muted">Dry-run &amp; in-app logs active when disabled</div>
             </div>
           </div>
 
@@ -1495,36 +2269,114 @@ export default function NotificationsModule({
               <div>
                 <h3 className="text-base font-bold text-erp-ink">Delivery Log</h3>
                 <p className="text-xs text-erp-muted">
-                  Tracks every queued, sent, failed, and read dispatch attempt with provider and dedupe key.
+                  Tracks queued, sent, failed, and read dispatches with search, retry/flush controls, and CSV export.
                 </p>
               </div>
-              <div className="flex flex-wrap gap-2 text-xs">
-                <select
-                  aria-label="Filter log status"
-                  value={logStatusFilter}
-                  onChange={(e) => setLogStatusFilter(e.target.value as any)}
-                  className="erp-input px-3 py-1.5 text-xs"
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                {onFlushQueuedLogs && deliveryLogStats.queued > 0 && (
+                  <button
+                    type="button"
+                    disabled={flushingQueued}
+                    onClick={handleFlushAllQueued}
+                    className="erp-btn-primary px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    <span>
+                      {flushingQueued ? "Flushing..." : `Flush Queued (${deliveryLogStats.queued})`}
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={filteredLogs.length === 0}
+                  onClick={handleDownloadDeliveryLogsCsv}
+                  className="erp-btn-secondary px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
-                  <option value="all">All Statuses</option>
-                  <option value="queued">Queued (Quiet Hours)</option>
-                  <option value="sent">Sent</option>
-                  <option value="failed">Failed</option>
-                  <option value="read">Read</option>
-                </select>
-                <select
-                  aria-label="Filter log channel"
-                  value={logChannelFilter}
-                  onChange={(e) => setLogChannelFilter(e.target.value as any)}
-                  className="erp-input px-3 py-1.5 text-xs"
-                >
-                  <option value="all">All Channels</option>
-                  <option value="in_app">In-App</option>
-                  <option value="email">Email</option>
-                  <option value="sms">SMS</option>
-                  <option value="whatsapp">WhatsApp</option>
-                </select>
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Export CSV ({filteredLogs.length})</span>
+                </button>
               </div>
             </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 text-xs">
+              <div className="relative sm:col-span-4">
+                <Search className="w-4 h-4 text-erp-muted absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  placeholder="Search recipient, subject, error, dedupe key..."
+                  value={logSearch}
+                  onChange={(e) => setLogSearch(e.target.value)}
+                  className="erp-input w-full pl-9 pr-3 py-2 text-xs"
+                />
+              </div>
+
+              <select
+                aria-label="Filter log status"
+                value={logStatusFilter}
+                onChange={(e) => setLogStatusFilter(e.target.value as any)}
+                className="erp-input sm:col-span-2 px-3 py-2 text-xs"
+              >
+                <option value="all">All Statuses</option>
+                <option value="queued">Queued (Quiet Hours)</option>
+                <option value="sent">Sent</option>
+                <option value="failed">Failed</option>
+                <option value="read">Read</option>
+              </select>
+
+              <select
+                aria-label="Filter log channel"
+                value={logChannelFilter}
+                onChange={(e) => setLogChannelFilter(e.target.value as any)}
+                className="erp-input sm:col-span-2 px-3 py-2 text-xs"
+              >
+                <option value="all">All Channels</option>
+                <option value="in_app">In-App</option>
+                <option value="email">Email</option>
+                <option value="sms">SMS</option>
+                <option value="whatsapp">WhatsApp</option>
+              </select>
+
+              <select
+                aria-label="Filter log category"
+                value={logCategoryFilter}
+                onChange={(e) => setLogCategoryFilter(e.target.value as any)}
+                className="erp-input sm:col-span-2 px-3 py-2 text-xs"
+              >
+                <option value="all">All Categories</option>
+                {NOTIFICATION_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Filter log date window"
+                value={logDateWindow}
+                onChange={(e) => setLogDateWindow(e.target.value as any)}
+                className="erp-input sm:col-span-2 px-3 py-2 text-xs"
+              >
+                <option value="all">All Dates</option>
+                <option value="today">Today (IST)</option>
+                <option value="7d">Last 7 Days</option>
+                <option value="30d">Last 30 Days</option>
+              </select>
+            </div>
+
+            {logActionBanner && (
+              <div className="bg-[var(--erp-success-soft)] border border-[var(--erp-success-border)] text-[var(--erp-success-ink)] px-3.5 py-2 rounded-[10px] text-xs font-semibold flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{logActionBanner}</span>
+              </div>
+            )}
+
+            {logActionError && (
+              <div className="bg-[var(--erp-danger-soft)] border border-[var(--erp-danger-border)] text-[var(--erp-danger-ink)] px-3.5 py-2 rounded-[10px] text-xs font-semibold flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{logActionError}</span>
+              </div>
+            )}
 
             <div className="erp-table-wrap overflow-x-auto">
               <table className="w-full text-left text-xs border-collapse">
@@ -1536,6 +2388,7 @@ export default function NotificationsModule({
                     <th className="p-3">Recipient</th>
                     <th className="p-3">Subject / Preview</th>
                     <th className="p-3">Provider &amp; Attempts</th>
+                    {onRetryNotificationLog && <th className="p-3 text-right">Action</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -1581,12 +2434,33 @@ export default function NotificationsModule({
                           </div>
                           {entry.dedupeKey && <div className="truncate max-w-[160px]">{entry.dedupeKey}</div>}
                         </td>
+                        {onRetryNotificationLog && (
+                          <td className="p-3 text-right whitespace-nowrap">
+                            {(entry.status === "failed" || entry.status === "queued") && (
+                              <button
+                                type="button"
+                                disabled={retryingLogId === entry.id}
+                                onClick={() => handleRetrySingleLog(entry)}
+                                className="erp-btn-secondary px-2.5 py-1 text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                <span>
+                                  {retryingLogId === entry.id
+                                    ? "Retrying..."
+                                    : entry.status === "queued"
+                                    ? "Send Now"
+                                    : "Retry"}
+                                </span>
+                              </button>
+                            )}
+                          </td>
+                        )}
                       </tr>
                     ))
                   ) : (
                     <tr>
-                      <td colSpan={6} className="p-8 text-center text-erp-muted">
-                        No notification delivery logs recorded yet. Run a test dispatch or trigger an event.
+                      <td colSpan={onRetryNotificationLog ? 7 : 6} className="p-8 text-center text-erp-muted">
+                        No notification delivery logs match your current filters.
                       </td>
                     </tr>
                   )}

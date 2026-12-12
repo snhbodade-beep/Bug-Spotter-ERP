@@ -1,16 +1,22 @@
 import React, { useState, useMemo } from "react";
 import {
-  FileSpreadsheet,
-  Search,
-  Clock,
+  ArchiveRestore,
   ArrowLeftRight,
-  Download
+  Clock,
+  Download,
+  FileSpreadsheet,
+  Search
 } from "lucide-react";
-import { AuditLog, ExportFilters, ExportScope } from "../types";
-import { formatTimestampReadable } from "../utils/rbac";
+import { AuditLog, Batch, ExportFilters, ExportScope, User } from "../types";
+import { canAccessRecycleBin, formatTimestampReadable } from "../utils/rbac";
+import RecycleBinPanel from "./RecycleBinPanel";
 
 interface AuditLogsModuleProps {
   logs: AuditLog[];
+  currentUser?: User | null;
+  batches?: Batch[];
+  onRefreshWorkspace?: () => Promise<void> | void;
+  initialView?: "logs" | "recycle-bin";
   onOpenExport?: (opts: {
     scope?: ExportScope;
     filters?: ExportFilters;
@@ -18,7 +24,18 @@ interface AuditLogsModuleProps {
   }) => void;
 }
 
-export default function AuditLogsModule({ logs, onOpenExport }: AuditLogsModuleProps) {
+export default function AuditLogsModule({
+  logs,
+  currentUser,
+  batches = [],
+  onRefreshWorkspace,
+  initialView = "logs",
+  onOpenExport
+}: AuditLogsModuleProps) {
+  const canShowRecycleBin = Boolean(currentUser && canAccessRecycleBin(currentUser.role));
+  const [activeView, setActiveView] = useState<"logs" | "recycle-bin">(
+    initialView === "recycle-bin" && canShowRecycleBin ? "recycle-bin" : "logs"
+  );
   const [searchTerm, setSearchTerm] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [actionFilter, setActionFilter] = useState("all");
@@ -31,9 +48,14 @@ export default function AuditLogsModule({ logs, onOpenExport }: AuditLogsModuleP
     "Course",
     "Batch",
     "Faculty",
+    "Teacher",
+    "Syllabus",
+    "Marks",
     "Payroll",
     "Fees",
     "Expense",
+    "Notifications",
+    "RecycleBin",
     "Settings",
     "Export"
   ];
@@ -46,6 +68,7 @@ export default function AuditLogsModule({ logs, onOpenExport }: AuditLogsModuleP
     "Create",
     "Update",
     "Delete",
+    "Purge",
     "Payment",
     "Restore",
     "Export"
@@ -69,46 +92,83 @@ export default function AuditLogsModule({ logs, onOpenExport }: AuditLogsModuleP
   }, [logs, searchTerm, categoryFilter, actionFilter]);
 
   return (
-    <div className="erp-card p-6 space-y-6">
-      {/* Header section */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-erp-border pb-5">
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 bg-[var(--erp-primary-soft)] text-erp-primary rounded-[12px] shrink-0">
-            <FileSpreadsheet className="w-5 h-5" />
-          </div>
-          <div>
-            <h2 className="text-xl font-bold text-erp-ink">Sequential System Audit Trails</h2>
-            <p className="text-xs text-erp-muted">
-              Verifiable logging of authentication events, operator interventions, transaction records, and database modifications.
-            </p>
-          </div>
-        </div>
-        {onOpenExport && (
+    <div className="space-y-6">
+      {canShowRecycleBin && (
+        <div className="flex flex-wrap gap-2 border-b border-erp-border pb-3">
           <button
             type="button"
-            onClick={() => {
-              const hasFilters = Boolean(searchTerm.trim() || categoryFilter !== "all" || actionFilter !== "all");
-              const statusVal =
-                actionFilter !== "all" ? actionFilter : categoryFilter !== "all" ? categoryFilter : undefined;
-              onOpenExport({
-                scope: selectedLogIds.length > 0 ? "selected" : hasFilters ? "filtered" : "all",
-                selectedIds: selectedLogIds,
-                filters: {
-                  studentQuery: searchTerm.trim() || undefined,
-                  status: statusVal
-                }
-              });
-            }}
-            className="erp-btn-secondary px-3.5 py-2 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+            onClick={() => setActiveView("logs")}
+            className={`px-3.5 py-2 text-xs font-semibold transition-all rounded-[10px] cursor-pointer inline-flex items-center gap-1.5 ${
+              activeView === "logs"
+                ? "erp-sidebar-active"
+                : "text-erp-muted hover:text-erp-ink hover:bg-[var(--erp-bg-hover)]"
+            }`}
           >
-            <Download className="w-3.5 h-3.5" />
-            <span>{selectedLogIds.length > 0 ? `Export (${selectedLogIds.length})` : "Export Audit Trail"}</span>
+            <FileSpreadsheet className="w-4 h-4" />
+            <span>Sequential Audit Trail ({logs.length})</span>
           </button>
-        )}
-      </div>
+          <button
+            type="button"
+            onClick={() => setActiveView("recycle-bin")}
+            className={`px-3.5 py-2 text-xs font-semibold transition-all rounded-[10px] cursor-pointer inline-flex items-center gap-1.5 ${
+              activeView === "recycle-bin"
+                ? "erp-sidebar-active"
+                : "text-erp-muted hover:text-erp-ink hover:bg-[var(--erp-bg-hover)]"
+            }`}
+          >
+            <ArchiveRestore className="w-4 h-4" />
+            <span>Recycle Bin &amp; Recovery</span>
+          </button>
+        </div>
+      )}
 
-      {/* Selector filters bar */}
-      <div className="erp-subcard grid grid-cols-1 md:grid-cols-4 gap-3 p-4">
+      {activeView === "recycle-bin" && currentUser && canShowRecycleBin ? (
+        <RecycleBinPanel
+          currentUser={currentUser}
+          batches={batches}
+          onRefreshWorkspace={onRefreshWorkspace}
+        />
+      ) : (
+        <div className="erp-card p-6 space-y-6">
+          {/* Header section */}
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-erp-border pb-5">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 bg-[var(--erp-primary-soft)] text-erp-primary rounded-[12px] shrink-0">
+                <FileSpreadsheet className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-xl font-bold text-erp-ink">Sequential System Audit Trails</h2>
+                <p className="text-xs text-erp-muted">
+                  Verifiable logging of authentication events, operator interventions, transaction records, and database modifications.
+                </p>
+              </div>
+            </div>
+            {onOpenExport && (
+              <button
+                type="button"
+                onClick={() => {
+                  const hasFilters = Boolean(searchTerm.trim() || categoryFilter !== "all" || actionFilter !== "all");
+                  const statusVal =
+                    actionFilter !== "all" ? actionFilter : categoryFilter !== "all" ? categoryFilter : undefined;
+                  onOpenExport({
+                    scope: selectedLogIds.length > 0 ? "selected" : hasFilters ? "filtered" : "all",
+                    selectedIds: selectedLogIds,
+                    filters: {
+                      studentQuery: searchTerm.trim() || undefined,
+                      status: statusVal
+                    }
+                  });
+                }}
+                className="erp-btn-secondary px-3.5 py-2 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{selectedLogIds.length > 0 ? `Export (${selectedLogIds.length})` : "Export Audit Trail"}</span>
+              </button>
+            )}
+          </div>
+
+          {/* Selector filters bar */}
+          <div className="erp-subcard grid grid-cols-1 md:grid-cols-4 gap-3 p-4">
         <div className="relative text-xs">
           <span className="absolute inset-y-0 left-0 flex items-center pl-3 text-erp-muted">
             <Search className="w-4 h-4" />
@@ -253,40 +313,46 @@ export default function AuditLogsModule({ logs, onOpenExport }: AuditLogsModuleP
                       <p className="text-erp-ink leading-relaxed font-medium">{descLabel}</p>
                     </td>
 
-                    <td className="p-3.5 text-center">
-                      <div className="bg-[var(--erp-bg-subtle)] border border-erp-border p-2 rounded-[10px] inline-flex items-center gap-3 text-[10px] text-erp-muted font-mono text-left max-w-xs overflow-x-auto">
-                        <div className="truncate max-w-[80px]">
-                          <span className="block text-[8px] text-[var(--erp-danger-ink)] uppercase font-semibold">
-                            Old Value
-                          </span>
-                          <span className="line-through">
-                            {categoryLabel === "Auth" ? "Session" : descLabel.includes("Added") ? "—" : "Previous State"}
-                          </span>
-                        </div>
-                        <ArrowLeftRight className="w-3 h-3 text-erp-muted shrink-0" />
-                        <div className="truncate max-w-[80px]">
-                          <span className="block text-[8px] text-[var(--erp-success-ink)] uppercase font-semibold">
-                            New Value
-                          </span>
-                          <span className="text-erp-ink font-bold">
-                            {actLower === "delete" ? "PURGED" : categoryLabel === "Auth" ? log.action : "Updated State"}
-                          </span>
-                        </div>
+                  <td className="p-3.5 text-center">
+                    <div className="bg-[var(--erp-bg-subtle)] border border-erp-border p-2 rounded-[10px] inline-flex items-center gap-3 text-[10px] text-erp-muted font-mono text-left max-w-xs overflow-x-auto">
+                      <div className="truncate max-w-[80px]">
+                        <span className="block text-[8px] text-[var(--erp-danger-ink)] uppercase font-semibold">
+                          Old Value
+                        </span>
+                        <span className="line-through">
+                          {categoryLabel === "Auth" ? "Session" : descLabel.includes("Added") ? "—" : "Previous State"}
+                        </span>
                       </div>
-                    </td>
-                  </tr>
-                );
-              })
-            ) : (
-              <tr>
-                <td colSpan={onOpenExport ? 6 : 5} className="text-center p-12 text-erp-muted">
-                  No sequential audit trails logged matching criteria.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+                      <ArrowLeftRight className="w-3 h-3 text-erp-muted shrink-0" />
+                      <div className="truncate max-w-[80px]">
+                        <span className="block text-[8px] text-[var(--erp-success-ink)] uppercase font-semibold">
+                          New Value
+                        </span>
+                        <span className="text-erp-ink font-bold">
+                          {actLower === "delete" || actLower === "purge"
+                            ? "PURGED"
+                            : categoryLabel === "Auth"
+                            ? log.action
+                            : "Updated State"}
+                        </span>
+                      </div>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })
+          ) : (
+            <tr>
+              <td colSpan={onOpenExport ? 6 : 5} className="text-center p-12 text-erp-muted">
+                No sequential audit trails logged matching criteria.
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+        </div>
+      )}
     </div>
   );
 }

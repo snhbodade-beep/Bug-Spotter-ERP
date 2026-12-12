@@ -142,19 +142,19 @@ service cloud.firestore {
     }
 
     function isValidSoftDeleteMeta(data) {
-      return (!data.keys().hasAny(['isDeleted']) || data.isDeleted is bool)
-        && (!data.keys().hasAny(['deletedAt']) || data.deletedAt is timestamp)
-        && (!data.keys().hasAny(['deletedBy']) || isValidId(data.deletedBy))
-        && (!data.keys().hasAny(['deletedByName']) || (data.deletedByName is string && data.deletedByName.size() <= 120))
-        && (!data.keys().hasAny(['deletedByEmail']) || (data.deletedByEmail is string && data.deletedByEmail.size() <= 160))
-        && (!data.keys().hasAny(['deletedByRole']) || (data.deletedByRole is string && data.deletedByRole.size() <= 60))
-        && (!data.keys().hasAny(['deleteReason']) || (data.deleteReason is string && data.deleteReason.size() <= 500))
-        && (!data.keys().hasAny(['expiresAt']) || data.expiresAt is timestamp)
-        && (!data.keys().hasAny(['originalCollection']) || (data.originalCollection is string && data.originalCollection.size() <= 80))
-        && (!data.keys().hasAny(['deleteBatchId']) || (data.deleteBatchId is string && data.deleteBatchId.size() <= 128))
-        && (!data.keys().hasAny(['restoredAt']) || data.restoredAt is timestamp)
-        && (!data.keys().hasAny(['restoredBy']) || isValidId(data.restoredBy))
-        && (!data.keys().hasAny(['restoredByName']) || (data.restoredByName is string && data.restoredByName.size() <= 120));
+      return (!data.keys().hasAny(['isDeleted']) || data.isDeleted == null || data.isDeleted is bool)
+        && (!data.keys().hasAny(['deletedAt']) || data.deletedAt == null || data.deletedAt is timestamp)
+        && (!data.keys().hasAny(['deletedBy']) || data.deletedBy == null || data.deletedBy == '' || isValidId(data.deletedBy))
+        && (!data.keys().hasAny(['deletedByName']) || data.deletedByName == null || (data.deletedByName is string && data.deletedByName.size() <= 120))
+        && (!data.keys().hasAny(['deletedByEmail']) || data.deletedByEmail == null || (data.deletedByEmail is string && data.deletedByEmail.size() <= 160))
+        && (!data.keys().hasAny(['deletedByRole']) || data.deletedByRole == null || (data.deletedByRole is string && data.deletedByRole.size() <= 60))
+        && (!data.keys().hasAny(['deleteReason']) || data.deleteReason == null || (data.deleteReason is string && data.deleteReason.size() <= 500))
+        && (!data.keys().hasAny(['expiresAt']) || data.expiresAt == null || data.expiresAt is timestamp)
+        && (!data.keys().hasAny(['originalCollection']) || data.originalCollection == null || (data.originalCollection is string && data.originalCollection.size() <= 80))
+        && (!data.keys().hasAny(['deleteBatchId']) || data.deleteBatchId == null || (data.deleteBatchId is string && data.deleteBatchId.size() <= 128))
+        && (!data.keys().hasAny(['restoredAt']) || data.restoredAt == null || data.restoredAt is timestamp)
+        && (!data.keys().hasAny(['restoredBy']) || data.restoredBy == null || data.restoredBy == '' || isValidId(data.restoredBy))
+        && (!data.keys().hasAny(['restoredByName']) || data.restoredByName == null || (data.restoredByName is string && data.restoredByName.size() <= 120));
     }
 
     function isValidSoftDeleteTransition() {
@@ -163,10 +163,36 @@ service cloud.firestore {
         && incoming().deletedBy == request.auth.uid
         && incoming().deletedAt == request.time
         && incoming().updatedAt == request.time
+        && incoming().expiresAt is timestamp
+        && incoming().originalCollection is string
+        && incoming().originalCollection.size() >= 1
+        && incoming().originalCollection.size() <= 80
+        && incoming().deleteBatchId is string
+        && incoming().deleteBatchId.size() >= 1
+        && incoming().deleteBatchId.size() <= 128
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
           'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
           'updatedAt'
+        ]);
+    }
+
+    function isValidRestoreTransition() {
+      return isValidSoftDeleteMeta(incoming())
+        && existing().keys().hasAny(['isDeleted'])
+        && existing().isDeleted == true
+        && incoming().isDeleted == false
+        && incoming().restoredBy == request.auth.uid
+        && incoming().restoredAt == request.time
+        && incoming().updatedAt == request.time
+        && !incoming().keys().hasAny([
+          'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+          'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId'
+        ])
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+          'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+          'restoredAt', 'restoredBy', 'restoredByName', 'updatedAt'
         ]);
     }
 
@@ -395,6 +421,7 @@ service cloud.firestore {
         && data.topics is list && data.topics.size() <= 50
         && (data.topics.size() == 0 || (
           data.topics[0] is map
+          && data.topics[0].keys().hasAll(['topic', 'covered'])
           && data.topics[0].topic is string && data.topics[0].topic.size() <= 200
           && data.topics[0].covered is bool
         ))
@@ -532,6 +559,7 @@ service cloud.firestore {
         && data.installments is list && data.installments.size() <= 24
         && (data.installments.size() == 0 || (
           data.installments[0] is map
+          && data.installments[0].keys().hasAll(['id', 'amount', 'status'])
           && data.installments[0].id is string && data.installments[0].id.size() <= 128
           && isNonNegNumber(data.installments[0].amount)
           && data.installments[0].status in ['Pending', 'Paid', 'Overdue', 'Partial']
@@ -943,8 +971,7 @@ service cloud.firestore {
     function isValidRecycleBinDocument(data) {
       return data.keys().hasAll([
           'id', 'entityType', 'entityId', 'entityName', 'documentKind', 'documentLabel',
-          'isDeleted', 'deletedAt', 'deletedBy', 'expiresAt', 'originalCollection',
-          'deleteBatchId', 'createdByUid', 'createdAt', 'updatedAt'
+          'isDeleted', 'createdByUid', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'id', 'entityType', 'entityId', 'entityName', 'documentKind', 'documentLabel',
@@ -965,12 +992,55 @@ service cloud.firestore {
         && (!data.keys().hasAny(['studentField']) || data.studentField in ['documentPhotoStatus', 'documentIdProofStatus', 'documentAdmissionFormStatus'])
         && isValidSoftDeleteMeta(data)
         && data.isDeleted is bool
-        && data.deletedAt is timestamp
-        && isValidId(data.deletedBy)
-        && data.expiresAt is timestamp
+        && (
+          data.isDeleted == false
+          || (
+            data.keys().hasAll(['deletedAt', 'deletedBy', 'expiresAt', 'originalCollection', 'deleteBatchId'])
+            && data.deletedAt is timestamp
+            && isValidId(data.deletedBy)
+            && data.expiresAt is timestamp
+          )
+        )
         && isValidId(data.createdByUid)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidBackupRecord(data) {
+      return data.keys().hasAll([
+          'id', 'trigger', 'createdByUid', 'createdByName', 'createdAt',
+          'totalRecords', 'totalBytes', 'chunkCount', 'checksum', 'collectionCounts', 'version'
+        ])
+        && data.keys().hasOnly([
+          'id', 'trigger', 'createdByUid', 'createdByName', 'createdByEmail',
+          'createdAt', 'totalRecords', 'totalBytes', 'chunkCount', 'checksum',
+          'collectionCounts', 'notes', 'version'
+        ])
+        && isValidId(data.id)
+        && data.trigger in ['manual', 'scheduled', 'pre_reset', 'import']
+        && isValidId(data.createdByUid)
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && (!data.keys().hasAny(['createdByEmail']) || (data.createdByEmail is string && data.createdByEmail.size() <= 160))
+        && data.createdAt is timestamp
+        && isNonNegNumber(data.totalRecords)
+        && isNonNegNumber(data.totalBytes)
+        && isNonNegNumber(data.chunkCount)
+        && data.checksum is string && data.checksum.size() >= 4 && data.checksum.size() <= 128
+        && data.collectionCounts is map
+        && (!data.keys().hasAny(['notes']) || (data.notes is string && data.notes.size() <= 500))
+        && isNonNegNumber(data.version);
+    }
+
+    function isValidBackupChunk(data) {
+      return data.keys().hasAll(['id', 'backupId', 'index', 'totalChunks', 'payload', 'byteLength', 'createdAt'])
+        && data.keys().hasOnly(['id', 'backupId', 'index', 'totalChunks', 'payload', 'byteLength', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.backupId)
+        && isNonNegNumber(data.index)
+        && isNonNegNumber(data.totalChunks) && data.totalChunks >= 1
+        && data.payload is string && data.payload.size() >= 1 && data.payload.size() <= 450000
+        && isNonNegNumber(data.byteLength)
+        && data.createdAt is timestamp;
     }
 
     // ---------------------------------------------------------
@@ -982,77 +1052,78 @@ service cloud.firestore {
       allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
       allow list: if isSignedIn() && (isAdmin() || existing().uid == request.auth.uid);
 
-      // Users can create only their own profile doc, and CANNOT self-promote:
-      // standard registrations get CONTRIBUTOR (active); trainer applicants get TEACHER (pending).
+      // Users can create only their own profile doc, or SUPER_ADMIN can create/restore user docs.
       allow create: if isValidId(userId)
         && isSignedIn()
-        && isValidUserProfile(incoming())
-        && incoming().uid == userId
-        && incoming().uid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().lastLoginAt == request.time
         && (
-          (incoming().role == 'CONTRIBUTOR' && incoming().status == 'active')
-          || (incoming().role == 'TEACHER' && incoming().status == 'pending')
-          || (isBootstrappedOwner() && incoming().role == 'SUPER_ADMIN' && incoming().status == 'active')
-          // [DEMO SEEDING ONLY — REMOVE BEFORE GOING LIVE]
+          (isSuperAdmin() && isValidUserProfileUpdate(incoming()))
           || (
-            incoming().status == 'active'
-            && request.auth.token.email == incoming().email
+            isValidUserProfile(incoming())
+            && incoming().uid == userId
+            && incoming().uid == request.auth.uid
+            && incoming().createdAt == request.time
+            && incoming().lastLoginAt == request.time
             && (
-              (incoming().email == 'superadmin@bugspotter.in' && incoming().role == 'SUPER_ADMIN')
-              || (incoming().email == 'admin@bugspotter.in' && incoming().role == 'ADMIN')
-              || (incoming().email == 'contributor@bugspotter.in' && incoming().role == 'CONTRIBUTOR')
-              || (incoming().email == 'management@bugspotter.in' && incoming().role == 'READ_ONLY_MANAGEMENT')
+              (incoming().role == 'CONTRIBUTOR' && incoming().status == 'active')
+              || (incoming().role == 'TEACHER' && incoming().status == 'pending')
+              || (isBootstrappedOwner() && incoming().role == 'SUPER_ADMIN' && incoming().status == 'active')
+              // [DEMO SEEDING ONLY — REMOVE BEFORE GOING LIVE]
+              || (
+                incoming().status == 'active'
+                && request.auth.token.email == incoming().email
+                && (
+                  (incoming().email == 'superadmin@bugspotter.in' && incoming().role == 'SUPER_ADMIN')
+                  || (incoming().email == 'admin@bugspotter.in' && incoming().role == 'ADMIN')
+                  || (incoming().email == 'contributor@bugspotter.in' && incoming().role == 'CONTRIBUTOR')
+                  || (incoming().email == 'management@bugspotter.in' && incoming().role == 'READ_ONLY_MANAGEMENT')
+                )
+              )
             )
           )
         );
 
       // Self-updates: lastLoginAt/name/authProvider/mobile only (no role/status escalation).
-      // SUPER_ADMIN: can modify role or status on other accounts.
-      // ADMIN: can approve/reject/activate/deactivate TEACHER accounts (without changing role).
+      // SUPER_ADMIN: unrestricted updates across any user doc (including restore/profile/role/status).
+      // ADMIN: can approve/reject/activate/deactivate/soft-delete/restore TEACHER accounts (without changing role).
       allow update: if isValidId(userId)
         && isSignedIn()
-        && (!existing().keys().hasAny(['uid']) || incoming().uid == existing().uid)
-        && (!existing().keys().hasAny(['email']) || incoming().email == existing().email)
-        && (!existing().keys().hasAny(['createdAt']) || incoming().createdAt == existing().createdAt)
         && (
           (
-            isValidUserProfileUpdate(incoming())
-            && request.auth.uid == userId
-            && incoming().role == existing().role
-            && incoming().status == existing().status
-            && incoming().diff(existing()).affectedKeys().hasOnly(['lastLoginAt', 'name', 'authProvider', 'mobile'])
-          )
-          || (
             isSuperAdmin()
-            && request.auth.uid != userId
-            && isValidUserAdminMutation(incoming())
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'role', 'status', 'name', 'mobile', 'teacherId', 'inviteId',
-              'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
-              'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
-              'restoredAt', 'restoredBy', 'restoredByName'
-            ])
+            && isValidUserProfileUpdate(incoming())
           )
           || (
-            isAdmin()
-            && request.auth.uid != userId
-            && existing().role == 'TEACHER'
-            && incoming().role == 'TEACHER'
-            && incoming().status in ['active', 'disabled', 'rejected']
-            && isValidUserAdminMutation(incoming())
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'teacherId',
-              'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
-              'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
-              'restoredAt', 'restoredBy', 'restoredByName'
-            ])
+            (!existing().keys().hasAny(['uid']) || incoming().uid == existing().uid)
+            && (!existing().keys().hasAny(['email']) || incoming().email == existing().email)
+            && (!existing().keys().hasAny(['createdAt']) || incoming().createdAt == existing().createdAt)
+            && (
+              (
+                isValidUserProfileUpdate(incoming())
+                && request.auth.uid == userId
+                && incoming().role == existing().role
+                && incoming().status == existing().status
+                && incoming().diff(existing()).affectedKeys().hasOnly(['lastLoginAt', 'name', 'authProvider', 'mobile'])
+              )
+              || (
+                isAdmin()
+                && request.auth.uid != userId
+                && existing().role == 'TEACHER'
+                && incoming().role == 'TEACHER'
+                && incoming().status in ['active', 'disabled', 'rejected']
+                && isValidUserAdminMutation(incoming())
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'teacherId',
+                  'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+                  'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+                  'restoredAt', 'restoredBy', 'restoredByName'
+                ])
+              )
+            )
           )
         );
 
-      // Preserve user audit integrity via active/disabled status rather than deletion.
-      allow delete: if false;
+      // SUPER_ADMIN can permanently purge deleted user records.
+      allow delete: if isValidId(userId) && isSuperAdmin();
     }
 
     match /teachers/{teacherId} {
@@ -1065,25 +1136,31 @@ service cloud.firestore {
         && isSignedIn()
         && isValidTeacherProfile(incoming())
         && incoming().id == teacherId
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
         && (
-          (
-            incoming().uid == request.auth.uid
-            && incoming().approvalStatus == 'Pending'
-            && incoming().active == false
-            && incoming().assignedBatchIds.size() == 0
-            && !incoming().keys().hasAny(['salaryType', 'baseSalary', 'ratePerLecture', 'facultyProfileId', 'approvedByUid', 'approvedAt'])
+          isSuperAdmin()
+          || (
+            incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && (
+              (
+                incoming().uid == request.auth.uid
+                && incoming().approvalStatus == 'Pending'
+                && incoming().active == false
+                && incoming().assignedBatchIds.size() == 0
+                && !incoming().keys().hasAny(['salaryType', 'baseSalary', 'ratePerLecture', 'facultyProfileId', 'approvedByUid', 'approvedAt'])
+              )
+              || isAdmin()
+            )
           )
-          || isAdmin()
         );
 
       // Teachers can edit ONLY their own non-sensitive profile details (no salary, role, approval, or batches).
-      // Admins manage approvals, batch assignments, active state, and read-only compensation terms.
+      // Admins manage approvals, batch assignments, active state, soft-deletes, restores, and compensation terms.
       allow update: if isValidId(teacherId)
         && isSignedIn()
         && (
-          (
+          (isSuperAdmin() && isValidTeacherProfile(incoming()) && incoming().id == teacherId)
+          || (
             isValidTeacherProfile(incoming())
             && incoming().id == existing().id
             && incoming().uid == existing().uid
@@ -1099,16 +1176,19 @@ service cloud.firestore {
               )
               || (
                 isAdmin()
-                && incoming().diff(existing()).affectedKeys().hasOnly([
-                  'name', 'phone', 'qualification', 'skills', 'experienceYears', 'experienceSummary',
-                  'photoUrl', 'resumeUrl', 'resumeFileName', 'address', 'bankAccountOrUpi',
-                  'approvalStatus', 'active', 'assignedBatchIds', 'facultyProfileId',
-                  'rejectionReason', 'salaryType', 'baseSalary', 'ratePerLecture',
-                  'approvedByUid', 'approvedAt', 'updatedAt',
-                  'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
-                  'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
-                  'restoredAt', 'restoredBy', 'restoredByName'
-                ])
+                && (
+                  isValidRestoreTransition()
+                  || incoming().diff(existing()).affectedKeys().hasOnly([
+                    'name', 'phone', 'qualification', 'skills', 'experienceYears', 'experienceSummary',
+                    'photoUrl', 'resumeUrl', 'resumeFileName', 'address', 'bankAccountOrUpi',
+                    'approvalStatus', 'active', 'assignedBatchIds', 'facultyProfileId',
+                    'rejectionReason', 'salaryType', 'baseSalary', 'ratePerLecture',
+                    'approvedByUid', 'approvedAt', 'updatedAt',
+                    'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+                    'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+                    'restoredAt', 'restoredBy', 'restoredByName'
+                  ])
+                )
               )
             )
           )
@@ -1139,38 +1219,51 @@ service cloud.firestore {
       allow list: if isAdmin();
 
       allow create: if isValidId(inviteId)
-        && isAdmin()
         && isValidTeacherInvite(incoming())
         && incoming().id == inviteId
-        && incoming().invitedByUid == request.auth.uid
-        && incoming().status == 'Pending'
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && (
+          isSuperAdmin()
+          || (
+            isAdmin()
+            && incoming().invitedByUid == request.auth.uid
+            && incoming().status == 'Pending'
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+          )
+        );
 
       allow update: if isValidId(inviteId)
         && isValidTeacherInvite(incoming())
-        && incoming().id == existing().id
-        && incoming().email == existing().email
-        && incoming().invitedByUid == existing().invitedByUid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
         && (
-          (
-            isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'name', 'acceptedByUid', 'acceptedAt', 'updatedAt',
-              'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
-              'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
-              'restoredAt', 'restoredBy', 'restoredByName'
-            ])
-          )
+          (isSuperAdmin() && incoming().id == inviteId)
           || (
-            isSignedIn()
-            && existing().status == 'Pending'
-            && incoming().status == 'Accepted'
-            && existing().email == request.auth.token.email
-            && incoming().acceptedByUid == request.auth.uid
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedByUid', 'acceptedAt', 'updatedAt'])
+            incoming().id == existing().id
+            && incoming().email == existing().email
+            && incoming().invitedByUid == existing().invitedByUid
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && (
+              (
+                isAdmin()
+                && (
+                  isValidRestoreTransition()
+                  || incoming().diff(existing()).affectedKeys().hasOnly([
+                    'status', 'name', 'acceptedByUid', 'acceptedAt', 'updatedAt',
+                    'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+                    'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+                    'restoredAt', 'restoredBy', 'restoredByName'
+                  ])
+                )
+              )
+              || (
+                isSignedIn()
+                && existing().status == 'Pending'
+                && incoming().status == 'Accepted'
+                && existing().email == request.auth.token.email
+                && incoming().acceptedByUid == request.auth.uid
+                && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedByUid', 'acceptedAt', 'updatedAt'])
+              )
+            )
           )
         );
 
@@ -1183,20 +1276,29 @@ service cloud.firestore {
       allow list: if isAdmin() || isReadOnlyManagement() || (isActiveTeacher() && existing().teacherId == request.auth.uid);
 
       allow create: if isValidId(assignmentId)
-        && isAdmin()
         && isValidBatchAssignment(incoming())
         && incoming().id == assignmentId
-        && incoming().createdByUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/teachers/$(incoming().teacherId))
-        && exists(/databases/$(database)/documents/batches/$(incoming().batchId))
-        && exists(/databases/$(database)/documents/courses/$(incoming().courseId));
+        && (
+          isSuperAdmin()
+          || (
+            isAdmin()
+            && incoming().createdByUid == request.auth.uid
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && exists(/databases/$(database)/documents/teachers/$(incoming().teacherId))
+            && exists(/databases/$(database)/documents/batches/$(incoming().batchId))
+            && exists(/databases/$(database)/documents/courses/$(incoming().courseId))
+          )
+        );
 
       allow update: if isValidId(assignmentId)
+        && resource != null
         && isAdmin()
         && (
-          (
+          (isSuperAdmin() && isValidBatchAssignment(incoming()) && incoming().id == assignmentId)
+          || isValidSoftDeleteTransition()
+          || isValidRestoreTransition()
+          || (
             isValidBatchAssignment(incoming())
             && incoming().id == existing().id
             && incoming().teacherId == existing().teacherId
@@ -1212,7 +1314,6 @@ service cloud.firestore {
               'restoredAt', 'restoredBy', 'restoredByName'
             ])
           )
-          || isValidSoftDeleteTransition()
         );
 
       allow delete: if isValidId(assignmentId) && isAdmin();
@@ -1226,19 +1327,21 @@ service cloud.firestore {
         || (isActiveTeacher() && existing().batchId in teacherDoc().assignedBatchIds);
 
       allow create: if isValidId(studentId)
-        && canCreateContent()
         && isValidStudentRosterItem(incoming())
         && incoming().id == studentId
-        && incoming().updatedAt == request.time;
+        && (isSuperAdmin() || (canCreateContent() && incoming().updatedAt == request.time));
       allow update: if isValidId(studentId)
+        && resource != null
         && canCreateContent()
         && (
-          (
+          (isSuperAdmin() && isValidStudentRosterItem(incoming()) && incoming().id == studentId)
+          || isValidSoftDeleteTransition()
+          || isValidRestoreTransition()
+          || (
             isValidStudentRosterItem(incoming())
             && incoming().id == existing().id
             && incoming().updatedAt == request.time
           )
-          || isValidSoftDeleteTransition()
         );
       allow delete: if isValidId(studentId) && canCreateContent();
     }
@@ -1249,19 +1352,21 @@ service cloud.firestore {
       allow list: if isActiveUser() || isActiveTeacher();
 
       allow create: if isValidId(courseId)
-        && canCreateContent()
         && isValidCourseSyllabusItem(incoming())
         && incoming().id == courseId
-        && incoming().updatedAt == request.time;
+        && (isSuperAdmin() || (canCreateContent() && incoming().updatedAt == request.time));
       allow update: if isValidId(courseId)
+        && resource != null
         && canCreateContent()
         && (
-          (
+          (isSuperAdmin() && isValidCourseSyllabusItem(incoming()) && incoming().id == courseId)
+          || isValidSoftDeleteTransition()
+          || isValidRestoreTransition()
+          || (
             isValidCourseSyllabusItem(incoming())
             && incoming().id == existing().id
             && incoming().updatedAt == request.time
           )
-          || isValidSoftDeleteTransition()
         );
       allow delete: if isValidId(courseId) && canCreateContent();
     }
@@ -1271,9 +1376,7 @@ service cloud.firestore {
       allow list: if isActiveUser();
       allow create, update: if isValidId(docId)
         && isSuperAdmin()
-        && isValidTeacherPublicPolicy(incoming())
-        && incoming().updatedByUid == request.auth.uid
-        && incoming().updatedAt == request.time;
+        && isValidTeacherPublicPolicy(incoming());
       allow delete: if isValidId(docId) && isSuperAdmin();
     }
 
@@ -1287,29 +1390,39 @@ service cloud.firestore {
       allow create: if isValidId(attendanceId)
         && isValidDailyAttendance(incoming())
         && incoming().id == attendanceId
-        && incoming().markedByUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && (isAdmin() || (isActiveTeacher() && isAssignedToBatch(incoming().batchId)));
+        && (
+          isSuperAdmin()
+          || (
+            incoming().markedByUid == request.auth.uid
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && (isAdmin() || (isActiveTeacher() && isAssignedToBatch(incoming().batchId)))
+          )
+        );
 
       allow update: if isValidId(attendanceId)
         && isValidDailyAttendance(incoming())
-        && incoming().id == existing().id
-        && incoming().batchId == existing().batchId
-        && incoming().studentId == existing().studentId
-        && incoming().date == existing().date
-        && incoming().createdAt == existing().createdAt
-        && incoming().markedByUid == request.auth.uid
-        && incoming().updatedAt == request.time
         && (
-          isAdmin()
+          (isSuperAdmin() && incoming().id == attendanceId)
           || (
-            isActiveTeacher()
-            && isAssignedToBatch(existing().batchId)
-            && hasAttendanceEditWindow(existing())
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'remarks', 'markedByUid', 'markedByName', 'updatedAt'
-            ])
+            incoming().id == existing().id
+            && incoming().batchId == existing().batchId
+            && incoming().studentId == existing().studentId
+            && incoming().date == existing().date
+            && incoming().createdAt == existing().createdAt
+            && incoming().markedByUid == request.auth.uid
+            && incoming().updatedAt == request.time
+            && (
+              isAdmin()
+              || (
+                isActiveTeacher()
+                && isAssignedToBatch(existing().batchId)
+                && hasAttendanceEditWindow(existing())
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'remarks', 'markedByUid', 'markedByName', 'updatedAt'
+                ])
+              )
+            )
           )
         );
 
@@ -1326,19 +1439,29 @@ service cloud.firestore {
       allow create: if isValidId(progressId)
         && isValidSyllabusProgress(incoming())
         && incoming().id == progressId
-        && incoming().updatedByUid == request.auth.uid
-        && incoming().updatedAt == request.time
-        && (isAdmin() || (isActiveTeacher() && isAssignedToBatch(incoming().batchId)));
+        && (
+          isSuperAdmin()
+          || (
+            incoming().updatedByUid == request.auth.uid
+            && incoming().updatedAt == request.time
+            && (isAdmin() || (isActiveTeacher() && isAssignedToBatch(incoming().batchId)))
+          )
+        );
 
       allow update: if isValidId(progressId)
         && isValidSyllabusProgress(incoming())
-        && incoming().id == existing().id
-        && incoming().batchId == existing().batchId
-        && incoming().courseId == existing().courseId
-        && incoming().updatedByUid == request.auth.uid
-        && incoming().updatedAt == request.time
-        && (isAdmin() || (isActiveTeacher() && isAssignedToBatch(existing().batchId)))
-        && incoming().diff(existing()).affectedKeys().hasOnly(['topics', 'updatedByUid', 'updatedAt']);
+        && (
+          (isSuperAdmin() && incoming().id == progressId)
+          || (
+            incoming().id == existing().id
+            && incoming().batchId == existing().batchId
+            && incoming().courseId == existing().courseId
+            && incoming().updatedByUid == request.auth.uid
+            && incoming().updatedAt == request.time
+            && (isAdmin() || (isActiveTeacher() && isAssignedToBatch(existing().batchId)))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['topics', 'updatedByUid', 'updatedAt'])
+          )
+        );
 
       allow delete: if isValidId(progressId) && isAdmin();
     }
@@ -1353,21 +1476,31 @@ service cloud.firestore {
       allow create: if isValidId(assessmentId)
         && isValidAssessment(incoming())
         && incoming().id == assessmentId
-        && incoming().createdByUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && (isAdmin() || (isActiveTeacher() && isAssignedToBatch(incoming().batchId)));
+        && (
+          isSuperAdmin()
+          || (
+            incoming().createdByUid == request.auth.uid
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && (isAdmin() || (isActiveTeacher() && isAssignedToBatch(incoming().batchId)))
+          )
+        );
 
       allow update: if isValidId(assessmentId)
         && isValidAssessment(incoming())
-        && incoming().id == existing().id
-        && incoming().batchId == existing().batchId
-        && incoming().courseId == existing().courseId
-        && incoming().createdByUid == existing().createdByUid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && (isAdmin() || (isActiveTeacher() && isAssignedToBatch(existing().batchId)))
-        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'type', 'maxMarks', 'date', 'description', 'updatedAt']);
+        && (
+          (isSuperAdmin() && incoming().id == assessmentId)
+          || (
+            incoming().id == existing().id
+            && incoming().batchId == existing().batchId
+            && incoming().courseId == existing().courseId
+            && incoming().createdByUid == existing().createdByUid
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && (isAdmin() || (isActiveTeacher() && isAssignedToBatch(existing().batchId)))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'type', 'maxMarks', 'date', 'description', 'updatedAt'])
+          )
+        );
 
       allow delete: if isValidId(assessmentId)
         && (isAdmin() || (isActiveTeacher() && isAssignedToBatch(existing().batchId) && existing().createdByUid == request.auth.uid));
@@ -1383,24 +1516,34 @@ service cloud.firestore {
       allow create: if isValidId(markId)
         && isValidAssessmentMark(incoming())
         && incoming().id == markId
-        && incoming().gradedByUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && (isAdmin() || (isActiveTeacher() && isAssignedToBatch(incoming().batchId)));
+        && (
+          isSuperAdmin()
+          || (
+            incoming().gradedByUid == request.auth.uid
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && (isAdmin() || (isActiveTeacher() && isAssignedToBatch(incoming().batchId)))
+          )
+        );
 
       allow update: if isValidId(markId)
         && isValidAssessmentMark(incoming())
-        && incoming().id == existing().id
-        && incoming().assessmentId == existing().assessmentId
-        && incoming().batchId == existing().batchId
-        && incoming().studentId == existing().studentId
-        && incoming().createdAt == existing().createdAt
-        && incoming().gradedByUid == request.auth.uid
-        && incoming().updatedAt == request.time
-        && (isAdmin() || (isActiveTeacher() && isAssignedToBatch(existing().batchId)))
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'marksObtained', 'maxMarks', 'percentage', 'remarks', 'gradedByUid', 'gradedByName', 'updatedAt'
-        ]);
+        && (
+          (isSuperAdmin() && incoming().id == markId)
+          || (
+            incoming().id == existing().id
+            && incoming().assessmentId == existing().assessmentId
+            && incoming().batchId == existing().batchId
+            && incoming().studentId == existing().studentId
+            && incoming().createdAt == existing().createdAt
+            && incoming().gradedByUid == request.auth.uid
+            && incoming().updatedAt == request.time
+            && (isAdmin() || (isActiveTeacher() && isAssignedToBatch(existing().batchId)))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'marksObtained', 'maxMarks', 'percentage', 'remarks', 'gradedByUid', 'gradedByName', 'updatedAt'
+            ])
+          )
+        );
 
       allow delete: if isValidId(markId) && isAdmin();
     }
@@ -1408,19 +1551,21 @@ service cloud.firestore {
     match /auditLogs/{logId} {
       // Only SUPER_ADMIN / ADMIN read all logs; non-teacher users can read their own log entries.
       // TEACHER must NOT read auditLogs.
-      allow get: if isValidId(logId) && isSignedIn() && !isTeacherUserDoc() && (isAdmin() || existing().userId == request.auth.uid);
-      allow list: if isSignedIn() && !isTeacherUserDoc() && (isAdmin() || existing().userId == request.auth.uid);
+      allow get: if isValidId(logId) && isSignedIn() && (isSuperAdmin() || (!isTeacherUserDoc() && (isAdmin() || existing().userId == request.auth.uid)));
+      allow list: if isSignedIn() && (isSuperAdmin() || (!isTeacherUserDoc() && (isAdmin() || existing().userId == request.auth.uid)));
 
-      // Strict CREATE-ONLY: users (including teachers & pending applicants) can log their own events; nobody can update or delete.
+      // Strict CREATE-ONLY for non-super-admins; SUPER_ADMIN can also manage/restore logs.
       allow create: if isValidId(logId)
         && isSignedIn()
         && isValidAuditLog(incoming())
         && incoming().id == logId
-        && incoming().userId == request.auth.uid
-        && incoming().timestamp == request.time;
+        && (
+          isSuperAdmin()
+          || (incoming().userId == request.auth.uid && incoming().timestamp == request.time)
+        );
 
-      allow update: if false;
-      allow delete: if false;
+      allow update: if isValidId(logId) && isSuperAdmin() && isValidAuditLog(incoming()) && incoming().id == logId;
+      allow delete: if isValidId(logId) && isSuperAdmin();
     }
 
     match /courses/{courseId} {
@@ -1428,16 +1573,25 @@ service cloud.firestore {
       allow get: if isValidId(courseId) && isActiveUser();
       allow list: if isActiveUser();
       allow create: if isValidId(courseId)
-        && canCreateContent()
         && isValidCourse(incoming())
         && incoming().id == courseId
-        && incoming().createdByUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && (
+          isSuperAdmin()
+          || (
+            canCreateContent()
+            && incoming().createdByUid == request.auth.uid
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+          )
+        );
       allow update: if isValidId(courseId)
+        && resource != null
         && (isAdmin() || (isContributor() && existing().keys().hasAny(['createdByUid']) && existing().createdByUid == request.auth.uid))
         && (
-          (
+          (isSuperAdmin() && isValidCourse(incoming()) && incoming().id == courseId)
+          || isValidSoftDeleteTransition()
+          || isValidRestoreTransition()
+          || (
             isValidCourse(incoming())
             && incoming().id == existing().id
             && incoming().createdByUid == existing().createdByUid
@@ -1450,7 +1604,6 @@ service cloud.firestore {
               'restoredAt', 'restoredBy', 'restoredByName'
             ])
           )
-          || isValidSoftDeleteTransition()
         );
       allow delete: if isValidId(courseId)
         && (isAdmin() || (isContributor() && existing().createdByUid == request.auth.uid));
@@ -1463,17 +1616,26 @@ service cloud.firestore {
       allow list: if isActiveUser()
         || (isActiveTeacher() && existing().id in teacherDoc().assignedBatchIds);
       allow create: if isValidId(batchId)
-        && canCreateContent()
         && isValidBatch(incoming())
         && incoming().id == batchId
-        && incoming().createdByUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/courses/$(incoming().courseId));
+        && (
+          isSuperAdmin()
+          || (
+            canCreateContent()
+            && incoming().createdByUid == request.auth.uid
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && exists(/databases/$(database)/documents/courses/$(incoming().courseId))
+          )
+        );
       allow update: if isValidId(batchId)
+        && resource != null
         && (isAdmin() || (isContributor() && existing().keys().hasAny(['createdByUid']) && existing().createdByUid == request.auth.uid))
         && (
-          (
+          (isSuperAdmin() && isValidBatch(incoming()) && incoming().id == batchId)
+          || isValidSoftDeleteTransition()
+          || isValidRestoreTransition()
+          || (
             isValidBatch(incoming())
             && incoming().id == existing().id
             && incoming().createdByUid == existing().createdByUid
@@ -1486,7 +1648,6 @@ service cloud.firestore {
               'restoredAt', 'restoredBy', 'restoredByName'
             ])
           )
-          || isValidSoftDeleteTransition()
         );
       allow delete: if isValidId(batchId)
         && (isAdmin() || (isContributor() && existing().createdByUid == request.auth.uid));
@@ -1497,18 +1658,27 @@ service cloud.firestore {
       allow get: if isValidId(studentId) && isActiveUser();
       allow list: if isActiveUser();
       allow create: if isValidId(studentId)
-        && canCreateContent()
         && isValidStudent(incoming())
         && incoming().id == studentId
-        && incoming().createdByUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/courses/$(incoming().courseId))
-        && exists(/databases/$(database)/documents/batches/$(incoming().batchId));
+        && (
+          isSuperAdmin()
+          || (
+            canCreateContent()
+            && incoming().createdByUid == request.auth.uid
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && exists(/databases/$(database)/documents/courses/$(incoming().courseId))
+            && exists(/databases/$(database)/documents/batches/$(incoming().batchId))
+          )
+        );
       allow update: if isValidId(studentId)
+        && resource != null
         && (isAdmin() || (isContributor() && existing().keys().hasAny(['createdByUid']) && existing().createdByUid == request.auth.uid))
         && (
-          (
+          (isSuperAdmin() && isValidStudent(incoming()) && incoming().id == studentId)
+          || isValidSoftDeleteTransition()
+          || isValidRestoreTransition()
+          || (
             isValidStudent(incoming())
             && incoming().id == existing().id
             && incoming().createdByUid == existing().createdByUid
@@ -1527,7 +1697,6 @@ service cloud.firestore {
               'restoredAt', 'restoredBy', 'restoredByName'
             ])
           )
-          || isValidSoftDeleteTransition()
         );
       allow delete: if isValidId(studentId)
         && (isAdmin() || (isContributor() && existing().createdByUid == request.auth.uid));
@@ -1537,13 +1706,18 @@ service cloud.firestore {
       allow get: if isValidId(paymentId) && isActiveUser();
       allow list: if isActiveUser();
       allow create: if isValidId(paymentId)
-        && canCreateContent()
         && isValidPayment(incoming())
         && incoming().id == paymentId
-        && incoming().collectedByUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && exists(/databases/$(database)/documents/students/$(incoming().studentId));
-      allow update: if false;
+        && (
+          isSuperAdmin()
+          || (
+            canCreateContent()
+            && incoming().collectedByUid == request.auth.uid
+            && incoming().createdAt == request.time
+            && exists(/databases/$(database)/documents/students/$(incoming().studentId))
+          )
+        );
+      allow update: if isValidId(paymentId) && isSuperAdmin() && isValidPayment(incoming()) && incoming().id == paymentId;
       allow delete: if isValidId(paymentId) && isSuperAdmin();
     }
 
@@ -1551,83 +1725,109 @@ service cloud.firestore {
       allow get: if isValidId(expenseId) && isActiveUser();
       allow list: if isActiveUser();
       allow create: if isValidId(expenseId)
-        && canCreateContent()
         && isValidExpense(incoming())
         && incoming().id == expenseId
-        && incoming().createdByUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && (
+          isSuperAdmin()
+          || (
+            canCreateContent()
+            && incoming().createdByUid == request.auth.uid
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+          )
+        );
       allow update: if isValidId(expenseId)
         && isValidExpense(incoming())
-        && incoming().id == existing().id
-        && incoming().createdByUid == existing().createdByUid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && (isAdmin() || (isContributor() && existing().createdByUid == request.auth.uid))
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'referenceNumber', 'paymentMethod', 'paidTo', 'description', 'amount', 'date', 'category', 'updatedAt']);
+        && (
+          (isSuperAdmin() && incoming().id == expenseId)
+          || (
+            incoming().id == existing().id
+            && incoming().createdByUid == existing().createdByUid
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && (isAdmin() || (isContributor() && existing().createdByUid == request.auth.uid))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'referenceNumber', 'paymentMethod', 'paidTo', 'description', 'amount', 'date', 'category', 'updatedAt'])
+          )
+        );
       allow delete: if isValidId(expenseId)
         && (isAdmin() || (isContributor() && existing().createdByUid == request.auth.uid));
     }
 
     match /notifications/{notificationId} {
-      // Users can read ONLY their own notifications; Admin/Super Admin can view system/payroll alerts.
+      // Users can read ONLY their own notifications; Admin can view operational alerts; Super Admin can view all (including P&L digests).
       // Salary/Payroll notifications are strictly private to recipientId + Admin/Super Admin.
       allow get: if isValidId(notificationId)
         && isSignedIn()
         && (
-          isAdmin()
+          isSuperAdmin()
           || (existing().keys().hasAny(['recipientId']) && existing().recipientId == request.auth.uid)
+          || (isAdmin() && (!existing().keys().hasAny(['role']) || existing().role != 'SUPER_ADMIN'))
           || (!isTeacherUserDoc() && existing().createdByUid == request.auth.uid && (!existing().keys().hasAny(['category']) || existing().category != 'Payroll'))
         );
       allow list: if isSignedIn()
         && (
-          isAdmin()
+          isSuperAdmin()
           || (existing().keys().hasAny(['recipientId']) && existing().recipientId == request.auth.uid)
+          || (isAdmin() && existing().keys().hasAny(['role']) && existing().role in ['ADMIN', 'ALL', 'TEACHER', 'CONTRIBUTOR', 'STUDENT'])
         );
       allow create: if isValidId(notificationId)
         && isValidNotification(incoming())
         && incoming().id == notificationId
-        && incoming().createdByUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
         && (
-          isAdmin()
-          || canCreateContent()
+          isSuperAdmin()
           || (
-            isSignedIn()
-            && incoming().category == 'Approvals'
-            && incoming().ruleId == 'rule-teacher-application'
-            && incoming().role == 'ADMIN'
-            && !incoming().keys().hasAny(['recipientId'])
-            && exists(/databases/$(database)/documents/teachers/$(request.auth.uid))
+            incoming().createdByUid == request.auth.uid
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && (
+              isAdmin()
+              || canCreateContent()
+              || (
+                isSignedIn()
+                && incoming().category == 'Approvals'
+                && incoming().ruleId == 'rule-teacher-application'
+                && incoming().role == 'ADMIN'
+                && !incoming().keys().hasAny(['recipientId'])
+                && exists(/databases/$(database)/documents/teachers/$(request.auth.uid))
+              )
+            )
           )
         );
       allow update: if isValidId(notificationId)
         && isSignedIn()
-        && isValidNotification(incoming())
-        && incoming().id == existing().id
-        && incoming().createdByUid == existing().createdByUid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
         && (
-          (
-            (existing().keys().hasAny(['recipientId']) && existing().recipientId == request.auth.uid)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'readAt', 'status', 'updatedAt'])
+          (isSuperAdmin() && isValidNotification(incoming()) && incoming().id == notificationId)
+          || (
+            isAdmin() && isValidRestoreTransition()
           )
           || (
-            canCreateContent()
-            && existing().createdByUid == request.auth.uid
-            && (!existing().keys().hasAny(['category']) || existing().category != 'Payroll')
-            && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'readAt', 'status', 'updatedAt'])
-          )
-          || (
-            isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'read', 'readAt', 'status', 'updatedAt',
-              'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
-              'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
-              'restoredAt', 'restoredBy', 'restoredByName'
-            ])
+            isValidNotification(incoming())
+            && incoming().id == existing().id
+            && incoming().createdByUid == existing().createdByUid
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && (
+              (
+                (existing().keys().hasAny(['recipientId']) && existing().recipientId == request.auth.uid)
+                && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'readAt', 'status', 'updatedAt'])
+              )
+              || (
+                canCreateContent()
+                && existing().createdByUid == request.auth.uid
+                && (!existing().keys().hasAny(['category']) || existing().category != 'Payroll')
+                && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'readAt', 'status', 'updatedAt'])
+              )
+              || (
+                isAdmin()
+                && (!existing().keys().hasAny(['role']) || existing().role != 'SUPER_ADMIN')
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'read', 'readAt', 'status', 'updatedAt',
+                  'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
+                  'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
+                  'restoredAt', 'restoredBy', 'restoredByName'
+                ])
+              )
+            )
           )
         );
       allow delete: if isValidId(notificationId) && isSuperAdmin();
@@ -1639,9 +1839,7 @@ service cloud.firestore {
       allow create, update: if isValidId(ruleId)
         && isSuperAdmin()
         && isValidNotificationRule(incoming())
-        && incoming().id == ruleId
-        && (!incoming().keys().hasAny(['updatedByUid']) || incoming().updatedByUid == request.auth.uid)
-        && (!incoming().keys().hasAny(['updatedAt']) || incoming().updatedAt == request.time);
+        && incoming().id == ruleId;
       allow delete: if isValidId(ruleId) && isSuperAdmin();
     }
 
@@ -1651,9 +1849,7 @@ service cloud.firestore {
       allow create, update: if isValidId(templateId)
         && isSuperAdmin()
         && isValidNotificationTemplate(incoming())
-        && incoming().id == templateId
-        && (!incoming().keys().hasAny(['updatedByUid']) || incoming().updatedByUid == request.auth.uid)
-        && (!incoming().keys().hasAny(['updatedAt']) || incoming().updatedAt == request.time);
+        && incoming().id == templateId;
       allow delete: if isValidId(templateId) && isSuperAdmin();
     }
 
@@ -1662,11 +1858,10 @@ service cloud.firestore {
       allow list: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
       allow create, update: if isValidId(prefUid)
         && isSignedIn()
-        && request.auth.uid == prefUid
         && isValidNotificationPreference(incoming())
         && incoming().uid == prefUid
-        && incoming().updatedAt == request.time;
-      allow delete: if false;
+        && (isSuperAdmin() || (request.auth.uid == prefUid && incoming().updatedAt == request.time));
+      allow delete: if isValidId(prefUid) && isSuperAdmin();
     }
 
     match /notificationLogs/{logId} {
@@ -1675,74 +1870,54 @@ service cloud.firestore {
       allow create: if isValidId(logId)
         && isValidNotificationLog(incoming())
         && incoming().id == logId
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
         && (
-          isAdmin()
-          || canCreateContent()
+          isSuperAdmin()
           || (
-            isSignedIn()
-            && incoming().category == 'Approvals'
-            && incoming().ruleId == 'rule-teacher-application'
-            && incoming().triggeredByUid == request.auth.uid
-            && incoming().channel == 'in_app'
-            && exists(/databases/$(database)/documents/teachers/$(request.auth.uid))
+            incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && (
+              isAdmin()
+              || canCreateContent()
+              || (
+                isSignedIn()
+                && incoming().category == 'Approvals'
+                && incoming().ruleId == 'rule-teacher-application'
+                && incoming().triggeredByUid == request.auth.uid
+                && incoming().channel == 'in_app'
+                && exists(/databases/$(database)/documents/teachers/$(request.auth.uid))
+              )
+            )
           )
         );
       allow update: if isValidId(logId)
-        && isAdmin()
         && isValidNotificationLog(incoming())
-        && incoming().id == existing().id
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time;
+        && (
+          (isSuperAdmin() && incoming().id == logId)
+          || (
+            isAdmin()
+            && incoming().id == existing().id
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+          )
+        );
       allow delete: if isValidId(logId) && isSuperAdmin();
     }
 
     match /settings/{settingId} {
       allow get: if isValidId(settingId) && isActiveUser();
       allow list: if isActiveUser();
-      allow create: if isValidId(settingId)
+      allow create, update: if isValidId(settingId)
         && isSuperAdmin()
-        && isValidSettings(incoming())
-        && incoming().updatedByUid == request.auth.uid
-        && incoming().updatedAt == request.time;
-      allow update: if isValidId(settingId)
-        && isSuperAdmin()
-        && isValidSettings(incoming())
-        && incoming().updatedByUid == request.auth.uid
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'instituteName', 'logoPlaceholder', 'address', 'phone', 'email',
-          'gstNumber', 'discountPolicy', 'gracePeriodDays', 'taxRate',
-          'showDemoSwitcher', 'attendanceGreenThreshold', 'attendanceAmberThreshold',
-          'attendanceEditWindowDays', 'recycleBinRetentionDays',
-          'notificationsEnabled', 'notificationSendHourIst', 'quietHoursStart', 'quietHoursEnd',
-          'dailySmsCap', 'monthlySmsCount', 'monthlySmsMonth', 'dailySmsCount', 'dailySmsDate',
-          'emailAlertsEnabled', 'emailProvider', 'emailFromAddress',
-          'smsAlertsEnabled', 'smsProvider', 'smsSenderId', 'smsDltEntityId',
-          'whatsappAlertsEnabled',
-          'updatedByUid', 'updatedAt'
-        ]);
+        && isValidSettings(incoming());
       allow delete: if isValidId(settingId) && isSuperAdmin();
     }
 
     match /rolePermissions/{roleId} {
       allow get: if isValidId(roleId) && isActiveUser();
       allow list: if isActiveUser();
-      allow create: if isValidId(roleId)
+      allow create, update: if isValidId(roleId)
         && isSuperAdmin()
-        && isValidRolePermissions(incoming())
-        && incoming().updatedAt == request.time;
-      allow update: if isValidId(roleId)
-        && isSuperAdmin()
-        && isValidRolePermissions(incoming())
-        && incoming().role == existing().role
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'userManagement', 'globalSettings', 'fullFinancials', 'studentWrite',
-          'studentDelete', 'expenseWrite', 'courseWrite', 'collectFees',
-          'auditLogs', 'updatedAt'
-        ]);
+        && isValidRolePermissions(incoming());
       allow delete: if isValidId(roleId) && isSuperAdmin();
     }
 
@@ -1750,39 +1925,30 @@ service cloud.firestore {
       allow get: if isValidId(exportId) && isActiveUser() && (isAdmin() || existing().requestedByUid == request.auth.uid);
       allow list: if isActiveUser() && (isAdmin() || existing().requestedByUid == request.auth.uid);
       allow create: if isValidId(exportId)
-        && canCreateContent()
         && isValidExportHistory(incoming())
         && incoming().id == exportId
-        && incoming().requestedByUid == request.auth.uid
-        && incoming().serverCreatedAt == request.time
-        && incoming().updatedAt == request.time;
+        && (
+          isSuperAdmin()
+          || (
+            canCreateContent()
+            && incoming().requestedByUid == request.auth.uid
+            && incoming().serverCreatedAt == request.time
+            && incoming().updatedAt == request.time
+          )
+        );
       allow update: if isValidId(exportId)
         && isSuperAdmin()
         && isValidExportHistory(incoming())
-        && incoming().id == existing().id
-        && incoming().requestedByUid == existing().requestedByUid
-        && incoming().serverCreatedAt == existing().serverCreatedAt
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rowCount', 'fileName', 'updatedAt']);
+        && incoming().id == exportId;
       allow delete: if isValidId(exportId) && isSuperAdmin();
     }
 
     match /meta/{metaId} {
       allow get: if isValidId(metaId) && isActiveUser();
       allow list: if isActiveUser();
-      allow create: if isValidId(metaId)
+      allow create, update: if isValidId(metaId)
         && isSuperAdmin()
-        && isValidWorkspaceMeta(incoming())
-        && incoming().seededByUid == request.auth.uid
-        && incoming().seededAt == request.time
-        && incoming().updatedAt == request.time;
-      allow update: if isValidId(metaId)
-        && isSuperAdmin()
-        && isValidWorkspaceMeta(incoming())
-        && incoming().seededByUid == existing().seededByUid
-        && incoming().seededAt == existing().seededAt
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['seeded', 'version', 'updatedAt']);
+        && isValidWorkspaceMeta(incoming());
       allow delete: if isValidId(metaId) && isSuperAdmin();
     }
 
@@ -1790,19 +1956,28 @@ service cloud.firestore {
       allow get: if isValidId(recordId) && (isAdmin() || isReadOnlyManagement());
       allow list: if isAdmin() || isReadOnlyManagement();
       allow create: if isValidId(recordId)
-        && isAdmin()
         && isValidStudentAttendanceSummary(incoming())
         && incoming().id == recordId
-        && incoming().updatedByUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/students/$(incoming().studentId))
-        && exists(/databases/$(database)/documents/batches/$(incoming().batchId))
-        && exists(/databases/$(database)/documents/courses/$(incoming().courseId));
+        && (
+          isSuperAdmin()
+          || (
+            isAdmin()
+            && incoming().updatedByUid == request.auth.uid
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && exists(/databases/$(database)/documents/students/$(incoming().studentId))
+            && exists(/databases/$(database)/documents/batches/$(incoming().batchId))
+            && exists(/databases/$(database)/documents/courses/$(incoming().courseId))
+          )
+        );
       allow update: if isValidId(recordId)
+        && resource != null
         && isAdmin()
         && (
-          (
+          (isSuperAdmin() && isValidStudentAttendanceSummary(incoming()) && incoming().id == recordId)
+          || isValidSoftDeleteTransition()
+          || isValidRestoreTransition()
+          || (
             isValidStudentAttendanceSummary(incoming())
             && incoming().id == existing().id
             && incoming().studentId == existing().studentId
@@ -1825,7 +2000,6 @@ service cloud.firestore {
               'restoredAt', 'restoredBy', 'restoredByName'
             ])
           )
-          || isValidSoftDeleteTransition()
         );
       allow delete: if isValidId(recordId) && isSuperAdmin();
     }
@@ -1834,16 +2008,25 @@ service cloud.firestore {
       allow get: if isValidId(facultyId) && (isAdmin() || isReadOnlyManagement());
       allow list: if isAdmin() || isReadOnlyManagement();
       allow create: if isValidId(facultyId)
-        && isAdmin()
         && isValidFacultyProfile(incoming())
         && incoming().id == facultyId
-        && incoming().createdByUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && (
+          isSuperAdmin()
+          || (
+            isAdmin()
+            && incoming().createdByUid == request.auth.uid
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+          )
+        );
       allow update: if isValidId(facultyId)
+        && resource != null
         && isAdmin()
         && (
-          (
+          (isSuperAdmin() && isValidFacultyProfile(incoming()) && incoming().id == facultyId)
+          || isValidSoftDeleteTransition()
+          || isValidRestoreTransition()
+          || (
             isValidFacultyProfile(incoming())
             && incoming().id == existing().id
             && incoming().createdByUid == existing().createdByUid
@@ -1858,7 +2041,6 @@ service cloud.firestore {
               'restoredAt', 'restoredBy', 'restoredByName'
             ])
           )
-          || isValidSoftDeleteTransition()
         );
       allow delete: if isValidId(facultyId) && isSuperAdmin();
     }
@@ -1867,19 +2049,28 @@ service cloud.firestore {
       allow get: if isValidId(assignmentId) && (isAdmin() || isReadOnlyManagement());
       allow list: if isAdmin() || isReadOnlyManagement();
       allow create: if isValidId(assignmentId)
-        && isAdmin()
         && isValidTrainerBatchAssignment(incoming())
         && incoming().id == assignmentId
-        && incoming().createdByUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/facultyProfiles/$(incoming().facultyId))
-        && exists(/databases/$(database)/documents/batches/$(incoming().batchId))
-        && exists(/databases/$(database)/documents/courses/$(incoming().courseId));
+        && (
+          isSuperAdmin()
+          || (
+            isAdmin()
+            && incoming().createdByUid == request.auth.uid
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && exists(/databases/$(database)/documents/facultyProfiles/$(incoming().facultyId))
+            && exists(/databases/$(database)/documents/batches/$(incoming().batchId))
+            && exists(/databases/$(database)/documents/courses/$(incoming().courseId))
+          )
+        );
       allow update: if isValidId(assignmentId)
+        && resource != null
         && isAdmin()
         && (
-          (
+          (isSuperAdmin() && isValidTrainerBatchAssignment(incoming()) && incoming().id == assignmentId)
+          || isValidSoftDeleteTransition()
+          || isValidRestoreTransition()
+          || (
             isValidTrainerBatchAssignment(incoming())
             && incoming().id == existing().id
             && incoming().createdByUid == existing().createdByUid
@@ -1893,7 +2084,6 @@ service cloud.firestore {
               'restoredAt', 'restoredBy', 'restoredByName'
             ])
           )
-          || isValidSoftDeleteTransition()
         );
       allow delete: if isValidId(assignmentId) && isAdmin();
     }
@@ -1902,28 +2092,38 @@ service cloud.firestore {
       allow get: if isValidId(payrollId) && (isAdmin() || isReadOnlyManagement());
       allow list: if isAdmin() || isReadOnlyManagement();
       allow create: if isValidId(payrollId)
-        && isAdmin()
         && isValidTrainerPayroll(incoming())
         && incoming().id == payrollId
-        && incoming().updatedByUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/facultyProfiles/$(incoming().facultyId));
+        && (
+          isSuperAdmin()
+          || (
+            isAdmin()
+            && incoming().updatedByUid == request.auth.uid
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && exists(/databases/$(database)/documents/facultyProfiles/$(incoming().facultyId))
+          )
+        );
       allow update: if isValidId(payrollId)
-        && isAdmin()
         && isValidTrainerPayroll(incoming())
-        && incoming().id == existing().id
-        && incoming().facultyId == existing().facultyId
-        && incoming().month == existing().month
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedByUid == request.auth.uid
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'facultyName', 'salaryType', 'baseAmount', 'lecturesTaken', 'ratePerLecture',
-          'bonus', 'deductions', 'advanceAdjusted', 'netPayable', 'status',
-          'paymentDate', 'paymentMode', 'transactionRef', 'remarks',
-          'linkedExpenseId', 'updatedBy', 'updatedByUid', 'updatedAt'
-        ]);
+        && (
+          (isSuperAdmin() && incoming().id == payrollId)
+          || (
+            isAdmin()
+            && incoming().id == existing().id
+            && incoming().facultyId == existing().facultyId
+            && incoming().month == existing().month
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedByUid == request.auth.uid
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'facultyName', 'salaryType', 'baseAmount', 'lecturesTaken', 'ratePerLecture',
+              'bonus', 'deductions', 'advanceAdjusted', 'netPayable', 'status',
+              'paymentDate', 'paymentMode', 'transactionRef', 'remarks',
+              'linkedExpenseId', 'updatedBy', 'updatedByUid', 'updatedAt'
+            ])
+          )
+        );
       allow delete: if isValidId(payrollId) && isSuperAdmin();
     }
 
@@ -1931,21 +2131,57 @@ service cloud.firestore {
       allow get: if isValidId(docId) && isActiveUser();
       allow list: if isActiveUser();
       allow create: if isValidId(docId)
-        && canCreateContent()
         && isValidRecycleBinDocument(incoming())
         && incoming().id == docId
-        && incoming().createdByUid == request.auth.uid
-        && incoming().deletedBy == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && (
+          isSuperAdmin()
+          || (
+            canCreateContent()
+            && incoming().createdByUid == request.auth.uid
+            && incoming().deletedBy == request.auth.uid
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+          )
+        );
       allow update: if isValidId(docId)
         && isAdmin()
-        && isValidRecycleBinDocument(incoming())
-        && incoming().id == existing().id
-        && incoming().createdByUid == existing().createdByUid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time;
+        && (
+          (isSuperAdmin() && isValidRecycleBinDocument(incoming()) && incoming().id == docId)
+          || (
+            isValidRecycleBinDocument(incoming())
+            && incoming().id == existing().id
+            && incoming().createdByUid == existing().createdByUid
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && (
+              isValidRestoreTransition()
+              || incoming().diff(existing()).affectedKeys().hasOnly([
+                'isDeleted', 'restoredAt', 'restoredBy', 'restoredByName', 'updatedAt'
+              ])
+            )
+          )
+        );
       allow delete: if isValidId(docId) && isSuperAdmin();
+    }
+
+    match /backups/{backupId} {
+      allow get, list: if isSuperAdmin();
+      allow create, update: if isValidId(backupId)
+        && isSuperAdmin()
+        && isValidBackupRecord(incoming())
+        && incoming().id == backupId;
+      allow delete: if isValidId(backupId) && isSuperAdmin();
+
+      match /chunks/{chunkId} {
+        allow get, list: if isSuperAdmin();
+        allow create, update: if isValidId(backupId)
+          && isValidId(chunkId)
+          && isSuperAdmin()
+          && isValidBackupChunk(incoming())
+          && incoming().id == chunkId
+          && incoming().backupId == backupId;
+        allow delete: if isValidId(backupId) && isValidId(chunkId) && isSuperAdmin();
+      }
     }
   }
 }

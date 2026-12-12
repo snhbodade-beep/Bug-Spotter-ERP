@@ -1,18 +1,28 @@
 import {
+  Batch,
+  Course,
+  Expense,
   FacultyProfile,
+  FeePayment,
   Installment,
   InstituteSettings,
   Notification,
   NotificationCategory,
   NotificationChannel,
+  NotificationLog,
   NotificationPreference,
   NotificationPriority,
   NotificationRule,
   NotificationTemplate,
+  SoftDeleteFields,
   Student,
+  StudentAttendanceSummary,
   TeacherProfile,
+  TrainerPayroll,
+  User,
   UserRole
 } from "../types";
+import { formatINRFromPaise } from "./money";
 import { validatePhone } from "./phone";
 
 export const NOTIFICATION_CATEGORIES: NotificationCategory[] = [
@@ -856,7 +866,17 @@ export function canUserReadNotification(
   viewerRole: UserRole
 ): boolean {
   if (isRecordSoftDeleted(notif)) return false;
-  if (viewerRole === "SUPER_ADMIN" || viewerRole === "ADMIN") {
+  if (viewerRole === "SUPER_ADMIN") {
+    return true;
+  }
+  if (
+    notif.role === "SUPER_ADMIN" ||
+    notif.ruleId === "rule-superadmin-monthly-digest" ||
+    notif.ruleId === "rule-superadmin-yearly-digest"
+  ) {
+    return Boolean(notif.recipientId && notif.recipientId === viewerUid);
+  }
+  if (viewerRole === "ADMIN") {
     return true;
   }
   if (notif.recipientId) {
@@ -1072,6 +1092,747 @@ export function classifyStudentInstallmentsForReminders(
   }
 
   return { isEligible: true, todayYmd, upcoming, overdue };
+}
+
+export function getPreviousIstMonth(date: Date = new Date()): string {
+  const todayIst = getIstDateString(date);
+  const [yrStr, moStr] = todayIst.split("-");
+  const yr = Number(yrStr);
+  const mo = Number(moStr);
+  const prev = new Date(Date.UTC(yr, mo - 2, 1));
+  return `${prev.getUTCFullYear()}-${String(prev.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+export function getPreviousIstYear(date: Date = new Date()): string {
+  const todayIst = getIstDateString(date);
+  const yr = Number(todayIst.slice(0, 4));
+  return String(Math.max(2000, yr - 1));
+}
+
+export function getDigestTargetUsers(
+  users: User[],
+  ruleId:
+    | "rule-admin-daily-digest"
+    | "rule-superadmin-monthly-digest"
+    | "rule-superadmin-yearly-digest"
+): User[] {
+  const activeUsers = (users || []).filter(
+    (u) => !isRecordSoftDeleted(u) && u.status === "active"
+  );
+  if (ruleId === "rule-admin-daily-digest") {
+    return activeUsers.filter((u) => u.role === "ADMIN" || u.role === "SUPER_ADMIN");
+  }
+  return activeUsers.filter((u) => u.role === "SUPER_ADMIN");
+}
+
+function parseTimestampMs(raw: any): number | null {
+  if (!raw) return null;
+  if (typeof raw?.toDate === "function") {
+    const d = raw.toDate();
+    return Number.isNaN(d.getTime()) ? null : d.getTime();
+  }
+  if (typeof raw === "object" && typeof raw.seconds === "number") {
+    return raw.seconds * 1000;
+  }
+  const ms = new Date(String(raw)).getTime();
+  return Number.isNaN(ms) ? null : ms;
+}
+
+export function countExpiringRecycleBinItems(
+  records: Array<SoftDeleteFields | null | undefined>,
+  now: Date = new Date(),
+  withinDays = 7
+): { totalSoftDeleted: number; expiringSoon: number } {
+  const nowMs = now.getTime();
+  const windowEndMs = nowMs + Math.max(1, withinDays) * 86400000;
+  let totalSoftDeleted = 0;
+  let expiringSoon = 0;
+
+  for (const item of records || []) {
+    if (!item || item.isDeleted !== true) continue;
+    totalSoftDeleted++;
+    const expMs = parseTimestampMs(item.expiresAt);
+    if (expMs !== null && expMs <= windowEndMs) {
+      expiringSoon++;
+    }
+  }
+  return { totalSoftDeleted, expiringSoon };
+}
+
+export interface AdminDailyDigestData {
+  dateYmd: string;
+  monthKey: string;
+  todayCollectionsCount: number;
+  todayCollectionsPaise: number;
+  overdueInstallmentsCount: number;
+  overdueInstallmentsPaise: number;
+  upcomingInstallmentsCount: number;
+  upcomingInstallmentsPaise: number;
+  pendingTrainerApprovalsCount: number;
+  lowAttendanceFlagsCount: number;
+  expiringRecycleBinCount: number;
+  summaryLine: string;
+}
+
+export function buildAdminDailyDigestData(params: {
+  payments: Array<FeePayment & SoftDeleteFields>;
+  students: Student[];
+  teachers: TeacherProfile[];
+  attendanceSummaries: StudentAttendanceSummary[];
+  recycleBinItems?: Array<SoftDeleteFields>;
+  settings?: Partial<InstituteSettings> | null;
+  now?: Date;
+}): AdminDailyDigestData {
+  const now = params.now || new Date();
+  const dateYmd = getIstDateString(now);
+  const monthKey = dateYmd.slice(0, 7);
+
+  let todayCollectionsCount = 0;
+  let todayCollectionsPaise = 0;
+  for (const p of params.payments || []) {
+    if (!p || isRecordSoftDeleted(p)) continue;
+    if (String(p.paymentDate || "").startsWith(dateYmd)) {
+      todayCollectionsCount++;
+      todayCollectionsPaise += Math.max(0, Math.round(Number(p.amountPaid || 0)));
+    }
+  }
+
+  let overdueInstallmentsCount = 0;
+  let overdueInstallmentsPaise = 0;
+  let upcomingInstallmentsCount = 0;
+  let upcomingInstallmentsPaise = 0;
+  const activeStudentIds = new Set<string>();
+
+  for (const st of params.students || []) {
+    if (!isStudentEligibleForNotification(st)) continue;
+    activeStudentIds.add(st.id);
+    const classified = classifyStudentInstallmentsForReminders(st, {
+      now,
+      upcomingWindowDays: 3
+    });
+    for (const item of classified.overdue) {
+      overdueInstallmentsCount++;
+      overdueInstallmentsPaise += item.amountDuePaise;
+    }
+    for (const item of classified.upcoming) {
+      upcomingInstallmentsCount++;
+      upcomingInstallmentsPaise += item.amountDuePaise;
+    }
+  }
+
+  const pendingTrainerApprovalsCount = (params.teachers || []).filter(
+    (t) => !isRecordSoftDeleted(t) && t.approvalStatus === "Pending"
+  ).length;
+
+  const threshold = getLowAttendanceAlertThreshold(params.settings);
+  const lowAttendanceFlagsCount = (params.attendanceSummaries || []).filter(
+    (att) =>
+      !isRecordSoftDeleted(att) &&
+      att.month === monthKey &&
+      activeStudentIds.has(att.studentId) &&
+      Number(att.attendancePercentage) < threshold
+  ).length;
+
+  const allRecycleSources: Array<SoftDeleteFields> = [
+    ...(params.recycleBinItems || []),
+    ...(params.students || []).filter((s) => isRecordSoftDeleted(s)),
+    ...(params.teachers || []).filter((t) => isRecordSoftDeleted(t))
+  ];
+  const { expiringSoon: expiringRecycleBinCount } = countExpiringRecycleBinItems(
+    allRecycleSources,
+    now,
+    7
+  );
+
+  const parts = [
+    `Collections today: ${todayCollectionsCount} (${formatINRFromPaise(todayCollectionsPaise)})`,
+    `Overdue fees: ${overdueInstallmentsCount} (${formatINRFromPaise(overdueInstallmentsPaise)})`,
+    `Upcoming T-3 dues: ${upcomingInstallmentsCount}`,
+    `Pending trainer approvals: ${pendingTrainerApprovalsCount}`,
+    `Low attendance (${monthKey}): ${lowAttendanceFlagsCount}`
+  ];
+  if (expiringRecycleBinCount > 0) {
+    parts.push(`Recycle Bin expiring in 7d: ${expiringRecycleBinCount}`);
+  }
+
+  return {
+    dateYmd,
+    monthKey,
+    todayCollectionsCount,
+    todayCollectionsPaise,
+    overdueInstallmentsCount,
+    overdueInstallmentsPaise,
+    upcomingInstallmentsCount,
+    upcomingInstallmentsPaise,
+    pendingTrainerApprovalsCount,
+    lowAttendanceFlagsCount,
+    expiringRecycleBinCount,
+    summaryLine: parts.join(" · ")
+  };
+}
+
+export interface SuperAdminMonthlyDigestData {
+  targetMonth: string;
+  revenuePaise: number;
+  revenueCount: number;
+  operatingExpensesPaise: number;
+  linkedPayrollExpensesPaise: number;
+  payrollPaidPaise: number;
+  payrollPaidCount: number;
+  payrollPendingPaise: number;
+  payrollPendingCount: number;
+  totalOutflowPaise: number;
+  netSurplusPaise: number;
+  monthlySmsUsed: number;
+  dailySmsCap: number;
+  estimatedSmsCostPaise: number;
+  summaryLine: string;
+}
+
+export function buildSuperAdminMonthlyDigestData(params: {
+  targetMonth?: string;
+  payments: Array<FeePayment & SoftDeleteFields>;
+  expenses: Array<Expense & SoftDeleteFields>;
+  trainerPayrolls: Array<TrainerPayroll & SoftDeleteFields>;
+  settings?: Partial<InstituteSettings> | null;
+  now?: Date;
+}): SuperAdminMonthlyDigestData {
+  const now = params.now || new Date();
+  const targetMonth = params.targetMonth || getIstDateString(now).slice(0, 7);
+
+  let revenuePaise = 0;
+  let revenueCount = 0;
+  for (const p of params.payments || []) {
+    if (!p || isRecordSoftDeleted(p)) continue;
+    if (String(p.paymentDate || "").startsWith(targetMonth)) {
+      revenueCount++;
+      revenuePaise += Math.max(0, Math.round(Number(p.amountPaid || 0)));
+    }
+  }
+
+  let operatingExpensesPaise = 0;
+  let linkedPayrollExpensesPaise = 0;
+  for (const exp of params.expenses || []) {
+    if (!exp || isRecordSoftDeleted(exp)) continue;
+    if (String(exp.date || "").startsWith(targetMonth)) {
+      const amt = Math.max(0, Math.round(Number(exp.amount || 0)));
+      if (exp.linkedPayrollId) {
+        linkedPayrollExpensesPaise += amt;
+      } else {
+        operatingExpensesPaise += amt;
+      }
+    }
+  }
+
+  let payrollPaidPaise = 0;
+  let payrollPaidCount = 0;
+  let payrollPendingPaise = 0;
+  let payrollPendingCount = 0;
+  for (const pay of params.trainerPayrolls || []) {
+    if (!pay || isRecordSoftDeleted(pay)) continue;
+    if (String(pay.month || "") === targetMonth) {
+      const net = Math.max(0, Math.round(Number(pay.netPayable || 0)));
+      if (pay.status === "Paid") {
+        payrollPaidCount++;
+        payrollPaidPaise += net;
+      } else {
+        payrollPendingCount++;
+        payrollPendingPaise += net;
+      }
+    }
+  }
+
+  const totalOutflowPaise =
+    operatingExpensesPaise + Math.max(linkedPayrollExpensesPaise, payrollPaidPaise);
+  const netSurplusPaise = revenuePaise - totalOutflowPaise;
+
+  const monthlySmsUsed =
+    params.settings?.monthlySmsMonth === targetMonth
+      ? Math.max(0, Math.round(Number(params.settings?.monthlySmsCount ?? 0)))
+      : 0;
+  const dailySmsCap = Math.max(0, Math.round(Number(params.settings?.dailySmsCap ?? DEFAULT_DAILY_SMS_CAP)));
+  const estimatedSmsCostPaise = monthlySmsUsed * 25; // ₹0.25 est. DLT transactional SMS
+
+  const surplusLabel =
+    netSurplusPaise >= 0
+      ? `Net surplus: ${formatINRFromPaise(netSurplusPaise)}`
+      : `Net deficit: -${formatINRFromPaise(Math.abs(netSurplusPaise))}`;
+
+  const summaryLine = [
+    `Revenue: ${formatINRFromPaise(revenuePaise)} (${revenueCount} receipts)`,
+    `Operating expenses: ${formatINRFromPaise(operatingExpensesPaise)}`,
+    `Payroll paid: ${formatINRFromPaise(payrollPaidPaise)} (${payrollPaidCount}) / pending: ${formatINRFromPaise(payrollPendingPaise)} (${payrollPendingCount})`,
+    surplusLabel,
+    `SMS sent: ${monthlySmsUsed} (est. ${formatINRFromPaise(estimatedSmsCostPaise)}, cap ${dailySmsCap}/day)`
+  ].join(" · ");
+
+  return {
+    targetMonth,
+    revenuePaise,
+    revenueCount,
+    operatingExpensesPaise,
+    linkedPayrollExpensesPaise,
+    payrollPaidPaise,
+    payrollPaidCount,
+    payrollPendingPaise,
+    payrollPendingCount,
+    totalOutflowPaise,
+    netSurplusPaise,
+    monthlySmsUsed,
+    dailySmsCap,
+    estimatedSmsCostPaise,
+    summaryLine
+  };
+}
+
+export interface SuperAdminAnnualDigestData {
+  targetYear: string;
+  revenuePaise: number;
+  operatingExpensesPaise: number;
+  payrollPaidPaise: number;
+  totalOutflowPaise: number;
+  netSurplusPaise: number;
+  activeStudentsCount: number;
+  completedStudentsCount: number;
+  inactiveStudentsCount: number;
+  softDeletedCount: number;
+  expiringRecycleBinCount: number;
+  retentionDays: number;
+  auditLogsCount: number;
+  summaryLine: string;
+}
+
+export function buildSuperAdminAnnualDigestData(params: {
+  targetYear?: string;
+  payments: Array<FeePayment & SoftDeleteFields>;
+  expenses: Array<Expense & SoftDeleteFields>;
+  trainerPayrolls: Array<TrainerPayroll & SoftDeleteFields>;
+  students: Student[];
+  recycleBinItems?: Array<SoftDeleteFields>;
+  auditLogsCount?: number;
+  settings?: Partial<InstituteSettings> | null;
+  now?: Date;
+}): SuperAdminAnnualDigestData {
+  const now = params.now || new Date();
+  const targetYear = params.targetYear || getIstDateString(now).slice(0, 4);
+
+  let revenuePaise = 0;
+  for (const p of params.payments || []) {
+    if (!p || isRecordSoftDeleted(p)) continue;
+    if (String(p.paymentDate || "").startsWith(targetYear)) {
+      revenuePaise += Math.max(0, Math.round(Number(p.amountPaid || 0)));
+    }
+  }
+
+  let operatingExpensesPaise = 0;
+  let linkedPayrollExpensesPaise = 0;
+  for (const exp of params.expenses || []) {
+    if (!exp || isRecordSoftDeleted(exp)) continue;
+    if (String(exp.date || "").startsWith(targetYear)) {
+      const amt = Math.max(0, Math.round(Number(exp.amount || 0)));
+      if (exp.linkedPayrollId) {
+        linkedPayrollExpensesPaise += amt;
+      } else {
+        operatingExpensesPaise += amt;
+      }
+    }
+  }
+
+  let payrollPaidPaise = 0;
+  for (const pay of params.trainerPayrolls || []) {
+    if (!pay || isRecordSoftDeleted(pay)) continue;
+    if (String(pay.month || "").startsWith(targetYear) && pay.status === "Paid") {
+      payrollPaidPaise += Math.max(0, Math.round(Number(pay.netPayable || 0)));
+    }
+  }
+
+  const totalOutflowPaise =
+    operatingExpensesPaise + Math.max(linkedPayrollExpensesPaise, payrollPaidPaise);
+  const netSurplusPaise = revenuePaise - totalOutflowPaise;
+
+  let activeStudentsCount = 0;
+  let completedStudentsCount = 0;
+  let inactiveStudentsCount = 0;
+  const studentDeletedRecords: SoftDeleteFields[] = [];
+  for (const st of params.students || []) {
+    if (!st) continue;
+    if (isRecordSoftDeleted(st)) {
+      studentDeletedRecords.push(st);
+      continue;
+    }
+    if (st.status === "Active") activeStudentsCount++;
+    else if (st.status === "Completed") completedStudentsCount++;
+    else inactiveStudentsCount++;
+  }
+
+  const binStats = countExpiringRecycleBinItems(
+    [...(params.recycleBinItems || []), ...studentDeletedRecords],
+    now,
+    30
+  );
+  const retentionDays = Math.min(
+    3650,
+    Math.max(1, Math.round(Number(params.settings?.recycleBinRetentionDays ?? 90)))
+  );
+  const auditLogsCount = Math.max(0, Math.round(Number(params.auditLogsCount ?? 0)));
+
+  const surplusText =
+    netSurplusPaise >= 0
+      ? `Net surplus: ${formatINRFromPaise(netSurplusPaise)}`
+      : `Net deficit: -${formatINRFromPaise(Math.abs(netSurplusPaise))}`;
+
+  const summaryLine = [
+    `${targetYear} Revenue: ${formatINRFromPaise(revenuePaise)}`,
+    `Outflow: ${formatINRFromPaise(totalOutflowPaise)} (${surplusText})`,
+    `Students — Active: ${activeStudentsCount}, Completed: ${completedStudentsCount}, Other: ${inactiveStudentsCount}`,
+    `Recycle Bin: ${binStats.totalSoftDeleted} item(s) (${binStats.expiringSoon} expiring in 30d, ${retentionDays}d retention)`,
+    `Audit log events: ${auditLogsCount}`
+  ].join(" · ");
+
+  return {
+    targetYear,
+    revenuePaise,
+    operatingExpensesPaise,
+    payrollPaidPaise,
+    totalOutflowPaise,
+    netSurplusPaise,
+    activeStudentsCount,
+    completedStudentsCount,
+    inactiveStudentsCount,
+    softDeletedCount: binStats.totalSoftDeleted,
+    expiringRecycleBinCount: binStats.expiringSoon,
+    retentionDays,
+    auditLogsCount,
+    summaryLine
+  };
+}
+
+export type BroadcastAudienceType =
+  | "all_staff"
+  | "teachers"
+  | "admins"
+  | "specific_users"
+  | "all_students"
+  | "batch_students"
+  | "course_students"
+  | "specific_students";
+
+export interface BroadcastTarget {
+  key: string;
+  targetType: "user" | "student";
+  label: string;
+  recipientId?: string;
+  recipientEmail?: string;
+  recipientPhone?: string;
+  recipientRole: Notification["role"];
+  courseName?: string;
+  batchName?: string;
+}
+
+export interface BroadcastResolutionSummary {
+  audienceType: BroadcastAudienceType;
+  targets: BroadcastTarget[];
+  totalMatched: number;
+  withEmailCount: number;
+  withValidPhoneCount: number;
+  excludedDeletedCount: number;
+  excludedInactiveCount: number;
+}
+
+export function resolveBroadcastTargets(params: {
+  audienceType: BroadcastAudienceType;
+  users: User[];
+  teachers: TeacherProfile[];
+  students: Student[];
+  courses?: Course[];
+  batches?: Batch[];
+  selectedIds?: string[];
+  selectedBatchId?: string;
+  selectedCourseId?: string;
+}): BroadcastResolutionSummary {
+  const courseMap = new Map<string, string>();
+  for (const c of params.courses || []) {
+    if (c && !isRecordSoftDeleted(c)) {
+      courseMap.set(c.id, c.name || c.id);
+    }
+  }
+
+  const batchMap = new Map<string, string>();
+  for (const b of params.batches || []) {
+    if (b && !isRecordSoftDeleted(b)) {
+      batchMap.set(b.id, b.name || b.id);
+    }
+  }
+
+  const teacherByUid = new Map<string, TeacherProfile>();
+  for (const t of params.teachers || []) {
+    if (t && !isRecordSoftDeleted(t)) {
+      teacherByUid.set(t.uid || t.id, t);
+    }
+  }
+
+  const selectedSet = new Set((params.selectedIds || []).map((id) => String(id).trim()).filter(Boolean));
+  const targets: BroadcastTarget[] = [];
+  let excludedDeletedCount = 0;
+  let excludedInactiveCount = 0;
+
+  const isStudentAudience =
+    params.audienceType === "all_students" ||
+    params.audienceType === "batch_students" ||
+    params.audienceType === "course_students" ||
+    params.audienceType === "specific_students";
+
+  if (isStudentAudience) {
+    const seenStudentIds = new Set<string>();
+    for (const st of params.students || []) {
+      if (!st) continue;
+      if (isRecordSoftDeleted(st)) {
+        excludedDeletedCount++;
+        continue;
+      }
+      if (st.status !== "Active") {
+        excludedInactiveCount++;
+        continue;
+      }
+      if (params.audienceType === "batch_students" && st.batchId !== params.selectedBatchId) {
+        continue;
+      }
+      if (params.audienceType === "course_students" && st.courseId !== params.selectedCourseId) {
+        continue;
+      }
+      if (params.audienceType === "specific_students" && !selectedSet.has(st.id)) {
+        continue;
+      }
+      if (seenStudentIds.has(st.id)) continue;
+      seenStudentIds.add(st.id);
+
+      targets.push({
+        key: st.id,
+        targetType: "student",
+        label: st.name || st.email || st.id,
+        recipientEmail: st.email || undefined,
+        recipientPhone: st.phone || undefined,
+        recipientRole: "STUDENT",
+        courseName: courseMap.get(st.courseId) || st.courseId || "Course",
+        batchName: batchMap.get(st.batchId) || st.batchId || "Batch"
+      });
+    }
+  } else {
+    const seenUids = new Set<string>();
+    for (const u of params.users || []) {
+      if (!u) continue;
+      const uid = u.uid || u.id;
+      if (isRecordSoftDeleted(u)) {
+        excludedDeletedCount++;
+        continue;
+      }
+      if (u.status !== "active") {
+        excludedInactiveCount++;
+        continue;
+      }
+      if (params.audienceType === "teachers" && u.role !== "TEACHER") {
+        continue;
+      }
+      if (
+        params.audienceType === "admins" &&
+        u.role !== "ADMIN" &&
+        u.role !== "SUPER_ADMIN"
+      ) {
+        continue;
+      }
+      if (params.audienceType === "specific_users" && !selectedSet.has(uid) && !selectedSet.has(u.id)) {
+        continue;
+      }
+      const linkedTeacher = u.role === "TEACHER" ? teacherByUid.get(uid) : undefined;
+      if (u.role === "TEACHER" && !linkedTeacher && (params.teachers || []).some((t) => (t.uid || t.id) === uid && isRecordSoftDeleted(t))) {
+        excludedDeletedCount++;
+        continue;
+      }
+      if (seenUids.has(uid)) continue;
+      seenUids.add(uid);
+
+      targets.push({
+        key: uid,
+        targetType: "user",
+        label: u.name || linkedTeacher?.name || u.email || uid,
+        recipientId: uid,
+        recipientEmail: u.email || linkedTeacher?.email || undefined,
+        recipientPhone: u.mobile || linkedTeacher?.phone || undefined,
+        recipientRole: u.role,
+        courseName: "BugSpotter ERP",
+        batchName: u.role
+      });
+    }
+  }
+
+  let withEmailCount = 0;
+  let withValidPhoneCount = 0;
+  for (const t of targets) {
+    if (t.recipientEmail && t.recipientEmail.includes("@")) {
+      withEmailCount++;
+    }
+    if (t.recipientPhone && validatePhone(t.recipientPhone).valid) {
+      withValidPhoneCount++;
+    }
+  }
+
+  return {
+    audienceType: params.audienceType,
+    targets,
+    totalMatched: targets.length,
+    withEmailCount,
+    withValidPhoneCount,
+    excludedDeletedCount,
+    excludedInactiveCount
+  };
+}
+
+export interface DeliveryLogFilterOptions {
+  status?: "all" | "queued" | "sent" | "failed" | "read";
+  channel?: "all" | NotificationChannel;
+  category?: "all" | NotificationCategory;
+  dateWindow?: "all" | "today" | "7d" | "30d";
+  search?: string;
+  viewerRole?: UserRole;
+  now?: Date;
+}
+
+export function filterDeliveryLogs(
+  logs: NotificationLog[],
+  options: DeliveryLogFilterOptions = {}
+): NotificationLog[] {
+  const now = options.now || new Date();
+  const nowMs = now.getTime();
+  const todayIst = getIstDateString(now);
+  const q = String(options.search || "").trim().toLowerCase();
+
+  return (logs || []).filter((entry) => {
+    if (
+      options.viewerRole &&
+      options.viewerRole !== "SUPER_ADMIN" &&
+      (entry.ruleId === "rule-superadmin-monthly-digest" ||
+        entry.ruleId === "rule-superadmin-yearly-digest")
+    ) {
+      return false;
+    }
+    if (options.status && options.status !== "all" && entry.status !== options.status) {
+      return false;
+    }
+    if (options.channel && options.channel !== "all" && entry.channel !== options.channel) {
+      return false;
+    }
+    if (options.category && options.category !== "all" && entry.category !== options.category) {
+      return false;
+    }
+    if (options.dateWindow && options.dateWindow !== "all") {
+      const createdStr = entry.createdAt ? String(entry.createdAt) : "";
+      if (options.dateWindow === "today") {
+        if (!createdStr) return false;
+        const parsed = new Date(createdStr);
+        const entryDay = Number.isNaN(parsed.getTime())
+          ? createdStr.slice(0, 10)
+          : getIstDateString(parsed);
+        if (entryDay !== todayIst) return false;
+      } else {
+        const tsMs = parseTimestampMs(entry.createdAt);
+        if (tsMs !== null) {
+          const maxAgeDays = options.dateWindow === "7d" ? 7 : 30;
+          if (nowMs - tsMs > maxAgeDays * 86400000) return false;
+        }
+      }
+    }
+    if (q) {
+      const hay = `${entry.recipientLabel || ""} ${entry.subjectOrTitle || ""} ${
+        entry.bodyPreview || ""
+      } ${entry.errorMessage || ""} ${entry.provider || ""} ${entry.dedupeKey || ""} ${
+        entry.ruleId || ""
+      } ${entry.category || ""}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+export function summarizeDeliveryLogs(logs: NotificationLog[]): {
+  total: number;
+  sent: number;
+  read: number;
+  queued: number;
+  failed: number;
+  smsSentCount: number;
+} {
+  let sent = 0;
+  let read = 0;
+  let queued = 0;
+  let failed = 0;
+  let smsSentCount = 0;
+
+  for (const entry of logs || []) {
+    if (entry.status === "sent") sent++;
+    else if (entry.status === "read") read++;
+    else if (entry.status === "queued") queued++;
+    else if (entry.status === "failed") failed++;
+
+    if (entry.channel === "sms" && (entry.status === "sent" || entry.status === "read")) {
+      smsSentCount++;
+    }
+  }
+
+  return {
+    total: (logs || []).length,
+    sent,
+    read,
+    queued,
+    failed,
+    smsSentCount
+  };
+}
+
+function escapeSafeCsvCell(raw: unknown): string {
+  const str = String(raw ?? "");
+  const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  if (/[",\r\n]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}
+
+export function buildDeliveryLogsCsv(logs: NotificationLog[]): string {
+  const headers = [
+    "Log ID",
+    "Created At",
+    "Status",
+    "Channel",
+    "Category",
+    "Priority",
+    "Recipient",
+    "Subject / Title",
+    "Message Preview",
+    "Provider",
+    "Attempts",
+    "Quiet Hours Deferred",
+    "Dedupe Key",
+    "Error"
+  ];
+  const rows = (logs || []).map((l) => [
+    l.id,
+    l.createdAt || "",
+    l.status,
+    l.channel,
+    l.category,
+    l.priority,
+    l.recipientLabel,
+    l.subjectOrTitle,
+    l.bodyPreview,
+    l.provider || "in_app",
+    l.attempts ?? 0,
+    l.quietHoursDeferred ? "Yes" : "No",
+    l.dedupeKey || "",
+    l.errorMessage || ""
+  ]);
+
+  const lines = [headers, ...rows].map((row) => row.map(escapeSafeCsvCell).join(","));
+  return `\uFEFF${lines.join("\r\n")}`;
 }
 
 
