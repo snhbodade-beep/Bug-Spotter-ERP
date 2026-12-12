@@ -47,6 +47,10 @@ import {
   Expense,
   AuditLog,
   Notification,
+  NotificationLog,
+  NotificationPreference,
+  NotificationRule,
+  NotificationTemplate,
   InstituteSettings,
   User,
   UserRole,
@@ -80,6 +84,7 @@ import {
   canCreateRecords,
   canDeleteRecord,
   canEditRecord,
+  formatTimestampReadable,
   getRequiredRolesLabelForTab,
   isAdminOrSuperRole,
   isSuperAdminRole,
@@ -115,10 +120,14 @@ import {
   logAuthAuditEvent,
   mapTeacherDocSnapshot,
   markAllNotificationsReadDocs,
+  markNotificationReadDoc,
   migrateStudentPhonesDoc,
   recordExportHistoryDoc,
   resetWorkspaceDatabase,
   resolveOrCreateUserProfile,
+  saveNotificationPreferencesDoc,
+  saveNotificationRuleDoc,
+  saveNotificationTemplateDoc,
   seedDemoAccountsIfNeeded,
   seedWorkspaceData,
   signInWithDemoAccount,
@@ -128,6 +137,7 @@ import {
   softDeleteFacultyProfileDoc,
   softDeleteTeacherDoc,
   triggerInstallmentRemindersDocs,
+  dispatchEngineNotificationDoc,
   updateBatchDoc,
   updateExpenseDoc,
   updateSettingsDoc,
@@ -164,7 +174,7 @@ import AIAdvisorModule from "./components/AIAdvisorModule";
 import SettingsAuditModule from "./components/SettingsAuditModule";
 import InstallmentsModule from "./components/InstallmentsModule";
 import ReportsModule from "./components/ReportsModule";
-import NotificationsModule from "./components/NotificationsModule";
+import NotificationsModule, { NotificationPreferencesPanel } from "./components/NotificationsModule";
 import UsersModule from "./components/UsersModule";
 import AuditLogsModule from "./components/AuditLogsModule";
 import ExportCenterModule from "./components/ExportCenterModule";
@@ -174,6 +184,12 @@ import JoinTrainerPage, { type JoinTrainerInviteContext } from "./components/Joi
 import PendingApprovalScreen from "./components/PendingApprovalScreen";
 import TeacherPortalView from "./components/TeacherPortalView";
 import { searchErpWorkspace } from "./utils/globalSearch";
+import {
+  DEFAULT_NOTIFICATION_RULES,
+  DEFAULT_NOTIFICATION_TEMPLATES,
+  NOTIFICATION_CATEGORIES,
+  formatActorAttribution
+} from "./utils/notificationEngine";
 
 const SESSION_DURATION_SECONDS = 1800; // 30 minutes
 const SESSION_WARNING_SECONDS = 120; // 2 minutes before expiry
@@ -263,6 +279,12 @@ export default function App() {
   const [settings, setSettings] = useState<InstituteSettings | null>(null);
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [notificationRules, setNotificationRules] = useState<NotificationRule[]>(DEFAULT_NOTIFICATION_RULES);
+  const [notificationTemplates, setNotificationTemplates] = useState<NotificationTemplate[]>(
+    DEFAULT_NOTIFICATION_TEMPLATES
+  );
+  const [notificationPreferences, setNotificationPreferences] = useState<NotificationPreference | null>(null);
+  const [notificationLogs, setNotificationLogs] = useState<NotificationLog[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [permissionsMatrix, setPermissionsMatrix] = useState<RolePermissions[]>(defaultPermissions);
   const [exportHistory, setExportHistory] = useState<ExportHistoryRecord[]>([]);
@@ -285,6 +307,9 @@ export default function App() {
   const [accessDeniedRoute, setAccessDeniedRoute] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [bellDropdownOpen, setBellDropdownOpen] = useState<boolean>(false);
+  const [bellInboxModalOpen, setBellInboxModalOpen] = useState<boolean>(false);
+  const [bellModalTab, setBellModalTab] = useState<"inbox" | "preferences">("inbox");
+  const [bellCategoryFilter, setBellCategoryFilter] = useState<string>("All");
   const [reminderAlert, setReminderAlert] = useState<string>("");
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(false);
   const [isDarkMode, setIsDarkMode] = useState<boolean>(false);
@@ -349,6 +374,12 @@ export default function App() {
     setSettings(ws.settings);
     setLogs(ws.logs);
     setNotifications(ws.notifications);
+    setNotificationRules(ws.notificationRules?.length ? ws.notificationRules : DEFAULT_NOTIFICATION_RULES);
+    setNotificationTemplates(
+      ws.notificationTemplates?.length ? ws.notificationTemplates : DEFAULT_NOTIFICATION_TEMPLATES
+    );
+    setNotificationPreferences(ws.notificationPreferences || null);
+    setNotificationLogs(ws.notificationLogs || []);
     setUsers(ws.users);
     setPermissionsMatrix(ws.permissionsMatrix);
     setExportHistory(ws.exportHistory);
@@ -374,6 +405,10 @@ export default function App() {
     setSettings(null);
     setLogs([]);
     setNotifications([]);
+    setNotificationRules(DEFAULT_NOTIFICATION_RULES);
+    setNotificationTemplates(DEFAULT_NOTIFICATION_TEMPLATES);
+    setNotificationPreferences(null);
+    setNotificationLogs([]);
     setUsers([]);
     setPermissionsMatrix(defaultPermissions);
     setExportHistory([]);
@@ -789,6 +824,7 @@ export default function App() {
       setPendingStatusNotice("");
       setSidebarOpen(false);
       setBellDropdownOpen(false);
+      setBellInboxModalOpen(false);
       setGlobalSearchQuery("");
       setAccessDeniedRoute(null);
       setActiveTab("dashboard");
@@ -883,11 +919,43 @@ export default function App() {
   const getOfflineDB = useCallback(() => null, []);
   const saveOfflineDB = useCallback(() => {}, []);
 
+  const staffNotificationContext = useMemo(
+    () => ({
+      settings,
+      rules: notificationRules,
+      templates: notificationTemplates,
+      existingLogs: notificationLogs,
+      teachers,
+      facultyProfiles,
+      users,
+      courses,
+      batches,
+      batchAssignments,
+      students
+    }),
+    [
+      settings,
+      notificationRules,
+      notificationTemplates,
+      notificationLogs,
+      teachers,
+      facultyProfiles,
+      users,
+      courses,
+      batches,
+      batchAssignments,
+      students
+    ]
+  );
+
   // --- Firestore CRUD Handlers ---
   const handleAddStudent = async (payload: any) => {
     if (!currentUser || !canCreate) return;
     try {
-      await createStudentDoc(currentUser, payload, students.length, batches);
+      await createStudentDoc(currentUser, payload, students.length, batches, {
+        courses,
+        notificationContext: staffNotificationContext
+      });
       await reloadData();
     } catch (err) {
       setAsyncError(err instanceof Error ? err : new Error(String(err)));
@@ -902,7 +970,8 @@ export default function App() {
       await updateStudentDoc(currentUser, id, payload, {
         existingStudent: target,
         currentBatches: batches,
-        courses
+        courses,
+        notificationContext: staffNotificationContext
       });
       await reloadData();
     } catch (err) {
@@ -983,7 +1052,7 @@ export default function App() {
     const target = batches.find((b) => b.id === id);
     if (!canEditRecord(currentUser, target)) return;
     try {
-      await updateBatchDoc(currentUser, id, payload);
+      await updateBatchDoc(currentUser, id, payload, staffNotificationContext);
       await reloadData();
     } catch (err) {
       setAsyncError(err instanceof Error ? err : new Error(String(err)));
@@ -1009,7 +1078,14 @@ export default function App() {
     const targetStudent = students.find((s) => s.id === payload.studentId);
     if (targetStudent && !canEditRecord(currentUser, targetStudent)) return;
     try {
-      await collectFeePaymentDoc(currentUser, payload, students, courses, payments.length);
+      await collectFeePaymentDoc(
+        currentUser,
+        payload,
+        students,
+        courses,
+        payments.length,
+        staffNotificationContext
+      );
       await reloadData();
     } catch (err) {
       setAsyncError(err instanceof Error ? err : new Error(String(err)));
@@ -1031,7 +1107,7 @@ export default function App() {
     const target = expenses.find((e) => e.id === id);
     if (!canEditRecord(currentUser, target)) return;
     try {
-      await updateExpenseDoc(currentUser, id, payload);
+      await updateExpenseDoc(currentUser, id, payload, staffNotificationContext);
       await reloadData();
     } catch (err) {
       setAsyncError(err instanceof Error ? err : new Error(String(err)));
@@ -1049,7 +1125,7 @@ export default function App() {
     if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
       throw new Error("Only Admin or Super Admin can record student attendance summaries.");
     }
-    await upsertStudentAttendanceSummaryDoc(currentUser, payload);
+    await upsertStudentAttendanceSummaryDoc(currentUser, payload, staffNotificationContext);
     await reloadData();
   };
 
@@ -1057,7 +1133,13 @@ export default function App() {
     if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
       throw new Error("Only Admin or Super Admin can bulk update attendance.");
     }
-    const count = await bulkUpsertStudentAttendanceDocs(currentUser, month, batchName, entries);
+    const count = await bulkUpsertStudentAttendanceDocs(
+      currentUser,
+      month,
+      batchName,
+      entries,
+      staffNotificationContext
+    );
     await reloadData();
     return count;
   };
@@ -1094,7 +1176,7 @@ export default function App() {
     if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
       throw new Error("Only Admin or Super Admin can assign trainers to batches.");
     }
-    await createTrainerBatchAssignmentDoc(currentUser, payload);
+    await createTrainerBatchAssignmentDoc(currentUser, payload, staffNotificationContext);
     await reloadData();
   };
 
@@ -1102,7 +1184,7 @@ export default function App() {
     if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
       throw new Error("Only Admin or Super Admin can update batch assignments.");
     }
-    await updateTrainerBatchAssignmentDoc(currentUser, id, payload);
+    await updateTrainerBatchAssignmentDoc(currentUser, id, payload, staffNotificationContext);
     await reloadData();
   };
 
@@ -1110,9 +1192,15 @@ export default function App() {
     if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
       throw new Error("Only Admin or Super Admin can remove batch assignments.");
     }
-    await deleteTrainerBatchAssignmentDoc(currentUser, id, label, {
-      retentionDays: settings?.recycleBinRetentionDays
-    });
+    await deleteTrainerBatchAssignmentDoc(
+      currentUser,
+      id,
+      label,
+      {
+        retentionDays: settings?.recycleBinRetentionDays
+      },
+      staffNotificationContext
+    );
     await reloadData();
   };
 
@@ -1124,7 +1212,8 @@ export default function App() {
       currentUser,
       month,
       facultyProfiles,
-      trainerAssignments
+      trainerAssignments,
+      staffNotificationContext
     );
     await reloadData();
     return res;
@@ -1134,7 +1223,7 @@ export default function App() {
     if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
       throw new Error("Only Admin or Super Admin can edit payroll.");
     }
-    await updateTrainerPayrollDoc(currentUser, payroll, patch);
+    await updateTrainerPayrollDoc(currentUser, payroll, patch, staffNotificationContext);
     await reloadData();
   };
 
@@ -1151,7 +1240,13 @@ export default function App() {
     if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
       throw new Error("Only Admin or Super Admin can mark payroll as paid.");
     }
-    const res = await markTrainerPayrollPaidDoc(currentUser, payroll, facultyName, paymentInfo);
+    const res = await markTrainerPayrollPaidDoc(
+      currentUser,
+      payroll,
+      facultyName,
+      paymentInfo,
+      staffNotificationContext
+    );
     await reloadData();
     return res;
   };
@@ -1193,7 +1288,12 @@ export default function App() {
       return { error: "Access denied: Only SUPER_ADMIN can update user roles or status." };
     }
     try {
-      const res = await updateUserRoleOrStatus(currentUser, targetUser, payload);
+      const res = await updateUserRoleOrStatus(
+        currentUser,
+        targetUser,
+        payload,
+        staffNotificationContext
+      );
       if (res.success) {
         await reloadData();
       }
@@ -1237,7 +1337,8 @@ export default function App() {
     }
     await approveTeacherApplicationAction(currentUser, teacher, {
       ...options,
-      batches
+      batches,
+      notificationContext: staffNotificationContext
     });
     await reloadData();
   };
@@ -1246,7 +1347,12 @@ export default function App() {
     if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
       throw new Error("Only Admin or Super Admin can reject trainers.");
     }
-    await rejectTeacherApplicationAction(currentUser, teacher, rejectionReason);
+    await rejectTeacherApplicationAction(
+      currentUser,
+      teacher,
+      rejectionReason,
+      staffNotificationContext
+    );
     await reloadData();
   };
 
@@ -1264,7 +1370,11 @@ export default function App() {
       selectedBatchIds,
       batches,
       batchAssignments,
-      options
+      {
+        ...options,
+        courses,
+        notificationContext: staffNotificationContext
+      }
     );
     await reloadData();
   };
@@ -1273,7 +1383,12 @@ export default function App() {
     if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
       throw new Error("Only Admin or Super Admin can activate or deactivate trainers.");
     }
-    await toggleTeacherActiveStatusAction(currentUser, teacher, activate);
+    await toggleTeacherActiveStatusAction(
+      currentUser,
+      teacher,
+      activate,
+      staffNotificationContext
+    );
     await reloadData();
   };
 
@@ -1284,7 +1399,7 @@ export default function App() {
     if (!currentUser || !isSuperAdminRole(currentUser.role)) {
       throw new Error("Only SUPER_ADMIN can reset a teacher's role.");
     }
-    await resetTeacherRoleAction(currentUser, teacher, nextRole);
+    await resetTeacherRoleAction(currentUser, teacher, nextRole, staffNotificationContext);
     await reloadData();
   };
 
@@ -1332,14 +1447,19 @@ export default function App() {
   const handleTriggerReminders = async () => {
     if (!currentUser || !canCreate) return;
     try {
-      const remindersCount = await triggerInstallmentRemindersDocs(currentUser, students, notifications);
+      const remindersCount = await triggerInstallmentRemindersDocs(
+        currentUser,
+        students,
+        notifications,
+        staffNotificationContext
+      );
       await reloadData();
       if (remindersCount > 0) {
         setReminderAlert(
-          `Scanned system records. Automated scan generated ${remindersCount} new outstanding reminder alerts.`
+          `Scanned active student schedules. Dispatched ${remindersCount} upcoming (T-3 days) / overdue fee reminder alert(s).`
         );
       } else {
-        setReminderAlert("Scanned system records: No new outstanding reminder alerts generated.");
+        setReminderAlert("Scanned active student schedules: All upcoming and overdue reminders are already up to date.");
       }
       setTimeout(() => setReminderAlert(""), 4500);
     } catch (err) {
@@ -1348,7 +1468,7 @@ export default function App() {
   };
 
   const handleMarkNotificationsRead = async () => {
-    if (!currentUser || !canCreate) return;
+    if (!currentUser) return;
     try {
       await markAllNotificationsReadDocs(currentUser, notifications);
       await reloadData();
@@ -1356,6 +1476,98 @@ export default function App() {
     } catch (err) {
       setAsyncError(err instanceof Error ? err : new Error(String(err)));
     }
+  };
+
+  const handleMarkSingleNotificationRead = async (notif: Notification) => {
+    if (!currentUser) return;
+    try {
+      await markNotificationReadDoc(currentUser, notif);
+      const nowIso = new Date().toISOString();
+      setNotifications((prev) =>
+        prev.map((item) =>
+          item.id === notif.id ? { ...item, read: true, readAt: nowIso, status: "read" } : item
+        )
+      );
+    } catch (err) {
+      setAsyncError(err instanceof Error ? err : new Error(String(err)));
+    }
+  };
+
+  const handleNavigateNotificationLink = (link: NonNullable<Notification["link"]>) => {
+    setBellDropdownOpen(false);
+    setBellInboxModalOpen(false);
+    if (link.tab) {
+      navigateToTab(link.tab);
+    }
+  };
+
+  const handleSaveNotificationPreferences = async (prefs: NotificationPreference) => {
+    if (!currentUser) return;
+    const saved = await saveNotificationPreferencesDoc(currentUser, prefs);
+    setNotificationPreferences(saved);
+  };
+
+  const handleSaveNotificationRule = async (rule: NotificationRule) => {
+    if (!currentUser || !canManageSettings) {
+      throw new Error("Only SUPER_ADMIN can update notification rules.");
+    }
+    await saveNotificationRuleDoc(currentUser, rule);
+    await reloadData();
+  };
+
+  const handleSaveNotificationTemplate = async (template: NotificationTemplate) => {
+    if (!currentUser || !canManageSettings) {
+      throw new Error("Only SUPER_ADMIN can update notification templates.");
+    }
+    await saveNotificationTemplateDoc(currentUser, template);
+    await reloadData();
+  };
+
+  const handleSendTestNotification = async (payload: {
+    ruleId: string;
+    recipientName: string;
+    recipientEmail: string;
+    recipientPhone: string;
+    amountText: string;
+    monthText: string;
+    batchText: string;
+    courseText: string;
+  }) => {
+    if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
+      throw new Error("Only Admin or Super Admin can run notification engine diagnostics.");
+    }
+    const rule =
+      notificationRules.find((r) => r.id === payload.ruleId) || DEFAULT_NOTIFICATION_RULES[0];
+    const template =
+      notificationTemplates.find((t) => t.id === rule.templateId) ||
+      DEFAULT_NOTIFICATION_TEMPLATES.find((t) => t.id === rule.templateId) ||
+      DEFAULT_NOTIFICATION_TEMPLATES[0];
+
+    const res = await dispatchEngineNotificationDoc(currentUser, {
+      rule,
+      template,
+      variables: {
+        name: payload.recipientName,
+        amount: payload.amountText,
+        due_date: new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10),
+        batch: payload.batchText,
+        course: payload.courseText,
+        month: payload.monthText
+      },
+      recipientId: currentUser.uid || currentUser.id,
+      recipientEmail: payload.recipientEmail,
+      recipientPhone: payload.recipientPhone,
+      recipientLabel: payload.recipientName,
+      recipientRole: currentUser.role,
+      eventUniqueId: `diag-${Date.now()}`,
+      link: { tab: "notifications", label: "Notifications" },
+      settings,
+      recipientPreferences: notificationPreferences,
+      existingLogs: notificationLogs,
+      targetIsDeleted: false
+    });
+    await reloadData();
+    return res;
   };
 
   const handleFetchInsights = async () => {
@@ -2274,54 +2486,136 @@ export default function App() {
             {isDarkMode ? <Sun className="w-4 h-4 text-[var(--erp-warning)]" /> : <Moon className="w-4 h-4 text-erp-primary" />}
           </button>
 
-          {!isReadOnlyUser && !isTeacherUser && (
-            <div className="relative">
-              <button
-                onClick={() => setBellDropdownOpen(!bellDropdownOpen)}
-                aria-label="Notifications"
-                className="p-2 text-erp-muted hover:text-erp-ink hover:bg-[var(--erp-bg-subtle)] rounded-[10px] border border-erp-border transition-all duration-200 relative shrink-0 cursor-pointer"
-              >
-                <Bell className="w-4 h-4" />
-                {unreadCount > 0 && (
-                  <span className="absolute -top-1 -right-1 bg-[var(--erp-danger)] text-white font-mono text-[10px] font-bold min-w-4 h-4 px-1 rounded-full flex items-center justify-center">
-                    {unreadCount}
-                  </span>
-                )}
-              </button>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setBellDropdownOpen(!bellDropdownOpen)}
+              aria-label="Notifications"
+              className="p-2 text-erp-muted hover:text-erp-ink hover:bg-[var(--erp-bg-subtle)] rounded-[10px] border border-erp-border transition-all duration-200 relative shrink-0 cursor-pointer"
+            >
+              <Bell className="w-4 h-4" />
+              {unreadCount > 0 && (
+                <span className="absolute -top-1 -right-1 bg-[var(--erp-danger)] text-white font-mono text-[10px] font-bold min-w-4 h-4 px-1 rounded-full flex items-center justify-center">
+                  {unreadCount}
+                </span>
+              )}
+            </button>
 
-              {bellDropdownOpen && (
-                <div className="absolute right-0 mt-3 w-80 erp-card p-4 overflow-hidden z-20">
-                  <div className="flex justify-between items-center mb-3">
-                    <span className="text-xs font-bold text-erp-ink">Alerts &amp; Notifications</span>
-                    {unreadCount > 0 && canCreate && (
-                      <button
-                        onClick={handleMarkNotificationsRead}
-                        className="text-[11px] text-erp-primary hover:underline font-semibold"
-                      >
-                        Clear unread
-                      </button>
-                    )}
+            {bellDropdownOpen && (
+              <div className="absolute right-0 mt-3 w-80 sm:w-96 erp-card p-4 overflow-hidden z-40 shadow-xl">
+                <div className="flex justify-between items-center mb-3 pb-2 border-b border-erp-border">
+                  <div>
+                    <span className="text-xs font-bold text-erp-ink block">
+                      Alerts &amp; Notifications
+                    </span>
+                    <span className="text-[10px] text-erp-muted">
+                      {unreadCount > 0 ? `${unreadCount} unread` : "All caught up"}
+                    </span>
                   </div>
+                  {unreadCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleMarkNotificationsRead}
+                      className="text-[11px] text-erp-primary hover:underline font-semibold cursor-pointer"
+                    >
+                      Mark all read
+                    </button>
+                  )}
+                </div>
 
-                  <div className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
-                    {notifications.length > 0 ? (
-                      notifications.map((notif) => (
-                        <div key={notif.id} className="text-xs leading-relaxed border-b border-erp-border pb-2 last:border-0 flex gap-2">
-                          <span className="w-1.5 h-1.5 bg-[var(--erp-accent)] rounded-full inline-block mt-1.5 shrink-0"></span>
-                          <div>
-                            <div className="font-semibold text-erp-ink">{notif.title}</div>
-                            <div className="text-erp-muted text-[11px] font-sans">{notif.message}</div>
+                <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+                  {notifications.length > 0 ? (
+                    notifications.slice(0, 12).map((notif) => {
+                      const actorStr = formatActorAttribution(notif.actorName, notif.actorRole);
+                      return (
+                        <div
+                          key={notif.id}
+                          className={`text-xs leading-relaxed border-b border-erp-border pb-2.5 last:border-0 flex gap-2 items-start ${
+                            !notif.read ? "bg-[var(--erp-primary-soft)]/40 -mx-1.5 px-1.5 py-1.5 rounded-[8px]" : ""
+                          }`}
+                        >
+                          <span
+                            className={`w-2 h-2 rounded-full inline-block mt-1.5 shrink-0 ${
+                              !notif.read
+                                ? notif.priority === "critical" || notif.type === "warning"
+                                  ? "bg-[var(--erp-danger)]"
+                                  : "bg-erp-primary"
+                                : "bg-erp-border"
+                            }`}
+                          ></span>
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-erp-ink truncate">{notif.title}</span>
+                              {notif.category && (
+                                <span className="text-[9px] px-1.5 py-0.5 rounded border border-erp-border bg-[var(--erp-bg-subtle)] text-erp-muted font-semibold shrink-0">
+                                  {notif.category}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-erp-muted text-[11px] font-sans line-clamp-2">
+                              {notif.message}
+                            </div>
+                            <div className="flex items-center justify-between gap-2 pt-0.5 text-[10px] text-erp-muted">
+                              <span>{actorStr || formatTimestampReadable(notif.timestamp)}</span>
+                              <div className="flex items-center gap-2">
+                                {notif.link?.tab && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleNavigateNotificationLink(notif.link!)}
+                                    className="text-erp-primary font-semibold hover:underline cursor-pointer"
+                                  >
+                                    Open
+                                  </button>
+                                )}
+                                {!notif.read && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleMarkSingleNotificationRead(notif)}
+                                    className="text-erp-ink font-semibold hover:underline cursor-pointer"
+                                  >
+                                    Mark read
+                                  </button>
+                                )}
+                              </div>
+                            </div>
                           </div>
                         </div>
-                      ))
-                    ) : (
-                      <p className="text-xs text-erp-muted py-4 text-center">No unread alerts calculated.</p>
-                    )}
-                  </div>
+                      );
+                    })
+                  ) : (
+                    <p className="text-xs text-erp-muted py-4 text-center">No notifications right now.</p>
+                  )}
                 </div>
-              )}
-            </div>
-          )}
+
+                <div className="mt-3 pt-2.5 border-t border-erp-border flex items-center justify-between gap-2">
+                  {canAccessTab(currentUser.role, "notifications") ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBellDropdownOpen(false);
+                        navigateToTab("notifications");
+                      }}
+                      className="erp-btn-secondary w-full py-1.5 text-xs font-semibold cursor-pointer"
+                    >
+                      Open Notification Center
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBellDropdownOpen(false);
+                        setBellModalTab("inbox");
+                        setBellInboxModalOpen(true);
+                      }}
+                      className="erp-btn-secondary w-full py-1.5 text-xs font-semibold cursor-pointer"
+                    >
+                      Inbox &amp; Notification Preferences
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
@@ -2730,9 +3024,27 @@ export default function App() {
 
               {activeTab === "notifications" && (
                 <NotificationsModule
+                  currentUser={effectiveUser}
                   notifications={notifications}
+                  rules={notificationRules}
+                  templates={notificationTemplates}
+                  preferences={notificationPreferences}
+                  notificationLogs={notificationLogs}
+                  settings={settings}
                   onTriggerReminders={handleTriggerReminders}
                   reminderStatus={reminderAlert}
+                  onMarkRead={handleMarkSingleNotificationRead}
+                  onMarkAllRead={handleMarkNotificationsRead}
+                  onNavigateLink={handleNavigateNotificationLink}
+                  onSavePreferences={handleSaveNotificationPreferences}
+                  onSaveRule={handleSaveNotificationRule}
+                  onSaveTemplate={handleSaveNotificationTemplate}
+                  onSendTestNotification={handleSendTestNotification}
+                  onOpenSettings={
+                    canManageSettings ? () => navigateToTab("settings") : undefined
+                  }
+                  canManageRules={canManageSettings}
+                  canTriggerScan={canCreate}
                   onOpenExport={
                     canUserExport(effectiveUser?.role) && isModuleAllowedForRole(effectiveUser?.role, "activity_logs")
                       ? (opts) =>
@@ -2774,6 +3086,11 @@ export default function App() {
                   onUpdateSettings={handleUpdateSettings}
                   onResetDatabase={handleResetDatabase}
                   onMigrateStudentPhones={handleMigrateStudentPhones}
+                  onOpenNotificationsCenter={
+                    canAccessTab(currentUser.role, "notifications")
+                      ? () => navigateToTab("notifications")
+                      : undefined
+                  }
                   canEditSettings={canManageSettings}
                   draftUserEmail={currentUser.email}
                 />
@@ -2784,6 +3101,147 @@ export default function App() {
           )}
         </main>
       </div>
+
+      {/* Role-Scoped Notification Inbox & Preferences Modal (for Teacher / Read-Only roles without sidebar item) */}
+      {bellInboxModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs">
+          <div className="erp-card w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden">
+            <div className="px-5 py-4 border-b border-erp-border flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-[10px] bg-[var(--erp-primary-soft)] text-erp-primary">
+                  <Bell className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-erp-ink">My Notifications &amp; Preferences</h3>
+                  <p className="text-[11px] text-erp-muted">
+                    Private alerts and channel controls for {currentUser.name}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBellInboxModalOpen(false)}
+                className="p-1.5 text-erp-muted hover:text-erp-ink rounded-[8px] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="px-5 pt-3 flex gap-2 border-b border-erp-border pb-3">
+              <button
+                type="button"
+                onClick={() => setBellModalTab("inbox")}
+                className={`px-3 py-1.5 rounded-[8px] text-xs font-semibold cursor-pointer ${
+                  bellModalTab === "inbox"
+                    ? "erp-sidebar-active"
+                    : "text-erp-muted hover:text-erp-ink hover:bg-[var(--erp-bg-subtle)]"
+                }`}
+              >
+                My Inbox ({notifications.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setBellModalTab("preferences")}
+                className={`px-3 py-1.5 rounded-[8px] text-xs font-semibold cursor-pointer ${
+                  bellModalTab === "preferences"
+                    ? "erp-sidebar-active"
+                    : "text-erp-muted hover:text-erp-ink hover:bg-[var(--erp-bg-subtle)]"
+                }`}
+              >
+                Channel Preferences
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto flex-1 space-y-4">
+              {bellModalTab === "inbox" ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap gap-1.5 text-[11px]">
+                      {(["All", "Unread", ...NOTIFICATION_CATEGORIES] as const).map((cat) => (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setBellCategoryFilter(cat)}
+                          className={`px-2 py-1 rounded-[8px] border font-semibold cursor-pointer ${
+                            bellCategoryFilter === cat
+                              ? "bg-[var(--erp-primary-soft)] text-erp-primary border-[var(--erp-primary-soft-border)]"
+                              : "bg-[var(--erp-bg-subtle)] text-erp-muted border-erp-border"
+                          }`}
+                        >
+                          {cat}
+                        </button>
+                      ))}
+                    </div>
+
+                    {unreadCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleMarkNotificationsRead}
+                        className="erp-btn-secondary px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                      >
+                        Mark all read ({unreadCount})
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {notifications
+                      .filter((n) => {
+                        if (bellCategoryFilter === "Unread") return !n.read;
+                        if (bellCategoryFilter !== "All") return (n.category || "System") === bellCategoryFilter;
+                        return true;
+                      })
+                      .map((notif) => (
+                        <div
+                          key={notif.id}
+                          className={`p-3 rounded-[10px] border text-xs space-y-1 ${
+                            !notif.read
+                              ? "bg-[var(--erp-primary-soft)] border-[var(--erp-primary-soft-border)]"
+                              : "bg-[var(--erp-bg-subtle)] border-erp-border"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-erp-ink">{notif.title}</span>
+                            <span className="text-[10px] font-mono text-erp-muted">
+                              {formatTimestampReadable(notif.timestamp)}
+                            </span>
+                          </div>
+                          <p className="text-erp-muted">{notif.message}</p>
+                          <div className="flex items-center justify-between gap-2 pt-1 text-[10px]">
+                            <span className="text-erp-muted">
+                              {notif.category || "System"}
+                              {notif.actorName ? ` · Changed by ${notif.actorName}` : ""}
+                            </span>
+                            {!notif.read && (
+                              <button
+                                type="button"
+                                onClick={() => handleMarkSingleNotificationRead(notif)}
+                                className="text-erp-primary font-semibold hover:underline cursor-pointer"
+                              >
+                                Mark read
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+
+                    {notifications.length === 0 && (
+                      <p className="text-center text-xs text-erp-muted py-8">No notifications in your inbox.</p>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <NotificationPreferencesPanel
+                  uid={currentUser.uid || currentUser.id}
+                  preferences={notificationPreferences}
+                  onSavePreferences={handleSaveNotificationPreferences}
+                  compact
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Reusable Export Modal triggered from any module list */}
       {exportModalConfig && (

@@ -55,6 +55,14 @@ import {
   FeePayment,
   InstituteSettings,
   Notification,
+  NotificationCategory,
+  NotificationChannel,
+  NotificationDeliveryStatus,
+  NotificationLog,
+  NotificationPreference,
+  NotificationPriority,
+  NotificationRule,
+  NotificationTemplate,
   RolePermissions,
   SalaryType,
   Student,
@@ -72,6 +80,38 @@ import { formatPhone, validatePhone } from "../utils/phone";
 import { sortStudents } from "../utils/studentList";
 import { addPaise, formatINRFromPaise, safePaise, subPaise } from "../utils/money";
 import { normalizeRole } from "../utils/rbac";
+import {
+  DEFAULT_DAILY_SMS_CAP,
+  DEFAULT_NOTIFICATION_RULES,
+  DEFAULT_NOTIFICATION_SEND_HOUR_IST,
+  DEFAULT_NOTIFICATION_TEMPLATES,
+  DEFAULT_QUIET_HOURS_END,
+  DEFAULT_QUIET_HOURS_START,
+  buildDedupeKey,
+  getPeriodKeyForDedupe,
+  getSmsAllowanceStatus,
+  mergeNotificationPreferences,
+  renderTemplateString,
+  resolveChannelsForDispatch,
+  sanitizePayrollChannelText
+} from "../utils/notificationEngine";
+import {
+  type StaffNotificationContext,
+  notifyContributorOnRecordActivity,
+  notifyCourseOrBatchUpdated,
+  notifyFacultyBatchAssignmentEvent,
+  notifyPayrollGeneratedBatch,
+  notifyPayrollPaid,
+  notifyPayrollUpdated,
+  notifyTeacherAccountDecision
+} from "./staffNotifications";
+import {
+  type StudentNotificationContext,
+  notifyFeePaymentReceipt,
+  notifyLowAttendanceForSummaries,
+  notifyStudentAdmissionWelcome,
+  scanAndDispatchStudentInstallmentReminders
+} from "./studentNotifications";
 import {
   assertCollectionDeletable,
   buildSoftDeleteFields,
@@ -91,6 +131,10 @@ export interface ErpWorkspaceState {
   settings: InstituteSettings | null;
   logs: AuditLog[];
   notifications: Notification[];
+  notificationRules: NotificationRule[];
+  notificationTemplates: NotificationTemplate[];
+  notificationPreferences: NotificationPreference | null;
+  notificationLogs: NotificationLog[];
   users: User[];
   permissionsMatrix: RolePermissions[];
   exportHistory: ExportHistoryRecord[];
@@ -1002,7 +1046,8 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
 
   // STRICT ROLE ISOLATION FOR TEACHER:
   // Never query /students, /courses, /payments, /expenses, /trainerPayroll, /facultyProfiles,
-  // /settings, /users, /auditLogs, /notifications, /studentAttendanceSummary, or list /teachers.
+  // /settings, /users, /auditLogs, /studentAttendanceSummary, or list /teachers.
+  // Teachers CAN read ONLY their own /notifications (recipientId == uid) and /notificationPreferences/{uid}.
   if (user.role === "TEACHER") {
     let teacherProfile: TeacherProfile | null = null;
     try {
@@ -1024,7 +1069,7 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
 
     const assignedBatchIds = (teacherProfile?.assignedBatchIds || []).slice(0, 30);
 
-    const [rawAssignments, courseSyllabi, policySnap] = await Promise.all([
+    const [rawAssignments, courseSyllabi, policySnap, ownNotifs, ownPrefSnap] = await Promise.all([
       safeListActive<any>(
         "batchAssignments",
         query(collection(db, "batchAssignments"), where("teacherId", "==", uid), limit(60))
@@ -1033,8 +1078,23 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
         "courseSyllabi",
         query(collection(db, "courseSyllabi"), limit(200))
       ),
-      getDoc(doc(db, "settingsPublic", "teacherPolicy")).catch(() => null)
+      getDoc(doc(db, "settingsPublic", "teacherPolicy")).catch(() => null),
+      safeListActive<Notification>(
+        "notifications",
+        query(collection(db, "notifications"), where("recipientId", "==", uid), limit(150))
+      ).catch(() => []),
+      getDoc(doc(db, "notificationPreferences", uid)).catch(() => null)
     ]);
+
+    const sortedOwnNotifs = [...ownNotifs].sort((a, b) =>
+      String(b.timestamp || toIsoTimestamp(b.createdAt)).localeCompare(
+        String(a.timestamp || toIsoTimestamp(a.createdAt))
+      )
+    );
+    const teacherNotificationPref = mergeNotificationPreferences(
+      ownPrefSnap?.exists() ? (ownPrefSnap.data() as Partial<NotificationPreference>) : null,
+      uid
+    );
 
     const batchAssignments: BatchAssignment[] = rawAssignments.map((a) => ({
       id: String(a.id),
@@ -1094,7 +1154,11 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
       payments: [],
       settings: null,
       logs: [],
-      notifications: [],
+      notifications: sortedOwnNotifs,
+      notificationRules: [],
+      notificationTemplates: [],
+      notificationPreferences: teacherNotificationPref,
+      notificationLogs: [],
       users: [user],
       permissionsMatrix: defaultPermissions,
       exportHistory: [],
@@ -1118,9 +1182,10 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
     students,
     expenses,
     payments,
-    notifications,
+    rawNotifications,
     permissionsMatrix,
-    settingsSnap
+    settingsSnap,
+    prefSnap
   ] = await Promise.all([
     safeListActive<Course>("courses", query(collection(db, "courses"), limit(200))),
     safeListActive<Batch>("batches", query(collection(db, "batches"), limit(200))),
@@ -1135,13 +1200,26 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
     ),
     safeListActive<Notification>(
       "notifications",
-      query(collection(db, "notifications"), orderBy("createdAt", "desc"), limit(200))
+      isAdminOrSuper
+        ? query(collection(db, "notifications"), orderBy("createdAt", "desc"), limit(200))
+        : query(collection(db, "notifications"), where("recipientId", "==", uid), limit(200))
     ),
     safeListActive<RolePermissions>("rolePermissions", query(collection(db, "rolePermissions"), limit(20))),
     getDoc(doc(db, "settings", "default")).catch((err) =>
       handleFirestoreError(err, OperationType.GET, "settings/default")
-    )
+    ),
+    getDoc(doc(db, "notificationPreferences", uid)).catch(() => null)
   ]);
+
+  const notifications = [...rawNotifications].sort((a, b) =>
+    String(b.timestamp || toIsoTimestamp(b.createdAt)).localeCompare(
+      String(a.timestamp || toIsoTimestamp(a.createdAt))
+    )
+  );
+  const notificationPreferences = mergeNotificationPreferences(
+    prefSnap?.exists() ? (prefSnap.data() as Partial<NotificationPreference>) : null,
+    uid
+  );
 
   // Ensure fee-free studentRoster & courseSyllabi projections exist for existing pre-teacher data
   if (isAdminOrSuper || user.role === "CONTRIBUTOR") {
@@ -1366,6 +1444,30 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
     }));
   }
 
+  let notificationRules: NotificationRule[] = [];
+  let notificationTemplates: NotificationTemplate[] = [];
+  let notificationLogs: NotificationLog[] = [];
+
+  if (isAdminOrSuper) {
+    const [rawRules, rawTemplates, rawNotifLogs] = await Promise.all([
+      safeListActive<NotificationRule>("notificationRules", query(collection(db, "notificationRules"), limit(100))).catch(() => []),
+      safeListActive<NotificationTemplate>("notificationTemplates", query(collection(db, "notificationTemplates"), limit(100))).catch(() => []),
+      safeListActive<NotificationLog>(
+        "notificationLogs",
+        query(collection(db, "notificationLogs"), orderBy("createdAt", "desc"), limit(250))
+      ).catch(() => [])
+    ]);
+
+    notificationRules = rawRules.length > 0 ? rawRules : DEFAULT_NOTIFICATION_RULES;
+    notificationTemplates = rawTemplates.length > 0 ? rawTemplates : DEFAULT_NOTIFICATION_TEMPLATES;
+    notificationLogs = rawNotifLogs.map((l) => ({
+      ...l,
+      createdAt: l.createdAt ? toIsoTimestamp(l.createdAt) : "",
+      sentAt: l.sentAt ? toIsoTimestamp(l.sentAt) : undefined,
+      updatedAt: l.updatedAt ? toIsoTimestamp(l.updatedAt) : ""
+    }));
+  }
+
   const rawSettings = settingsSnap.exists()
     ? (settingsSnap.data() as InstituteSettings)
     : defaultSettings;
@@ -1379,7 +1481,24 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
     attendanceGreenThreshold: greenThreshold,
     attendanceAmberThreshold: amberThreshold,
     attendanceEditWindowDays: editWindowDays,
-    recycleBinRetentionDays: retentionDays
+    recycleBinRetentionDays: retentionDays,
+    notificationsEnabled: rawSettings.notificationsEnabled ?? true,
+    notificationSendHourIst: Number(rawSettings.notificationSendHourIst ?? DEFAULT_NOTIFICATION_SEND_HOUR_IST),
+    quietHoursStart: rawSettings.quietHoursStart || DEFAULT_QUIET_HOURS_START,
+    quietHoursEnd: rawSettings.quietHoursEnd || DEFAULT_QUIET_HOURS_END,
+    dailySmsCap: Number(rawSettings.dailySmsCap ?? DEFAULT_DAILY_SMS_CAP),
+    monthlySmsCount: Number(rawSettings.monthlySmsCount ?? 0),
+    monthlySmsMonth: rawSettings.monthlySmsMonth || new Date().toISOString().slice(0, 7),
+    dailySmsCount: Number(rawSettings.dailySmsCount ?? 0),
+    dailySmsDate: rawSettings.dailySmsDate || new Date().toISOString().slice(0, 10),
+    emailAlertsEnabled: rawSettings.emailAlertsEnabled ?? true,
+    emailProvider: rawSettings.emailProvider || "disabled",
+    emailFromAddress: rawSettings.emailFromAddress || rawSettings.email || "noreply@bugspotter.in",
+    smsAlertsEnabled: rawSettings.smsAlertsEnabled ?? true,
+    smsProvider: rawSettings.smsProvider || "disabled",
+    smsSenderId: rawSettings.smsSenderId || "BUGSPT",
+    smsDltEntityId: rawSettings.smsDltEntityId || "",
+    whatsappAlertsEnabled: rawSettings.whatsappAlertsEnabled ?? false
   };
 
   return {
@@ -1391,6 +1510,10 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
     settings,
     logs,
     notifications,
+    notificationRules,
+    notificationTemplates,
+    notificationPreferences,
+    notificationLogs,
     users: usersList,
     permissionsMatrix: permissionsMatrix.length > 0 ? permissionsMatrix : defaultPermissions,
     exportHistory,
@@ -1412,24 +1535,77 @@ export async function createNotificationDoc(
   user: User,
   title: string,
   message: string,
-  type: Notification["type"]
-): Promise<void> {
+  type: Notification["type"],
+  extras?: {
+    category?: NotificationCategory;
+    priority?: NotificationPriority;
+    recipientId?: string;
+    recipientEmail?: string;
+    role?: Notification["role"];
+    link?: Notification["link"];
+    channels?: NotificationChannel[];
+    status?: NotificationDeliveryStatus;
+    dedupeKey?: string;
+    ruleId?: string;
+  }
+): Promise<string> {
   const id = makeDocId("notif");
   const uid = user.uid || user.id;
   try {
-    await setDoc(doc(db, "notifications", id), {
-      id,
-      title: sanitizeStr(title, 180),
-      message: sanitizeStr(message, 600),
-      type,
-      timestamp: new Date().toISOString(),
-      read: false,
-      createdByUid: uid,
-      createdAt: serverTimestamp(),
+    await setDoc(
+      doc(db, "notifications", id),
+      cleanOptionalFields({
+        id,
+        title: sanitizeStr(title, 180),
+        message: sanitizeStr(message, 600),
+        type,
+        category: extras?.category || "System",
+        priority: extras?.priority || (type === "warning" ? "high" : "normal"),
+        recipientId: extras?.recipientId,
+        recipientEmail: extras?.recipientEmail ? sanitizeStr(extras.recipientEmail, 160) : undefined,
+        role: extras?.role,
+        link: extras?.link,
+        channels: extras?.channels || ["in_app"],
+        status: extras?.status || "sent",
+        timestamp: new Date().toISOString(),
+        read: false,
+        dedupeKey: extras?.dedupeKey ? sanitizeStr(extras.dedupeKey, 180) : undefined,
+        ruleId: extras?.ruleId,
+        actorUid: uid,
+        actorName: sanitizeStr(user.name || user.email, 120),
+        actorRole: sanitizeStr(user.role, 60),
+        createdByUid: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      })
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `notifications/${id}`);
+  }
+  return id;
+}
+
+export async function markNotificationReadDoc(
+  user: User,
+  notification: Notification
+): Promise<void> {
+  if (notification.read) return;
+  const uid = user.uid || user.id;
+  const isOwnerRecipient = notification.recipientId === uid;
+  const isAdmin = user.role === "SUPER_ADMIN" || user.role === "ADMIN";
+  const isLegacyCreator =
+    notification.createdByUid === uid && notification.category !== "Payroll";
+  if (!isOwnerRecipient && !isAdmin && !isLegacyCreator) return;
+
+  try {
+    await updateDoc(doc(db, "notifications", notification.id), {
+      read: true,
+      readAt: new Date().toISOString(),
+      status: "read",
       updatedAt: serverTimestamp()
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, `notifications/${id}`);
+    handleFirestoreError(err, OperationType.UPDATE, `notifications/${notification.id}`);
   }
 }
 
@@ -1438,15 +1614,23 @@ export async function markAllNotificationsReadDocs(
   notifications: Notification[]
 ): Promise<void> {
   const uid = user.uid || user.id;
+  const isAdmin = user.role === "SUPER_ADMIN" || user.role === "ADMIN";
   const unread = notifications.filter(
-    (n) => !n.read && (user.role !== "CONTRIBUTOR" || n.createdByUid === uid)
+    (n) =>
+      !n.read &&
+      (n.recipientId === uid ||
+        isAdmin ||
+        (user.role === "CONTRIBUTOR" && n.createdByUid === uid && n.category !== "Payroll"))
   );
   if (unread.length === 0) return;
+  const readAt = new Date().toISOString();
   try {
     const batch = writeBatch(db);
     for (const n of unread) {
       batch.update(doc(db, "notifications", n.id), {
         read: true,
+        readAt,
+        status: "read",
         updatedAt: serverTimestamp()
       });
     }
@@ -1456,11 +1640,369 @@ export async function markAllNotificationsReadDocs(
   }
 }
 
+export async function saveNotificationPreferencesDoc(
+  user: User,
+  prefs: NotificationPreference
+): Promise<NotificationPreference> {
+  const uid = user.uid || user.id;
+  const normalized = mergeNotificationPreferences(prefs, uid);
+  try {
+    await setDoc(doc(db, "notificationPreferences", uid), {
+      uid,
+      inAppEnabled: true,
+      emailEnabled: Boolean(normalized.emailEnabled),
+      smsEnabled: Boolean(normalized.smsEnabled),
+      categories: normalized.categories,
+      updatedAt: serverTimestamp()
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `notificationPreferences/${uid}`);
+  }
+  await appendAuditLogDoc(
+    user,
+    "Notifications",
+    "Update",
+    `Updated personal notification channel preferences for ${user.email}.`
+  );
+  return normalized;
+}
+
+export async function saveNotificationRuleDoc(
+  user: User,
+  rule: NotificationRule
+): Promise<void> {
+  if (user.role !== "SUPER_ADMIN") {
+    throw new Error("Only SUPER_ADMIN can modify notification rules.");
+  }
+  const uid = user.uid || user.id;
+  try {
+    await setDoc(
+      doc(db, "notificationRules", rule.id),
+      cleanOptionalFields({
+        id: rule.id,
+        eventKey: sanitizeStr(rule.eventKey, 128),
+        name: sanitizeStr(rule.name, 160),
+        description: rule.description ? sanitizeStr(rule.description, 400) : undefined,
+        category: rule.category,
+        recipientRoles: rule.recipientRoles.slice(0, 10),
+        triggerType: rule.triggerType,
+        scheduleCron: rule.scheduleCron ? sanitizeStr(rule.scheduleCron, 64) : undefined,
+        priority: rule.priority,
+        enabled: Boolean(rule.enabled),
+        channels: rule.channels.slice(0, 4),
+        templateId: rule.templateId,
+        dedupePeriod: rule.dedupePeriod,
+        respectQuietHours: Boolean(rule.respectQuietHours),
+        isCritical: Boolean(rule.isCritical),
+        updatedByUid: uid,
+        updatedAt: serverTimestamp()
+      })
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `notificationRules/${rule.id}`);
+  }
+  await appendAuditLogDoc(
+    user,
+    "Notifications",
+    "Update",
+    `Updated notification rule "${rule.name}" (${rule.enabled ? "Enabled" : "Disabled"}, channels: ${rule.channels.join(", ")}).`
+  );
+}
+
+export async function saveNotificationTemplateDoc(
+  user: User,
+  template: NotificationTemplate
+): Promise<void> {
+  if (user.role !== "SUPER_ADMIN") {
+    throw new Error("Only SUPER_ADMIN can modify notification templates.");
+  }
+  const uid = user.uid || user.id;
+  try {
+    await setDoc(
+      doc(db, "notificationTemplates", template.id),
+      cleanOptionalFields({
+        id: template.id,
+        key: sanitizeStr(template.key, 128),
+        name: sanitizeStr(template.name, 160),
+        category: template.category,
+        priority: template.priority,
+        inAppTitle: sanitizeStr(template.inAppTitle, 180),
+        inAppBody: sanitizeStr(template.inAppBody, 600),
+        emailSubject: sanitizeStr(template.emailSubject, 180),
+        emailBody: sanitizeStr(template.emailBody, 1000),
+        smsBody: sanitizeStr(template.smsBody, 320),
+        dltTemplateId: template.dltTemplateId ? sanitizeStr(template.dltTemplateId, 80) : undefined,
+        variables: (template.variables || []).slice(0, 20),
+        active: Boolean(template.active),
+        updatedByUid: uid,
+        updatedAt: serverTimestamp()
+      })
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `notificationTemplates/${template.id}`);
+  }
+  await appendAuditLogDoc(
+    user,
+    "Notifications",
+    "Update",
+    `Updated notification template "${template.name}" (${template.key}).`
+  );
+}
+
+export async function dispatchEngineNotificationDoc(
+  actor: User,
+  params: {
+    rule: NotificationRule;
+    template: NotificationTemplate;
+    variables: Record<string, string | number | undefined | null>;
+    recipientId?: string;
+    recipientEmail?: string;
+    recipientPhone?: string;
+    recipientLabel: string;
+    recipientRole?: Notification["role"];
+    eventUniqueId?: string;
+    link?: Notification["link"];
+    settings?: InstituteSettings | null;
+    recipientPreferences?: NotificationPreference | null;
+    existingLogs?: NotificationLog[];
+    targetIsDeleted?: boolean;
+  }
+): Promise<{
+  deduped: boolean;
+  skippedDeleted: boolean;
+  dispatchedChannels: NotificationChannel[];
+  deferredChannels: NotificationChannel[];
+  skipped: Array<{ channel: NotificationChannel; reason: string }>;
+}> {
+  if (params.targetIsDeleted) {
+    return {
+      deduped: false,
+      skippedDeleted: true,
+      dispatchedChannels: [],
+      deferredChannels: [],
+      skipped: []
+    };
+  }
+
+  const now = new Date();
+  const periodKey = getPeriodKeyForDedupe(params.rule.dedupePeriod, now, params.eventUniqueId);
+  const recipientKey = params.recipientId || params.recipientEmail || params.recipientPhone || params.recipientLabel;
+  const dedupeKey = buildDedupeKey(params.rule.id, recipientKey, periodKey);
+
+  const duplicateExists = (params.existingLogs || []).some(
+    (log) =>
+      (log.dedupeKey === dedupeKey || log.dedupeKey?.startsWith(`${dedupeKey}:`)) &&
+      (log.status === "sent" || log.status === "queued" || log.status === "read")
+  );
+  if (duplicateExists) {
+    return {
+      deduped: true,
+      skippedDeleted: false,
+      dispatchedChannels: [],
+      deferredChannels: [],
+      skipped: params.rule.channels.map((ch) => ({ channel: ch, reason: "Duplicate within dedupe period" }))
+    };
+  }
+
+  const resolution = resolveChannelsForDispatch({
+    rule: params.rule,
+    priority: params.rule.priority,
+    preferences: params.recipientPreferences,
+    settings: params.settings,
+    recipientEmail: params.recipientEmail,
+    recipientPhone: params.recipientPhone,
+    now
+  });
+
+  const actorUid = actor.uid || actor.id;
+  const monthStr = params.variables.month ? String(params.variables.month) : undefined;
+  const title = renderTemplateString(params.template.inAppTitle, params.variables);
+  const body = renderTemplateString(params.template.inAppBody, params.variables);
+  const emailSubject = sanitizePayrollChannelText(
+    params.rule.category,
+    "email",
+    renderTemplateString(params.template.emailSubject, params.variables),
+    monthStr
+  );
+  const emailBody = sanitizePayrollChannelText(
+    params.rule.category,
+    "email",
+    renderTemplateString(params.template.emailBody, params.variables),
+    monthStr
+  );
+  const smsBody = sanitizePayrollChannelText(
+    params.rule.category,
+    "sms",
+    renderTemplateString(params.template.smsBody, params.variables),
+    monthStr
+  );
+
+  let notificationId: string | undefined;
+
+  if (resolution.dispatchNow.includes("in_app")) {
+    notificationId = await createNotificationDoc(
+      actor,
+      title,
+      body,
+      params.rule.priority === "critical" || params.rule.priority === "high" ? "warning" : "info",
+      {
+        category: params.rule.category,
+        priority: params.rule.priority,
+        recipientId: params.recipientId,
+        recipientEmail: params.recipientEmail,
+        role: params.recipientRole,
+        link: params.link,
+        channels: resolution.dispatchNow,
+        status: "sent",
+        dedupeKey,
+        ruleId: params.rule.id
+      }
+    );
+  }
+
+  for (const ch of resolution.dispatchNow) {
+    const logId = makeDocId("nlog");
+    const isSms = ch === "sms";
+    const isEmail = ch === "email";
+    const provider =
+      ch === "in_app"
+        ? "in_app"
+        : isEmail
+        ? params.settings?.emailProvider && params.settings.emailProvider !== "disabled"
+          ? params.settings.emailProvider
+          : "dry_run"
+        : isSms
+        ? params.settings?.smsProvider && params.settings.smsProvider !== "disabled"
+          ? params.settings.smsProvider
+          : "dry_run"
+        : "whatsapp_dry_run";
+
+    await setDoc(
+      doc(db, "notificationLogs", logId),
+      cleanOptionalFields({
+        id: logId,
+        notificationId,
+        ruleId: params.rule.id,
+        templateId: params.template.id,
+        category: params.rule.category,
+        priority: params.rule.priority,
+        recipientId: params.recipientId,
+        recipientLabel: isSms && resolution.normalizedPhone ? resolution.normalizedPhone : sanitizeStr(params.recipientLabel, 160),
+        channel: ch,
+        status: "sent",
+        attempts: 1,
+        dedupeKey: sanitizeStr(`${dedupeKey}:${ch}`, 180),
+        provider,
+        subjectOrTitle: sanitizeStr(isEmail ? emailSubject : isSms ? smsBody : title, 180),
+        bodyPreview: sanitizeStr(isEmail ? emailBody : isSms ? smsBody : body, 600),
+        triggeredByUid: actorUid,
+        triggeredByRole: actor.role,
+        createdAt: serverTimestamp(),
+        sentAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      })
+    );
+  }
+
+  for (const ch of resolution.deferredQuietHours) {
+    const logId = makeDocId("nlog");
+    await setDoc(
+      doc(db, "notificationLogs", logId),
+      cleanOptionalFields({
+        id: logId,
+        notificationId,
+        ruleId: params.rule.id,
+        templateId: params.template.id,
+        category: params.rule.category,
+        priority: params.rule.priority,
+        recipientId: params.recipientId,
+        recipientLabel: resolution.normalizedPhone || sanitizeStr(params.recipientLabel, 160),
+        channel: ch,
+        status: "queued",
+        attempts: 0,
+        quietHoursDeferred: true,
+        dedupeKey: sanitizeStr(`${dedupeKey}:${ch}`, 180),
+        provider: params.settings?.smsProvider || "disabled",
+        subjectOrTitle: sanitizeStr(smsBody, 180),
+        bodyPreview: sanitizeStr(smsBody, 600),
+        triggeredByUid: actorUid,
+        triggeredByRole: actor.role,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      })
+    );
+  }
+
+  for (const skip of resolution.skipped) {
+    // Log validation failures (e.g. bad phone number) cleanly so Admin sees why SMS/Email didn't go out
+    if (skip.reason.toLowerCase().includes("invalid") || skip.reason.toLowerCase().includes("cap reached")) {
+      const logId = makeDocId("nlog");
+      await setDoc(
+        doc(db, "notificationLogs", logId),
+        cleanOptionalFields({
+          id: logId,
+          ruleId: params.rule.id,
+          templateId: params.template.id,
+          category: params.rule.category,
+          priority: params.rule.priority,
+          recipientId: params.recipientId,
+          recipientLabel: sanitizeStr(params.recipientLabel, 160),
+          channel: skip.channel,
+          status: "failed",
+          attempts: 1,
+          errorMessage: sanitizeStr(skip.reason, 500),
+          subjectOrTitle: sanitizeStr(title, 180),
+          bodyPreview: sanitizeStr(skip.channel === "sms" ? smsBody : body, 600),
+          triggeredByUid: actorUid,
+          triggeredByRole: actor.role,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        })
+      );
+    }
+  }
+
+  if (resolution.dispatchNow.includes("sms") && params.settings && actor.role === "SUPER_ADMIN") {
+    const smsStatus = getSmsAllowanceStatus(params.settings, now);
+    await setDoc(
+      doc(db, "settings", "default"),
+      {
+        dailySmsDate: smsStatus.todayKey,
+        dailySmsCount: smsStatus.dailyUsed + 1,
+        monthlySmsMonth: smsStatus.monthKey,
+        monthlySmsCount: smsStatus.monthlyUsed + 1,
+        updatedByUid: actorUid,
+        updatedAt: serverTimestamp()
+      },
+      { merge: true }
+    ).catch(() => {});
+  }
+
+  await appendAuditLogDoc(
+    actor,
+    "Notifications",
+    "Create",
+    `Notification engine dispatched [${params.rule.name}] to ${params.recipientLabel} (${resolution.dispatchNow.join(", ") || "deferred/skipped"}).`
+  );
+
+  return {
+    deduped: false,
+    skippedDeleted: false,
+    dispatchedChannels: resolution.dispatchNow,
+    deferredChannels: resolution.deferredQuietHours,
+    skipped: resolution.skipped
+  };
+}
+
 export async function createStudentDoc(
   user: User,
   payload: any,
   existingStudentsCount: number,
-  currentBatches: Batch[]
+  currentBatches: Batch[],
+  options?: {
+    courses?: Course[];
+    notificationContext?: StudentNotificationContext;
+  }
 ): Promise<void> {
   const id = makeDocId("student");
   const uid = user.uid || user.id;
@@ -1556,13 +2098,37 @@ export async function createStudentDoc(
   }
 
   await appendAuditLogDoc(user, "Student", "Create", `Enrolled student '${docBody.name}' successfully.`);
+
+  const createdStudent: Student = {
+    ...(docBody as Student),
+    id,
+    installments
+  };
+  await notifyStudentAdmissionWelcome(
+    user,
+    {
+      student: createdStudent,
+      courseName: options?.courses?.find((c) => c.id === docBody.courseId)?.name,
+      batchName: targetBatch?.name
+    },
+    {
+      ...options?.notificationContext,
+      batches: options?.notificationContext?.batches || currentBatches,
+      courses: options?.notificationContext?.courses || options?.courses
+    }
+  );
 }
 
 export async function updateStudentDoc(
   user: User,
   id: string,
   payload: any,
-  context?: { existingStudent?: Student; currentBatches?: Batch[]; courses?: Course[] }
+  context?: {
+    existingStudent?: Student;
+    currentBatches?: Batch[];
+    courses?: Course[];
+    notificationContext?: StaffNotificationContext;
+  }
 ): Promise<void> {
   const uid = user.uid || user.id;
   const allowedFields = [
@@ -1714,6 +2280,21 @@ export async function updateStudentDoc(
       : `Updated student profile (${label}).`;
 
   await appendAuditLogDoc(user, "Student", "Update", auditDesc);
+
+  if (beforeData?.createdByUid && beforeData.createdByUid !== uid) {
+    await notifyContributorOnRecordActivity(
+      user,
+      {
+        entityType: "Student",
+        entityLabel: beforeData.name || String(updates.name || label),
+        recordId: id,
+        createdByUid: beforeData.createdByUid,
+        contextLabel: diffParts.length > 0 ? diffParts.slice(0, 2).join(", ") : "Record verified/updated",
+        linkTab: "students"
+      },
+      context?.notificationContext
+    );
+  }
 }
 
 export interface SoftDeleteRequestOptions {
@@ -2099,7 +2680,26 @@ export async function createBatchDoc(user: User, payload: any): Promise<void> {
   await appendAuditLogDoc(user, "Batch", "Create", `Created cohort batch '${payload.name}'.`);
 }
 
-export async function updateBatchDoc(user: User, id: string, payload: any): Promise<void> {
+export async function updateBatchDoc(
+  user: User,
+  id: string,
+  payload: any,
+  notificationContext?: StaffNotificationContext
+): Promise<void> {
+  const uid = user.uid || user.id;
+  let beforeBatch: Batch | null =
+    notificationContext?.batches?.find((b) => b.id === id) || null;
+  if (!beforeBatch) {
+    try {
+      const snap = await getDoc(doc(db, "batches", id));
+      if (snap.exists()) {
+        beforeBatch = { ...(snap.data() as Batch), id: snap.id };
+      }
+    } catch {
+      // non-fatal
+    }
+  }
+
   const allowed = ["name", "trainer", "startDate", "timings", "status", "maxSeats", "filledSeats"] as const;
   const updates: Record<string, any> = { updatedAt: serverTimestamp() };
   for (const k of allowed) {
@@ -2111,6 +2711,47 @@ export async function updateBatchDoc(user: User, id: string, payload: any): Prom
     handleFirestoreError(err, OperationType.UPDATE, `batches/${id}`);
   }
   await appendAuditLogDoc(user, "Batch", "Update", `Updated batch details (${id}).`);
+
+  const mergedBatch: Batch | null = beforeBatch
+    ? {
+        ...beforeBatch,
+        ...(updates.name !== undefined ? { name: updates.name } : {}),
+        ...(updates.trainer !== undefined ? { trainer: updates.trainer } : {}),
+        ...(updates.startDate !== undefined ? { startDate: updates.startDate } : {}),
+        ...(updates.timings !== undefined ? { timings: updates.timings } : {}),
+        ...(updates.status !== undefined ? { status: updates.status } : {})
+      }
+    : null;
+
+  const changeLabels: string[] = [];
+  if (payload.timings !== undefined) changeLabels.push(`timings: ${payload.timings}`);
+  if (payload.status !== undefined) changeLabels.push(`status: ${payload.status}`);
+  if (payload.trainer !== undefined) changeLabels.push(`trainer: ${payload.trainer}`);
+  if (payload.startDate !== undefined) changeLabels.push(`start: ${payload.startDate}`);
+  const changeSummary = changeLabels.join(", ") || "Schedule updated";
+
+  if (mergedBatch && !isRecordDeleted(mergedBatch)) {
+    await notifyCourseOrBatchUpdated(
+      user,
+      { batch: mergedBatch, changeSummary },
+      notificationContext
+    );
+  }
+
+  if (beforeBatch?.createdByUid && beforeBatch.createdByUid !== uid) {
+    await notifyContributorOnRecordActivity(
+      user,
+      {
+        entityType: "Batch",
+        entityLabel: mergedBatch?.name || beforeBatch.name || id,
+        recordId: id,
+        createdByUid: beforeBatch.createdByUid,
+        contextLabel: changeSummary,
+        linkTab: "batches"
+      },
+      notificationContext
+    );
+  }
 }
 
 export async function collectFeePaymentDoc(
@@ -2118,7 +2759,8 @@ export async function collectFeePaymentDoc(
   payload: any,
   students: Student[],
   courses: Course[],
-  paymentsCount: number
+  paymentsCount: number,
+  notificationContext?: StudentNotificationContext
 ): Promise<void> {
   const uid = user.uid || user.id;
   const { studentId, installmentId, amountPaid, paymentMethod, transactionId, notes } = payload;
@@ -2199,11 +2841,20 @@ export async function collectFeePaymentDoc(
     "Payment",
     `Fees Received ${formatINRFromPaise(amountPaidPaise)} for ${student.name}. Receipt: ${receiptNumber}`
   );
-  await createNotificationDoc(
+  await notifyFeePaymentReceipt(
     user,
-    "Fees Collected Successfully",
-    `Receipt ${receiptNumber} generated for ${student.name} (${formatINRFromPaise(amountPaidPaise)} via ${normalizedMethod}).`,
-    "success"
+    {
+      student,
+      paymentId,
+      receiptNumber,
+      courseName,
+      amountPaidPaise,
+      paymentMethod: normalizedMethod
+    },
+    {
+      ...notificationContext,
+      courses: notificationContext?.courses || courses
+    }
   );
 }
 
@@ -2246,7 +2897,23 @@ export async function createExpenseDoc(user: User, payload: any): Promise<void> 
   );
 }
 
-export async function updateExpenseDoc(user: User, id: string, payload: any): Promise<void> {
+export async function updateExpenseDoc(
+  user: User,
+  id: string,
+  payload: any,
+  notificationContext?: StaffNotificationContext
+): Promise<void> {
+  const uid = user.uid || user.id;
+  let beforeExpense: Expense | null = null;
+  try {
+    const snap = await getDoc(doc(db, "expenses", id));
+    if (snap.exists()) {
+      beforeExpense = { ...(snap.data() as Expense), id: snap.id };
+    }
+  } catch {
+    // non-fatal
+  }
+
   const allowed = [
     "status",
     "referenceNumber",
@@ -2272,6 +2939,21 @@ export async function updateExpenseDoc(user: User, id: string, payload: any): Pr
   }
 
   await appendAuditLogDoc(user, "Expense", "Update", `Updated ledger details for expense ID ${id}.`);
+
+  if (beforeExpense?.createdByUid && beforeExpense.createdByUid !== uid) {
+    await notifyContributorOnRecordActivity(
+      user,
+      {
+        entityType: "Expense",
+        entityLabel: beforeExpense.vendor || beforeExpense.paidTo || beforeExpense.category || id,
+        recordId: id,
+        createdByUid: beforeExpense.createdByUid,
+        contextLabel: payload.status ? `Status: ${payload.status}` : "Ledger updated",
+        linkTab: "expenses"
+      },
+      notificationContext
+    );
+  }
 }
 
 export async function deleteExpenseDoc(_user: User, _id: string, _expense?: Expense): Promise<void> {
@@ -2315,6 +2997,65 @@ export async function updateSettingsDoc(user: User, payload: any, currentSetting
     attendanceAmberThreshold: amberThreshold,
     attendanceEditWindowDays: editWindowDays,
     recycleBinRetentionDays: retentionDays,
+    notificationsEnabled:
+      payload.notificationsEnabled !== undefined
+        ? Boolean(payload.notificationsEnabled)
+        : Boolean(currentSettings?.notificationsEnabled ?? true),
+    notificationSendHourIst: Math.min(
+      23,
+      Math.max(
+        0,
+        Math.round(
+          Number(
+            payload.notificationSendHourIst ??
+              currentSettings?.notificationSendHourIst ??
+              DEFAULT_NOTIFICATION_SEND_HOUR_IST
+          )
+        )
+      )
+    ),
+    quietHoursStart: sanitizeStr(
+      payload.quietHoursStart || currentSettings?.quietHoursStart || DEFAULT_QUIET_HOURS_START,
+      10
+    ),
+    quietHoursEnd: sanitizeStr(
+      payload.quietHoursEnd || currentSettings?.quietHoursEnd || DEFAULT_QUIET_HOURS_END,
+      10
+    ),
+    dailySmsCap: Math.max(
+      0,
+      Math.round(Number(payload.dailySmsCap ?? currentSettings?.dailySmsCap ?? DEFAULT_DAILY_SMS_CAP))
+    ),
+    monthlySmsCount: Number(payload.monthlySmsCount ?? currentSettings?.monthlySmsCount ?? 0),
+    monthlySmsMonth: sanitizeStr(
+      payload.monthlySmsMonth || currentSettings?.monthlySmsMonth || new Date().toISOString().slice(0, 7),
+      10
+    ),
+    dailySmsCount: Number(payload.dailySmsCount ?? currentSettings?.dailySmsCount ?? 0),
+    dailySmsDate: sanitizeStr(
+      payload.dailySmsDate || currentSettings?.dailySmsDate || new Date().toISOString().slice(0, 10),
+      16
+    ),
+    emailAlertsEnabled:
+      payload.emailAlertsEnabled !== undefined
+        ? Boolean(payload.emailAlertsEnabled)
+        : Boolean(currentSettings?.emailAlertsEnabled ?? true),
+    emailProvider: payload.emailProvider || currentSettings?.emailProvider || "disabled",
+    emailFromAddress: sanitizeStr(
+      payload.emailFromAddress || currentSettings?.emailFromAddress || currentSettings?.email || "noreply@bugspotter.in",
+      160
+    ),
+    smsAlertsEnabled:
+      payload.smsAlertsEnabled !== undefined
+        ? Boolean(payload.smsAlertsEnabled)
+        : Boolean(currentSettings?.smsAlertsEnabled ?? true),
+    smsProvider: payload.smsProvider || currentSettings?.smsProvider || "disabled",
+    smsSenderId: sanitizeStr(payload.smsSenderId ?? currentSettings?.smsSenderId ?? "BUGSPT", 24),
+    smsDltEntityId: sanitizeStr(payload.smsDltEntityId ?? currentSettings?.smsDltEntityId ?? "", 64),
+    whatsappAlertsEnabled:
+      payload.whatsappAlertsEnabled !== undefined
+        ? Boolean(payload.whatsappAlertsEnabled)
+        : Boolean(currentSettings?.whatsappAlertsEnabled ?? false),
     updatedByUid: uid,
     updatedAt: serverTimestamp()
   };
@@ -2375,7 +3116,8 @@ export async function resetWorkspaceDatabase(user: User): Promise<void> {
 export async function updateUserRoleOrStatus(
   actor: User,
   targetUser: User,
-  payload: { role?: UserRole; status?: AccountStatus; name?: string; mobile?: string }
+  payload: { role?: UserRole; status?: AccountStatus; name?: string; mobile?: string },
+  notificationContext?: StaffNotificationContext
 ): Promise<{ success?: boolean; error?: string }> {
   if (actor.role !== "SUPER_ADMIN") {
     return { error: "Access denied: Only SUPER_ADMIN can modify user roles or status." };
@@ -2433,6 +3175,8 @@ export async function updateUserRoleOrStatus(
     }
   }
 
+  const isTeacherTarget = targetUser.role === "TEACHER" || payload.role === "TEACHER";
+
   if (payload.role && payload.role !== targetUser.role) {
     await appendAuditLogDoc(
       actor,
@@ -2441,6 +3185,22 @@ export async function updateUserRoleOrStatus(
       `Changed role for ${targetUser.name} (${targetUser.email}) from ${targetUser.role} to ${payload.role}.`,
       targetUid
     );
+    if (isTeacherTarget) {
+      await notifyTeacherAccountDecision(
+        actor,
+        {
+          teacherUid: targetUid,
+          name: targetUser.name || targetUser.email,
+          email: targetUser.email,
+          phone: targetUser.mobile,
+          decision: "role_changed",
+          detailText: payload.role,
+          recipientRole: payload.role,
+          targetIsDeleted: targetUser.isDeleted
+        },
+        notificationContext
+      );
+    }
   }
 
   if (payload.status && payload.status !== targetUser.status) {
@@ -2451,6 +3211,22 @@ export async function updateUserRoleOrStatus(
       `Changed account status for ${targetUser.name} (${targetUser.email}) to ${payload.status}.`,
       targetUid
     );
+    if (isTeacherTarget) {
+      await notifyTeacherAccountDecision(
+        actor,
+        {
+          teacherUid: targetUid,
+          name: targetUser.name || targetUser.email,
+          email: targetUser.email,
+          phone: targetUser.mobile,
+          decision: payload.status === "active" ? "activated" : "deactivated",
+          detailText: payload.status,
+          recipientRole: payload.role || targetUser.role,
+          targetIsDeleted: targetUser.isDeleted
+        },
+        notificationContext
+      );
+    }
   }
 
   return { success: true };
@@ -2459,62 +3235,11 @@ export async function updateUserRoleOrStatus(
 export async function triggerInstallmentRemindersDocs(
   user: User,
   students: Student[],
-  existingNotifications: Notification[]
+  _existingNotifications: Notification[],
+  notificationContext?: StudentNotificationContext
 ): Promise<number> {
-  const uid = user.uid || user.id;
-  const now = new Date();
-  let remindersCount = 0;
-
-  for (const student of students) {
-    if (isRecordDeleted(student)) continue;
-    if (user.role === "CONTRIBUTOR" && student.createdByUid !== uid) continue;
-    let changed = false;
-    const updatedInstallments = (student.installments || []).map((inst) => {
-      if (inst.status === "Pending" && new Date(inst.dueDate) < now) {
-        changed = true;
-        return { ...inst, status: "Overdue" as const };
-      }
-      return inst;
-    });
-
-    if (changed) {
-      try {
-        await updateDoc(doc(db, "students", student.id), {
-          installments: updatedInstallments,
-          updatedAt: serverTimestamp()
-        });
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `students/${student.id}`);
-      }
-
-      for (const inst of updatedInstallments) {
-        if (inst.status === "Overdue") {
-          const alreadyExists = existingNotifications.some(
-            (n) => n.message.includes(student.name) && n.message.includes(inst.dueDate)
-          );
-          if (!alreadyExists) {
-            remindersCount++;
-            await createNotificationDoc(
-              user,
-              `Overdue Reminder: ${student.name}`,
-              `Reminder queued for ${student.name} for payment of ${formatINRFromPaise(inst.amount)} due on ${inst.dueDate}.`,
-              "warning"
-            );
-          }
-        }
-      }
-    }
-  }
-
-  if (remindersCount > 0) {
-    await appendAuditLogDoc(
-      user,
-      "Fees",
-      "Update",
-      `Dispatched ${remindersCount} automated pending installment reminders on-screen.`
-    );
-  }
-  return remindersCount;
+  const res = await scanAndDispatchStudentInstallmentReminders(user, students, notificationContext);
+  return res.remindersCount;
 }
 
 export async function recordExportHistoryDoc(
@@ -2613,7 +3338,8 @@ export async function upsertStudentAttendanceSummaryDoc(
     attendedClasses: number;
     leaves?: number;
     remarks?: string;
-  }
+  },
+  notificationContext?: StudentNotificationContext
 ): Promise<StudentAttendanceSummary> {
   assertAdminOrSuper(user, "manage student attendance");
   const uid = user.uid || user.id;
@@ -2682,7 +3408,7 @@ export async function upsertStudentAttendanceSummaryDoc(
     `${existed ? "Updated" : "Recorded"} monthly attendance (${month}) for ${payload.studentName || payload.studentId}: ${metrics.attendedClasses}/${metrics.totalClasses} (${metrics.attendancePercentage}%).`
   );
 
-  return {
+  const savedSummary: StudentAttendanceSummary = {
     id: recordId,
     studentId: payload.studentId,
     batchId: payload.batchId,
@@ -2694,6 +3420,10 @@ export async function upsertStudentAttendanceSummaryDoc(
     updatedByUid: uid,
     updatedAt: new Date().toISOString()
   };
+
+  await notifyLowAttendanceForSummaries(user, [savedSummary], notificationContext);
+
+  return savedSummary;
 }
 
 export async function bulkUpsertStudentAttendanceDocs(
@@ -2709,7 +3439,8 @@ export async function bulkUpsertStudentAttendanceDocs(
     attendedClasses: number;
     leaves?: number;
     remarks?: string;
-  }>
+  }>,
+  notificationContext?: StudentNotificationContext
 ): Promise<number> {
   assertAdminOrSuper(user, "bulk update student attendance");
   const cleanMonth = sanitizeStr(month, 7);
@@ -2791,6 +3522,21 @@ export async function bulkUpsertStudentAttendanceDocs(
     "Update",
     `Bulk saved monthly attendance (${cleanMonth}) for ${prepared.length} student(s) in ${batchName || "selected cohort"}.`
   );
+
+  const savedSummaries: StudentAttendanceSummary[] = prepared.map((item) => ({
+    id: item.recordId,
+    studentId: item.entry.studentId,
+    batchId: item.entry.batchId,
+    courseId: item.entry.courseId,
+    month: cleanMonth,
+    ...item.metrics,
+    remarks: item.remarks,
+    updatedBy,
+    updatedByUid: uid,
+    updatedAt: new Date().toISOString()
+  }));
+
+  await notifyLowAttendanceForSummaries(user, savedSummaries, notificationContext);
 
   return prepared.length;
 }
@@ -2908,7 +3654,8 @@ export async function createTrainerBatchAssignmentDoc(
     startDate: string;
     endDate?: string;
     status: "Active" | "Completed";
-  }
+  },
+  notificationContext?: StaffNotificationContext
 ): Promise<TrainerBatchAssignment> {
   assertAdminOrSuper(user, "assign trainers to batches");
   const id = makeDocId("tba");
@@ -2944,6 +3691,18 @@ export async function createTrainerBatchAssignmentDoc(
     `Assigned trainer ${payload.facultyName || payload.facultyId} to batch ${payload.batchName || payload.batchId} (${docBody.subjectRole}).`
   );
 
+  await notifyFacultyBatchAssignmentEvent(
+    user,
+    {
+      facultyId: docBody.facultyId,
+      batchId: docBody.batchId,
+      batchName: payload.batchName,
+      courseId: docBody.courseId,
+      action: "assigned"
+    },
+    notificationContext
+  );
+
   return {
     id,
     facultyId: docBody.facultyId,
@@ -2961,9 +3720,18 @@ export async function createTrainerBatchAssignmentDoc(
 export async function updateTrainerBatchAssignmentDoc(
   user: User,
   id: string,
-  payload: Partial<TrainerBatchAssignment>
+  payload: Partial<TrainerBatchAssignment>,
+  notificationContext?: StaffNotificationContext
 ): Promise<void> {
   assertAdminOrSuper(user, "update trainer batch assignments");
+  let existingAsg: TrainerBatchAssignment | null = null;
+  try {
+    const snap = await getDoc(doc(db, "trainerBatchAssignments", id));
+    if (snap.exists()) existingAsg = { ...(snap.data() as TrainerBatchAssignment), id: snap.id };
+  } catch {
+    // non-fatal
+  }
+
   const updates: Record<string, any> = { updatedAt: serverTimestamp() };
   if (payload.facultyId !== undefined) updates.facultyId = payload.facultyId;
   if (payload.batchId !== undefined) updates.batchId = payload.batchId;
@@ -2983,15 +3751,39 @@ export async function updateTrainerBatchAssignmentDoc(
   }
 
   await appendAuditLogDoc(user, "Faculty", "Update", `Updated trainer batch assignment (${id}).`);
+
+  const facId = updates.facultyId || existingAsg?.facultyId;
+  const bId = updates.batchId || existingAsg?.batchId;
+  if (facId && bId) {
+    await notifyFacultyBatchAssignmentEvent(
+      user,
+      {
+        facultyId: facId,
+        batchId: bId,
+        courseId: updates.courseId || existingAsg?.courseId,
+        action: updates.status === "Completed" ? "unassigned" : "updated"
+      },
+      notificationContext
+    );
+  }
 }
 
 export async function deleteTrainerBatchAssignmentDoc(
   user: User,
   id: string,
   summaryLabel?: string,
-  options?: SoftDeleteRequestOptions
+  options?: SoftDeleteRequestOptions,
+  notificationContext?: StaffNotificationContext
 ): Promise<void> {
   assertAdminOrSuper(user, "delete trainer batch assignments");
+  let existingAsg: TrainerBatchAssignment | null = null;
+  try {
+    const snap = await getDoc(doc(db, "trainerBatchAssignments", id));
+    if (snap.exists()) existingAsg = { ...(snap.data() as TrainerBatchAssignment), id: snap.id };
+  } catch {
+    // non-fatal
+  }
+
   const reason = options?.reason ? sanitizeStr(options.reason, 500) : "";
   try {
     await updateDoc(
@@ -3013,6 +3805,19 @@ export async function deleteTrainerBatchAssignmentDoc(
       ? `Moved trainer batch assignment to Recycle Bin: ${summaryLabel}.${reason ? ` Reason: ${reason}` : ""}`
       : `Moved trainer batch assignment (${id}) to Recycle Bin.`
   );
+
+  if (existingAsg?.facultyId && existingAsg?.batchId) {
+    await notifyFacultyBatchAssignmentEvent(
+      user,
+      {
+        facultyId: existingAsg.facultyId,
+        batchId: existingAsg.batchId,
+        courseId: existingAsg.courseId,
+        action: "unassigned"
+      },
+      notificationContext
+    );
+  }
 }
 
 export function computePayrollNetPayablePaise(params: {
@@ -3037,7 +3842,8 @@ export async function generateTrainerPayrollForMonthDocs(
   user: User,
   month: string,
   facultyProfiles: FacultyProfile[],
-  assignments: TrainerBatchAssignment[]
+  assignments: TrainerBatchAssignment[],
+  notificationContext?: StaffNotificationContext
 ): Promise<{ createdCount: number; skippedCount: number }> {
   assertAdminOrSuper(user, "generate monthly trainer payroll");
   const cleanMonth = sanitizeStr(month, 7);
@@ -3058,7 +3864,7 @@ export async function generateTrainerPayrollForMonthDocs(
     handleFirestoreError(err, OperationType.LIST, "trainerPayroll");
   }
 
-  const activeFaculty = facultyProfiles.filter((f) => f.status === "Active");
+  const activeFaculty = facultyProfiles.filter((f) => f.status === "Active" && !isRecordDeleted(f));
   const toCreate: TrainerPayroll[] = [];
   let skippedCount = 0;
 
@@ -3142,6 +3948,8 @@ export async function generateTrainerPayrollForMonthDocs(
       "Create",
       `Generated ${cleanMonth} payroll records for ${toCreate.length} active trainer(s).`
     );
+
+    await notifyPayrollGeneratedBatch(user, toCreate, facultyProfiles, notificationContext);
   }
 
   return { createdCount: toCreate.length, skippedCount };
@@ -3158,7 +3966,8 @@ export async function updateTrainerPayrollDoc(
     deductions?: number;
     advanceAdjusted?: number;
     remarks?: string;
-  }
+  },
+  notificationContext?: StaffNotificationContext
 ): Promise<TrainerPayroll> {
   assertAdminOrSuper(user, "edit trainer payroll");
   const uid = user.uid || user.id;
@@ -3215,7 +4024,7 @@ export async function updateTrainerPayrollDoc(
     `Updated ${payroll.month} payroll for ${payroll.facultyName || payroll.facultyId}: Net Payable ${formatINRFromPaise(netPayable)}.`
   );
 
-  return {
+  const updatedPayroll: TrainerPayroll = {
     ...payroll,
     baseAmount,
     lecturesTaken,
@@ -3229,6 +4038,18 @@ export async function updateTrainerPayrollDoc(
     updatedByUid: uid,
     updatedAt: new Date().toISOString()
   };
+
+  const hasFinancialChange =
+    netPayable !== safePaise(payroll.netPayable) ||
+    bonus !== safePaise(payroll.bonus) ||
+    deductions !== safePaise(payroll.deductions) ||
+    advanceAdjusted !== safePaise(payroll.advanceAdjusted) ||
+    lecturesTaken !== Number(payroll.lecturesTaken || 0);
+  if (hasFinancialChange && payroll.status !== "Paid") {
+    await notifyPayrollUpdated(user, updatedPayroll, notificationContext);
+  }
+
+  return updatedPayroll;
 }
 
 export async function markTrainerPayrollPaidDoc(
@@ -3240,7 +4061,8 @@ export async function markTrainerPayrollPaidDoc(
     paymentMode: "UPI" | "Cash" | "Bank Transfer" | "Card" | "Cheque";
     transactionRef?: string;
     remarks?: string;
-  }
+  },
+  notificationContext?: StaffNotificationContext
 ): Promise<{ linkedExpenseId: string; expenseCreated: boolean }> {
   assertAdminOrSuper(user, "mark trainer payroll paid");
   const uid = user.uid || user.id;
@@ -3284,6 +4106,14 @@ export async function markTrainerPayrollPaidDoc(
       "Payroll",
       "Update",
       `Updated payment metadata for ${payroll.month} payroll (${resolvedFacultyName}); linked expense ${existingExpenseId} preserved.`
+    );
+
+    await notifyPayrollPaid(
+      user,
+      { ...payroll, status: "Paid", paymentDate, paymentMode, transactionRef, remarks },
+      resolvedFacultyName,
+      transactionRef || paymentMode,
+      notificationContext
     );
 
     return { linkedExpenseId: String(existingExpenseId), expenseCreated: false };
@@ -3340,6 +4170,23 @@ export async function markTrainerPayrollPaidDoc(
     "Payroll",
     "Payment",
     `Marked ${payroll.month} payroll Paid for ${resolvedFacultyName} (${formatINRFromPaise(netPayable)}) and created Trainer Salaries expense (${expenseId}).`
+  );
+
+  await notifyPayrollPaid(
+    user,
+    {
+      ...payroll,
+      netPayable,
+      status: "Paid",
+      paymentDate,
+      paymentMode,
+      transactionRef,
+      remarks,
+      linkedExpenseId: expenseId
+    },
+    resolvedFacultyName,
+    transactionRef || paymentMode,
+    notificationContext
   );
 
   return { linkedExpenseId: expenseId, expenseCreated: true };

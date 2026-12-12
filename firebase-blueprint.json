@@ -211,15 +211,29 @@
     },
     "Notification": {
       "title": "Notification",
-      "description": "Operational alert or overdue reminder notification.",
+      "description": "Operational alert, payroll notice, or reminder notification scoped by recipient.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128 },
         "title": { "type": "string", "minLength": 1, "maxLength": 180 },
         "message": { "type": "string", "minLength": 1, "maxLength": 600 },
         "type": { "type": "string", "enum": ["warning", "info", "success"] },
+        "category": { "type": "string", "enum": ["Payroll", "Batches & Courses", "Fees", "Approvals", "Attendance", "Students", "System"] },
+        "priority": { "type": "string", "enum": ["low", "normal", "high", "critical"] },
+        "recipientId": { "type": "string", "maxLength": 128 },
+        "recipientEmail": { "type": "string", "maxLength": 160 },
+        "role": { "type": "string", "maxLength": 40 },
+        "link": { "type": "object" },
+        "channels": { "type": "array" },
+        "status": { "type": "string", "enum": ["queued", "sent", "failed", "read"] },
         "timestamp": { "type": "string", "maxLength": 64 },
         "read": { "type": "boolean" },
+        "readAt": { "type": "string", "maxLength": 64 },
+        "dedupeKey": { "type": "string", "maxLength": 180 },
+        "ruleId": { "type": "string", "maxLength": 128 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "actorRole": { "type": "string", "maxLength": 60 },
         "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" },
@@ -251,7 +265,7 @@
           "enum": ["login", "logout", "register", "role change", "status change", "Create", "Update", "Delete", "Payment", "Restore", "Purge", "Export"]
         },
         "timestamp": { "type": "string", "format": "date-time" },
-        "category": { "type": "string", "enum": ["Auth", "Student", "Attendance", "Course", "Batch", "Faculty", "Teacher", "Syllabus", "Marks", "Payroll", "Fees", "Expense", "Settings", "Export", "RecycleBin"] },
+        "category": { "type": "string", "enum": ["Auth", "Student", "Attendance", "Course", "Batch", "Faculty", "Teacher", "Syllabus", "Marks", "Payroll", "Fees", "Expense", "Settings", "Export", "RecycleBin", "Notifications"] },
         "description": { "type": "string", "minLength": 1, "maxLength": 600 },
         "userEmail": { "type": "string", "maxLength": 160 },
         "userRole": { "type": "string", "maxLength": 60 },
@@ -261,7 +275,7 @@
     },
     "InstituteSettings": {
       "title": "InstituteSettings",
-      "description": "Global institute corporate, billing, GST, attendance thresholds, and UI preference settings.",
+      "description": "Global institute corporate, billing, GST, attendance thresholds, notification engine, and UI preference settings.",
       "type": "object",
       "properties": {
         "instituteName": { "type": "string", "minLength": 1, "maxLength": 200 },
@@ -278,6 +292,23 @@
         "attendanceAmberThreshold": { "type": "number" },
         "attendanceEditWindowDays": { "type": "number" },
         "recycleBinRetentionDays": { "type": "number" },
+        "notificationsEnabled": { "type": "boolean" },
+        "notificationSendHourIst": { "type": "number" },
+        "quietHoursStart": { "type": "string", "maxLength": 10 },
+        "quietHoursEnd": { "type": "string", "maxLength": 10 },
+        "dailySmsCap": { "type": "number" },
+        "monthlySmsCount": { "type": "number" },
+        "monthlySmsMonth": { "type": "string", "maxLength": 10 },
+        "dailySmsCount": { "type": "number" },
+        "dailySmsDate": { "type": "string", "maxLength": 16 },
+        "emailAlertsEnabled": { "type": "boolean" },
+        "emailProvider": { "type": "string", "enum": ["disabled", "resend", "sendgrid", "smtp"] },
+        "emailFromAddress": { "type": "string", "maxLength": 160 },
+        "smsAlertsEnabled": { "type": "boolean" },
+        "smsProvider": { "type": "string", "enum": ["disabled", "msg91", "twilio"] },
+        "smsSenderId": { "type": "string", "maxLength": 24 },
+        "smsDltEntityId": { "type": "string", "maxLength": 64 },
+        "whatsappAlertsEnabled": { "type": "boolean" },
         "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -770,6 +801,99 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "entityType", "entityId", "entityName", "documentKind", "documentLabel", "isDeleted", "deletedAt", "deletedBy", "expiresAt", "originalCollection", "deleteBatchId", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "NotificationRule": {
+      "title": "NotificationRule",
+      "description": "Configurable notification trigger matrix rule editable by Super Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "eventKey": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 400 },
+        "category": { "type": "string", "enum": ["Payroll", "Batches & Courses", "Fees", "Approvals", "Attendance", "Students", "System"] },
+        "recipientRoles": { "type": "array" },
+        "triggerType": { "type": "string", "enum": ["event", "scheduled"] },
+        "scheduleCron": { "type": "string", "maxLength": 64 },
+        "priority": { "type": "string", "enum": ["low", "normal", "high", "critical"] },
+        "enabled": { "type": "boolean" },
+        "channels": { "type": "array" },
+        "templateId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dedupePeriod": { "type": "string", "enum": ["once", "daily", "monthly", "yearly", "per_event"] },
+        "respectQuietHours": { "type": "boolean" },
+        "isCritical": { "type": "boolean" },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "eventKey", "name", "category", "recipientRoles", "triggerType", "priority", "enabled", "channels", "templateId", "dedupePeriod", "respectQuietHours"]
+    },
+    "NotificationTemplate": {
+      "title": "NotificationTemplate",
+      "description": "Multi-channel notification template with placeholder variables and DLT ID.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "key": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "enum": ["Payroll", "Batches & Courses", "Fees", "Approvals", "Attendance", "Students", "System"] },
+        "priority": { "type": "string", "enum": ["low", "normal", "high", "critical"] },
+        "inAppTitle": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "inAppBody": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "emailSubject": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "emailBody": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "smsBody": { "type": "string", "minLength": 1, "maxLength": 320 },
+        "dltTemplateId": { "type": "string", "maxLength": 80 },
+        "variables": { "type": "array" },
+        "active": { "type": "boolean" },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "key", "name", "category", "priority", "inAppTitle", "inAppBody", "emailSubject", "emailBody", "smsBody", "variables", "active"]
+    },
+    "NotificationPreference": {
+      "title": "NotificationPreference",
+      "description": "Per-user channel opt-in/opt-out preferences with critical categories locked ON.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "inAppEnabled": { "type": "boolean" },
+        "emailEnabled": { "type": "boolean" },
+        "smsEnabled": { "type": "boolean" },
+        "categories": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "inAppEnabled", "emailEnabled", "smsEnabled", "categories", "updatedAt"]
+    },
+    "NotificationLog": {
+      "title": "NotificationLog",
+      "description": "Delivery tracking log for every queued, sent, failed, or read notification dispatch.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "notificationId": { "type": "string", "maxLength": 128 },
+        "ruleId": { "type": "string", "maxLength": 128 },
+        "templateId": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "enum": ["Payroll", "Batches & Courses", "Fees", "Approvals", "Attendance", "Students", "System"] },
+        "priority": { "type": "string", "enum": ["low", "normal", "high", "critical"] },
+        "recipientId": { "type": "string", "maxLength": 128 },
+        "recipientLabel": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "channel": { "type": "string", "enum": ["in_app", "email", "sms", "whatsapp"] },
+        "status": { "type": "string", "enum": ["queued", "sent", "failed", "read"] },
+        "attempts": { "type": "number" },
+        "dedupeKey": { "type": "string", "maxLength": 180 },
+        "provider": { "type": "string", "maxLength": 64 },
+        "providerMessageId": { "type": "string", "maxLength": 160 },
+        "errorMessage": { "type": "string", "maxLength": 500 },
+        "quietHoursDeferred": { "type": "boolean" },
+        "subjectOrTitle": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "bodyPreview": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "triggeredByUid": { "type": "string", "maxLength": 128 },
+        "triggeredByRole": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "sentAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "category", "priority", "recipientLabel", "channel", "status", "attempts", "subjectOrTitle", "bodyPreview", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -855,7 +979,23 @@
     },
     "/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/Notification" },
-      "description": "System alerts and installment overdue reminders."
+      "description": "System alerts, payroll notices, and installment overdue reminders."
+    },
+    "/notificationRules/{ruleId}": {
+      "schema": { "$ref": "#/entities/NotificationRule" },
+      "description": "Trigger matrix rules editable by Super Admin."
+    },
+    "/notificationTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/NotificationTemplate" },
+      "description": "Multi-channel notification templates and DLT template IDs."
+    },
+    "/notificationPreferences/{prefUid}": {
+      "schema": { "$ref": "#/entities/NotificationPreference" },
+      "description": "Per-user channel opt-in/opt-out preferences."
+    },
+    "/notificationLogs/{logId}": {
+      "schema": { "$ref": "#/entities/NotificationLog" },
+      "description": "Delivery log records for every notification dispatch attempt."
     },
     "/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },

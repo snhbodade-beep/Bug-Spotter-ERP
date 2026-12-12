@@ -22,12 +22,19 @@ import {
 import {
   Batch,
   BatchAssignment,
+  Course,
   TeacherInvite,
   TeacherProfile,
   User,
   UserRole
 } from "../types";
 import { appendAuditLogDoc } from "./erpFirestore";
+import {
+  type StaffNotificationContext,
+  notifyAdminsNewTeacherApplication,
+  notifyTeacherAccountDecision,
+  notifyTeacherBatchAssignmentChange
+} from "./staffNotifications";
 import { buildSoftDeleteFields, fetchActiveDocs } from "../utils/softDelete";
 
 function cleanOptionalFields<T extends Record<string, any>>(obj: T): T {
@@ -222,6 +229,8 @@ export async function submitTeacherApplication(
       }. Status: Pending admin approval.`
     );
 
+    await notifyAdminsNewTeacherApplication(pendingUserForLog, cleanQualification);
+
     return { uid, warnings };
   } finally {
     trainerSignupInProgress = false;
@@ -317,6 +326,7 @@ export async function approveTeacherApplicationAction(
     salaryType?: "Fixed Monthly" | "Per Lecture" | "Per Batch";
     baseSalary?: number;
     ratePerLecture?: number;
+    notificationContext?: StaffNotificationContext;
   }
 ): Promise<void> {
   if (actor.role !== "SUPER_ADMIN" && actor.role !== "ADMIN") {
@@ -457,12 +467,29 @@ export async function approveTeacherApplicationAction(
     `Approved trainer ${teacher.name} (${teacher.email}) with ${cleanBatchIds.length} assigned batch(es).`,
     teacher.uid
   );
+
+  await notifyTeacherAccountDecision(
+    actor,
+    {
+      teacherUid: teacher.uid,
+      name: teacher.name,
+      email: teacher.email,
+      phone: teacher.phone,
+      decision: "approved",
+      detailText: `${cleanBatchIds.length} batch(es) assigned`,
+      recipientRole: "TEACHER",
+      targetIsDeleted: teacher.isDeleted,
+      eventUniqueId: `${teacher.uid}_approved_${new Date().toISOString().slice(0, 10)}`
+    },
+    options.notificationContext
+  );
 }
 
 export async function rejectTeacherApplicationAction(
   actor: User,
   teacher: TeacherProfile,
-  rejectionReason: string
+  rejectionReason: string,
+  notificationContext?: StaffNotificationContext
 ): Promise<void> {
   if (actor.role !== "SUPER_ADMIN" && actor.role !== "ADMIN") {
     throw new Error("Only Admin or Super Admin can reject trainer applications.");
@@ -505,6 +532,22 @@ export async function rejectTeacherApplicationAction(
     `Rejected trainer application for ${teacher.name} (${teacher.email}).`,
     teacher.uid
   );
+
+  await notifyTeacherAccountDecision(
+    actor,
+    {
+      teacherUid: teacher.uid,
+      name: teacher.name,
+      email: teacher.email,
+      phone: teacher.phone,
+      decision: "rejected",
+      detailText: sanitizeStr(rejectionReason || "Application declined", 80),
+      recipientRole: "TEACHER",
+      targetIsDeleted: teacher.isDeleted,
+      eventUniqueId: `${teacher.uid}_rejected_${new Date().toISOString().slice(0, 10)}`
+    },
+    notificationContext
+  );
 }
 
 export async function assignTeacherBatchesAction(
@@ -513,7 +556,12 @@ export async function assignTeacherBatchesAction(
   selectedBatchIds: string[],
   batches: Batch[],
   existingAssignments: BatchAssignment[],
-  options: { subjectRole?: string; hoursPerWeek?: number } = {}
+  options: {
+    subjectRole?: string;
+    hoursPerWeek?: number;
+    courses?: Course[];
+    notificationContext?: StaffNotificationContext;
+  } = {}
 ): Promise<void> {
   if (actor.role !== "SUPER_ADMIN" && actor.role !== "ADMIN") {
     throw new Error("Only Admin or Super Admin can assign or unassign batches.");
@@ -528,6 +576,12 @@ export async function assignTeacherBatchesAction(
 
   // Soft-delete unassigned batchAssignment docs
   const teacherExisting = existingAssignments.filter((a) => a.teacherId === teacher.uid);
+  const previousBatchIds = new Set<string>([
+    ...(teacher.assignedBatchIds || []),
+    ...teacherExisting.map((a) => a.batchId)
+  ]);
+
+  const unassignedBatches: Batch[] = [];
   for (const oldAsg of teacherExisting) {
     if (!selectedSet.has(oldAsg.batchId)) {
       batch.update(
@@ -537,10 +591,13 @@ export async function assignTeacherBatchesAction(
           reason: `Unassigned batch ${oldAsg.batchName || oldAsg.batchId} from trainer ${teacher.name}`
         })
       );
+      const matchedOldBatch = batches.find((x) => x.id === oldAsg.batchId);
+      if (matchedOldBatch) unassignedBatches.push(matchedOldBatch);
     }
   }
 
   // Upsert selected batchAssignment docs
+  const newlyAssignedBatches: Batch[] = [];
   for (const bId of cleanSelected) {
     const b = batches.find((x) => x.id === bId);
     if (!b) continue;
@@ -573,6 +630,9 @@ export async function assignTeacherBatchesAction(
         })
       );
     }
+    if (!previousBatchIds.has(bId)) {
+      newlyAssignedBatches.push(b);
+    }
   }
 
   batch.update(doc(db, "teachers", teacher.uid), {
@@ -593,12 +653,26 @@ export async function assignTeacherBatchesAction(
     `Updated batch assignments for trainer ${teacher.name} (${cleanSelected.length} active batch(es)).`,
     teacher.uid
   );
+
+  if (newlyAssignedBatches.length > 0 || unassignedBatches.length > 0) {
+    await notifyTeacherBatchAssignmentChange(
+      actor,
+      {
+        teacher,
+        assignedBatches: newlyAssignedBatches,
+        unassignedBatches,
+        courses: options.courses
+      },
+      options.notificationContext
+    );
+  }
 }
 
 export async function toggleTeacherActiveStatusAction(
   actor: User,
   teacher: TeacherProfile,
-  activate: boolean
+  activate: boolean,
+  notificationContext?: StaffNotificationContext
 ): Promise<void> {
   if (actor.role !== "SUPER_ADMIN" && actor.role !== "ADMIN") {
     throw new Error("Only Admin or Super Admin can activate or deactivate trainers.");
@@ -637,12 +711,28 @@ export async function toggleTeacherActiveStatusAction(
     `${activate ? "Activated" : "Deactivated"} trainer account for ${teacher.name} (${teacher.email}).`,
     teacher.uid
   );
+
+  await notifyTeacherAccountDecision(
+    actor,
+    {
+      teacherUid: teacher.uid,
+      name: teacher.name,
+      email: teacher.email,
+      phone: teacher.phone,
+      decision: activate ? "activated" : "deactivated",
+      detailText: activate ? "Activated" : "Deactivated",
+      recipientRole: "TEACHER",
+      targetIsDeleted: teacher.isDeleted
+    },
+    notificationContext
+  );
 }
 
 export async function resetTeacherRoleAction(
   actor: User,
   teacher: TeacherProfile,
-  nextRole: Exclude<UserRole, "TEACHER">
+  nextRole: Exclude<UserRole, "TEACHER">,
+  notificationContext?: StaffNotificationContext
 ): Promise<void> {
   if (actor.role !== "SUPER_ADMIN") {
     throw new Error("Only SUPER_ADMIN can reset a teacher's role.");
@@ -699,5 +789,20 @@ export async function resetTeacherRoleAction(
     "role change",
     `Reset role for ${teacher.name} (${teacher.email}) from TEACHER to ${nextRole}.`,
     teacher.uid
+  );
+
+  await notifyTeacherAccountDecision(
+    actor,
+    {
+      teacherUid: teacher.uid,
+      name: teacher.name,
+      email: teacher.email,
+      phone: teacher.phone,
+      decision: "role_changed",
+      detailText: nextRole,
+      recipientRole: nextRole,
+      targetIsDeleted: teacher.isDeleted
+    },
+    notificationContext
   );
 }

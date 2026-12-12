@@ -211,11 +211,34 @@ export interface AuditLog {
     | "Settings"
     | "Auth"
     | "Export"
-    | "RecycleBin";
+    | "RecycleBin"
+    | "Notifications";
   description?: string;
   userEmail?: string;
   userRole?: UserRole | string;
   targetUserId?: string;
+}
+
+export type NotificationCategory =
+  | "Payroll"
+  | "Batches & Courses"
+  | "Fees"
+  | "Approvals"
+  | "Attendance"
+  | "Students"
+  | "System";
+
+export type NotificationPriority = "low" | "normal" | "high" | "critical";
+
+export type NotificationChannel = "in_app" | "email" | "sms" | "whatsapp";
+
+export type NotificationDeliveryStatus = "queued" | "sent" | "failed" | "read";
+
+export interface NotificationLink {
+  tab?: string;
+  recordId?: string;
+  subTab?: string;
+  label?: string;
 }
 
 export interface Notification extends SoftDeleteFields {
@@ -223,9 +246,104 @@ export interface Notification extends SoftDeleteFields {
   title: string;
   message: string;
   type: "info" | "warning" | "success";
+  category?: NotificationCategory;
+  priority?: NotificationPriority;
+  recipientId?: string;
+  recipientEmail?: string;
+  role?: UserRole | "STUDENT" | "ALL";
+  link?: NotificationLink;
+  channels?: NotificationChannel[];
+  status?: NotificationDeliveryStatus;
   timestamp: string;
+  createdAt?: any;
+  updatedAt?: any;
   read: boolean;
+  readAt?: string;
+  dedupeKey?: string;
+  ruleId?: string;
+  actorUid?: string;
+  actorName?: string;
+  actorRole?: string;
   createdByUid?: string;
+}
+
+export interface NotificationRule {
+  id: string;
+  eventKey: string;
+  name: string;
+  description: string;
+  category: NotificationCategory;
+  recipientRoles: Array<UserRole | "STUDENT">;
+  triggerType: "event" | "scheduled";
+  scheduleCron?: string;
+  priority: NotificationPriority;
+  enabled: boolean;
+  channels: NotificationChannel[];
+  templateId: string;
+  dedupePeriod: "once" | "daily" | "monthly" | "yearly" | "per_event";
+  respectQuietHours: boolean;
+  isCritical?: boolean;
+  updatedByUid?: string;
+  updatedAt?: any;
+}
+
+export interface NotificationTemplate {
+  id: string;
+  key: string;
+  name: string;
+  category: NotificationCategory;
+  priority: NotificationPriority;
+  inAppTitle: string;
+  inAppBody: string;
+  emailSubject: string;
+  emailBody: string;
+  smsBody: string;
+  dltTemplateId?: string;
+  variables: string[];
+  active: boolean;
+  updatedByUid?: string;
+  updatedAt?: any;
+}
+
+export interface NotificationCategoryPreference {
+  inApp: boolean;
+  email: boolean;
+  sms: boolean;
+}
+
+export interface NotificationPreference {
+  uid: string;
+  inAppEnabled: boolean;
+  emailEnabled: boolean;
+  smsEnabled: boolean;
+  categories: Record<NotificationCategory, NotificationCategoryPreference>;
+  updatedAt?: any;
+}
+
+export interface NotificationLog {
+  id: string;
+  notificationId?: string;
+  ruleId?: string;
+  templateId?: string;
+  category: NotificationCategory;
+  priority: NotificationPriority;
+  recipientId?: string;
+  recipientLabel: string;
+  channel: NotificationChannel;
+  status: NotificationDeliveryStatus;
+  attempts: number;
+  dedupeKey?: string;
+  provider?: string;
+  providerMessageId?: string;
+  errorMessage?: string;
+  quietHoursDeferred?: boolean;
+  subjectOrTitle: string;
+  bodyPreview: string;
+  triggeredByUid?: string;
+  triggeredByRole?: string;
+  createdAt?: any;
+  sentAt?: any;
+  updatedAt?: any;
 }
 
 export interface InstituteSettings {
@@ -243,6 +361,23 @@ export interface InstituteSettings {
   attendanceAmberThreshold?: number;
   attendanceEditWindowDays?: number;
   recycleBinRetentionDays?: number;
+  notificationsEnabled?: boolean;
+  notificationSendHourIst?: number;
+  quietHoursStart?: string;
+  quietHoursEnd?: string;
+  dailySmsCap?: number;
+  monthlySmsCount?: number;
+  monthlySmsMonth?: string;
+  dailySmsCount?: number;
+  dailySmsDate?: string;
+  emailAlertsEnabled?: boolean;
+  emailProvider?: "disabled" | "resend" | "sendgrid" | "smtp";
+  emailFromAddress?: string;
+  smsAlertsEnabled?: boolean;
+  smsProvider?: "disabled" | "msg91" | "twilio";
+  smsSenderId?: string;
+  smsDltEntityId?: string;
+  whatsappAlertsEnabled?: boolean;
 }
 
 export interface StudentAttendanceSummary extends SoftDeleteFields {

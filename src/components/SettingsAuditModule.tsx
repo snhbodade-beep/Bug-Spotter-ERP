@@ -9,7 +9,8 @@ import {
   Database,
   CheckCircle2,
   Phone,
-  AlertTriangle
+  AlertTriangle,
+  Bell
 } from "lucide-react";
 import { AuditLog, InstituteSettings } from "../types";
 import type { StudentPhoneMigrationResult } from "../services/erpFirestore";
@@ -28,6 +29,7 @@ interface SettingsAuditModuleProps {
   onUpdateSettings: (payload: any) => void;
   onResetDatabase: () => void;
   onMigrateStudentPhones?: () => Promise<StudentPhoneMigrationResult>;
+  onOpenNotificationsCenter?: () => void;
   canEditSettings?: boolean;
   draftUserEmail?: string | null;
 }
@@ -40,6 +42,7 @@ export default function SettingsAuditModule({
   onUpdateSettings,
   onResetDatabase,
   onMigrateStudentPhones,
+  onOpenNotificationsCenter,
   canEditSettings = true,
   draftUserEmail
 }: SettingsAuditModuleProps) {
@@ -69,6 +72,31 @@ export default function SettingsAuditModule({
   );
   const [showDemoSwitcherFlag, setShowDemoSwitcherFlag] = useState<boolean>(
     settings.showDemoSwitcher !== undefined ? settings.showDemoSwitcher : true
+  );
+  const [notifEnabled, setNotifEnabled] = useState<boolean>(settings.notificationsEnabled ?? true);
+  const [notifSendHourIst, setNotifSendHourIst] = useState<number>(
+    Number(settings.notificationSendHourIst ?? 9)
+  );
+  const [quietHoursStart, setQuietHoursStart] = useState<string>(settings.quietHoursStart || "21:00");
+  const [quietHoursEnd, setQuietHoursEnd] = useState<string>(settings.quietHoursEnd || "08:00");
+  const [dailySmsCap, setDailySmsCap] = useState<number>(Number(settings.dailySmsCap ?? 250));
+  const [emailAlertsEnabled, setEmailAlertsEnabled] = useState<boolean>(
+    settings.emailAlertsEnabled ?? true
+  );
+  const [emailProvider, setEmailProvider] = useState<"disabled" | "resend" | "sendgrid" | "smtp">(
+    settings.emailProvider || "disabled"
+  );
+  const [emailFromAddress, setEmailFromAddress] = useState<string>(
+    settings.emailFromAddress || settings.email || "noreply@bugspotter.in"
+  );
+  const [smsAlertsEnabled, setSmsAlertsEnabled] = useState<boolean>(settings.smsAlertsEnabled ?? true);
+  const [smsProvider, setSmsProvider] = useState<"disabled" | "msg91" | "twilio">(
+    settings.smsProvider || "disabled"
+  );
+  const [smsSenderId, setSmsSenderId] = useState<string>(settings.smsSenderId || "BUGSPT");
+  const [smsDltEntityId, setSmsDltEntityId] = useState<string>(settings.smsDltEntityId || "");
+  const [whatsappAlertsEnabled, setWhatsappAlertsEnabled] = useState<boolean>(
+    settings.whatsappAlertsEnabled ?? false
   );
 
   const [saveNotice, setSaveNotice] = useState("");
@@ -102,6 +130,19 @@ export default function SettingsAuditModule({
       if (saved.attAmberThreshold !== undefined) setAttAmberThreshold(Number(saved.attAmberThreshold));
       if (saved.attEditWindowDays !== undefined) setAttEditWindowDays(Number(saved.attEditWindowDays));
       if (saved.showDemoSwitcherFlag !== undefined) setShowDemoSwitcherFlag(saved.showDemoSwitcherFlag);
+      if (saved.notifEnabled !== undefined) setNotifEnabled(Boolean(saved.notifEnabled));
+      if (saved.notifSendHourIst !== undefined) setNotifSendHourIst(Number(saved.notifSendHourIst));
+      if (saved.quietHoursStart !== undefined) setQuietHoursStart(String(saved.quietHoursStart));
+      if (saved.quietHoursEnd !== undefined) setQuietHoursEnd(String(saved.quietHoursEnd));
+      if (saved.dailySmsCap !== undefined) setDailySmsCap(Number(saved.dailySmsCap));
+      if (saved.emailAlertsEnabled !== undefined) setEmailAlertsEnabled(Boolean(saved.emailAlertsEnabled));
+      if (saved.emailProvider !== undefined) setEmailProvider(saved.emailProvider);
+      if (saved.emailFromAddress !== undefined) setEmailFromAddress(String(saved.emailFromAddress));
+      if (saved.smsAlertsEnabled !== undefined) setSmsAlertsEnabled(Boolean(saved.smsAlertsEnabled));
+      if (saved.smsProvider !== undefined) setSmsProvider(saved.smsProvider);
+      if (saved.smsSenderId !== undefined) setSmsSenderId(String(saved.smsSenderId));
+      if (saved.smsDltEntityId !== undefined) setSmsDltEntityId(String(saved.smsDltEntityId));
+      if (saved.whatsappAlertsEnabled !== undefined) setWhatsappAlertsEnabled(Boolean(saved.whatsappAlertsEnabled));
     }
     draftInitializedRef.current = true;
   }, [draftUserEmail]);
@@ -120,6 +161,19 @@ export default function SettingsAuditModule({
     setAttAmberThreshold(Number(settings.attendanceAmberThreshold ?? 75));
     setAttEditWindowDays(Number(settings.attendanceEditWindowDays ?? 7));
     setShowDemoSwitcherFlag(settings.showDemoSwitcher !== undefined ? settings.showDemoSwitcher : true);
+    setNotifEnabled(settings.notificationsEnabled ?? true);
+    setNotifSendHourIst(Number(settings.notificationSendHourIst ?? 9));
+    setQuietHoursStart(settings.quietHoursStart || "21:00");
+    setQuietHoursEnd(settings.quietHoursEnd || "08:00");
+    setDailySmsCap(Number(settings.dailySmsCap ?? 250));
+    setEmailAlertsEnabled(settings.emailAlertsEnabled ?? true);
+    setEmailProvider(settings.emailProvider || "disabled");
+    setEmailFromAddress(settings.emailFromAddress || settings.email || "noreply@bugspotter.in");
+    setSmsAlertsEnabled(settings.smsAlertsEnabled ?? true);
+    setSmsProvider(settings.smsProvider || "disabled");
+    setSmsSenderId(settings.smsSenderId || "BUGSPT");
+    setSmsDltEntityId(settings.smsDltEntityId || "");
+    setWhatsappAlertsEnabled(settings.whatsappAlertsEnabled ?? false);
   }, [settings]);
 
   // Auto-save unsaved changes when dirty
@@ -135,7 +189,20 @@ export default function SettingsAuditModule({
     Number(attGreenThreshold) !== Number(settings.attendanceGreenThreshold ?? 85) ||
     Number(attAmberThreshold) !== Number(settings.attendanceAmberThreshold ?? 75) ||
     Number(attEditWindowDays) !== Number(settings.attendanceEditWindowDays ?? 7) ||
-    showDemoSwitcherFlag !== (settings.showDemoSwitcher !== undefined ? settings.showDemoSwitcher : true);
+    showDemoSwitcherFlag !== (settings.showDemoSwitcher !== undefined ? settings.showDemoSwitcher : true) ||
+    notifEnabled !== (settings.notificationsEnabled ?? true) ||
+    Number(notifSendHourIst) !== Number(settings.notificationSendHourIst ?? 9) ||
+    quietHoursStart !== (settings.quietHoursStart || "21:00") ||
+    quietHoursEnd !== (settings.quietHoursEnd || "08:00") ||
+    Number(dailySmsCap) !== Number(settings.dailySmsCap ?? 250) ||
+    emailAlertsEnabled !== (settings.emailAlertsEnabled ?? true) ||
+    emailProvider !== (settings.emailProvider || "disabled") ||
+    emailFromAddress !== (settings.emailFromAddress || settings.email || "noreply@bugspotter.in") ||
+    smsAlertsEnabled !== (settings.smsAlertsEnabled ?? true) ||
+    smsProvider !== (settings.smsProvider || "disabled") ||
+    smsSenderId !== (settings.smsSenderId || "BUGSPT") ||
+    smsDltEntityId !== (settings.smsDltEntityId || "") ||
+    whatsappAlertsEnabled !== (settings.whatsappAlertsEnabled ?? false);
 
   useEffect(() => {
     if (!draftInitializedRef.current || !draftUserEmail || !canEditSettings) return;
@@ -152,7 +219,20 @@ export default function SettingsAuditModule({
         attGreenThreshold,
         attAmberThreshold,
         attEditWindowDays,
-        showDemoSwitcherFlag
+        showDemoSwitcherFlag,
+        notifEnabled,
+        notifSendHourIst,
+        quietHoursStart,
+        quietHoursEnd,
+        dailySmsCap,
+        emailAlertsEnabled,
+        emailProvider,
+        emailFromAddress,
+        smsAlertsEnabled,
+        smsProvider,
+        smsSenderId,
+        smsDltEntityId,
+        whatsappAlertsEnabled
       });
     } else {
       clearFormDraft(draftUserEmail, DRAFT_KEY);
@@ -172,7 +252,20 @@ export default function SettingsAuditModule({
     attGreenThreshold,
     attAmberThreshold,
     attEditWindowDays,
-    showDemoSwitcherFlag
+    showDemoSwitcherFlag,
+    notifEnabled,
+    notifSendHourIst,
+    quietHoursStart,
+    quietHoursEnd,
+    dailySmsCap,
+    emailAlertsEnabled,
+    emailProvider,
+    emailFromAddress,
+    smsAlertsEnabled,
+    smsProvider,
+    smsSenderId,
+    smsDltEntityId,
+    whatsappAlertsEnabled
   ]);
 
   useEffect(() => {
@@ -190,7 +283,20 @@ export default function SettingsAuditModule({
           attGreenThreshold,
           attAmberThreshold,
           attEditWindowDays,
-          showDemoSwitcherFlag
+          showDemoSwitcherFlag,
+          notifEnabled,
+          notifSendHourIst,
+          quietHoursStart,
+          quietHoursEnd,
+          dailySmsCap,
+          emailAlertsEnabled,
+          emailProvider,
+          emailFromAddress,
+          smsAlertsEnabled,
+          smsProvider,
+          smsSenderId,
+          smsDltEntityId,
+          whatsappAlertsEnabled
         });
       }
     };
@@ -211,7 +317,20 @@ export default function SettingsAuditModule({
     attGreenThreshold,
     attAmberThreshold,
     attEditWindowDays,
-    showDemoSwitcherFlag
+    showDemoSwitcherFlag,
+    notifEnabled,
+    notifSendHourIst,
+    quietHoursStart,
+    quietHoursEnd,
+    dailySmsCap,
+    emailAlertsEnabled,
+    emailProvider,
+    emailFromAddress,
+    smsAlertsEnabled,
+    smsProvider,
+    smsSenderId,
+    smsDltEntityId,
+    whatsappAlertsEnabled
   ]);
 
   const handleSaveSettings = (e: React.FormEvent) => {
@@ -220,9 +339,13 @@ export default function SettingsAuditModule({
     const cleanGreen = Math.min(100, Math.max(1, Math.round(Number(attGreenThreshold || 85))));
     const cleanAmber = Math.min(cleanGreen, Math.max(0, Math.round(Number(attAmberThreshold || 75))));
     const cleanWindowDays = Math.min(90, Math.max(1, Math.round(Number(attEditWindowDays || 7))));
+    const cleanSendHour = Math.min(23, Math.max(0, Math.round(Number(notifSendHourIst || 9))));
+    const cleanSmsCap = Math.min(10000, Math.max(0, Math.round(Number(dailySmsCap || 0))));
     setAttGreenThreshold(cleanGreen);
     setAttAmberThreshold(cleanAmber);
     setAttEditWindowDays(cleanWindowDays);
+    setNotifSendHourIst(cleanSendHour);
+    setDailySmsCap(cleanSmsCap);
     setDemoSwitcherVisibilityPref(showDemoSwitcherFlag);
     onUpdateSettings({
       instituteName: instName,
@@ -236,11 +359,24 @@ export default function SettingsAuditModule({
       attendanceGreenThreshold: cleanGreen,
       attendanceAmberThreshold: cleanAmber,
       attendanceEditWindowDays: cleanWindowDays,
-      showDemoSwitcher: showDemoSwitcherFlag
+      showDemoSwitcher: showDemoSwitcherFlag,
+      notificationsEnabled: notifEnabled,
+      notificationSendHourIst: cleanSendHour,
+      quietHoursStart: quietHoursStart || "21:00",
+      quietHoursEnd: quietHoursEnd || "08:00",
+      dailySmsCap: cleanSmsCap,
+      emailAlertsEnabled,
+      emailProvider,
+      emailFromAddress: emailFromAddress.trim() || instEmail,
+      smsAlertsEnabled,
+      smsProvider,
+      smsSenderId: smsSenderId.trim().toUpperCase() || "BUGSPT",
+      smsDltEntityId: smsDltEntityId.trim(),
+      whatsappAlertsEnabled
     });
     hasRestoredDraftRef.current = false;
     clearFormDraft(draftUserEmail, DRAFT_KEY);
-    setSaveNotice("Institute corporate settings successfully updated.");
+    setSaveNotice("Institute corporate & notification settings successfully updated.");
     setTimeout(() => setSaveNotice(""), 4500);
   };
 
@@ -532,6 +668,233 @@ export default function SettingsAuditModule({
                 />
               </div>
 
+              {/* NOTIFICATION ENGINE & PROVIDER CONFIG */}
+              <div className="border-t border-erp-border pt-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Bell className="w-4 h-4 text-erp-primary" />
+                    <div>
+                      <h4 className="text-sm font-bold text-erp-ink">
+                        Notification Engine &amp; Provider Config
+                      </h4>
+                      <p className="text-[11px] text-erp-muted">
+                        Configure IST send window, quiet hours (21:00–08:00), daily SMS cap, and Email/SMS gateways.
+                      </p>
+                    </div>
+                  </div>
+                  {onOpenNotificationsCenter && (
+                    <button
+                      type="button"
+                      onClick={onOpenNotificationsCenter}
+                      className="erp-btn-secondary px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                    >
+                      Open Rules &amp; Delivery Logs
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="erp-subcard px-3.5 py-2.5 flex items-center justify-between md:col-span-2">
+                    <div>
+                      <span className="text-xs font-semibold text-erp-ink block">
+                        Master Notification Engine Enabled
+                      </span>
+                      <span className="text-[10px] text-erp-muted">
+                        Pause all outbound/in-app engine dispatches during maintenance without losing rules.
+                      </span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      aria-label="Master Notification Engine Enabled"
+                      disabled={!canEditSettings}
+                      checked={notifEnabled}
+                      onChange={(e) => setNotifEnabled(e.target.checked)}
+                      className="w-4 h-4 rounded border-erp-border accent-[var(--erp-primary)]"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-erp-muted uppercase tracking-wider">
+                      Preferred Daily Send Hour (IST 0–23)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={23}
+                      disabled={!canEditSettings}
+                      value={notifSendHourIst}
+                      onChange={(e) => setNotifSendHourIst(Number(e.target.value))}
+                      className="erp-input w-full text-sm px-3 py-2 font-mono tabular-nums disabled:opacity-60"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-erp-muted uppercase tracking-wider">
+                      Daily SMS Cap (Today: {Number(settings.dailySmsCount ?? 0)} · Month:{" "}
+                      {Number(settings.monthlySmsCount ?? 0)})
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={10000}
+                      disabled={!canEditSettings}
+                      value={dailySmsCap}
+                      onChange={(e) => setDailySmsCap(Number(e.target.value))}
+                      className="erp-input w-full text-sm px-3 py-2 font-mono tabular-nums disabled:opacity-60"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-erp-muted uppercase tracking-wider">
+                      Quiet Hours Start (IST HH:mm)
+                    </label>
+                    <input
+                      type="time"
+                      disabled={!canEditSettings}
+                      value={quietHoursStart}
+                      onChange={(e) => setQuietHoursStart(e.target.value)}
+                      className="erp-input w-full text-sm px-3 py-2 font-mono disabled:opacity-60"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-erp-muted uppercase tracking-wider">
+                      Quiet Hours End (IST HH:mm)
+                    </label>
+                    <input
+                      type="time"
+                      disabled={!canEditSettings}
+                      value={quietHoursEnd}
+                      onChange={(e) => setQuietHoursEnd(e.target.value)}
+                      className="erp-input w-full text-sm px-3 py-2 font-mono disabled:opacity-60"
+                    />
+                  </div>
+
+                  <div className="erp-subcard px-3.5 py-2.5 flex items-center justify-between">
+                    <div>
+                      <span className="text-xs font-semibold text-erp-ink block">Email Alerts</span>
+                      <span className="text-[10px] text-erp-muted">Enable transactional emails</span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      aria-label="Enable Email Alerts"
+                      disabled={!canEditSettings}
+                      checked={emailAlertsEnabled}
+                      onChange={(e) => setEmailAlertsEnabled(e.target.checked)}
+                      className="w-4 h-4 rounded border-erp-border accent-[var(--erp-primary)]"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-erp-muted uppercase tracking-wider">
+                      Email Provider
+                    </label>
+                    <select
+                      disabled={!canEditSettings}
+                      value={emailProvider}
+                      onChange={(e) => setEmailProvider(e.target.value as any)}
+                      className="erp-input w-full text-sm px-3 py-2 disabled:opacity-60"
+                    >
+                      <option value="disabled">Disabled (Dry-Run / In-App Only)</option>
+                      <option value="resend">Resend (Cloud Functions secret)</option>
+                      <option value="sendgrid">SendGrid (Cloud Functions secret)</option>
+                      <option value="smtp">SMTP Webhook Relay</option>
+                    </select>
+                  </div>
+
+                  <div className="space-y-1 md:col-span-2">
+                    <label className="text-[11px] font-semibold text-erp-muted uppercase tracking-wider">
+                      Notification From Email Address
+                    </label>
+                    <input
+                      type="email"
+                      disabled={!canEditSettings}
+                      value={emailFromAddress}
+                      onChange={(e) => setEmailFromAddress(e.target.value)}
+                      className="erp-input w-full text-sm px-3 py-2 disabled:opacity-60"
+                    />
+                  </div>
+
+                  <div className="erp-subcard px-3.5 py-2.5 flex items-center justify-between">
+                    <div>
+                      <span className="text-xs font-semibold text-erp-ink block">SMS Alerts (Indian +91)</span>
+                      <span className="text-[10px] text-erp-muted">Respects DLT &amp; Quiet Hours</span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      aria-label="Enable SMS Alerts"
+                      disabled={!canEditSettings}
+                      checked={smsAlertsEnabled}
+                      onChange={(e) => setSmsAlertsEnabled(e.target.checked)}
+                      className="w-4 h-4 rounded border-erp-border accent-[var(--erp-primary)]"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-erp-muted uppercase tracking-wider">
+                      SMS Gateway Provider
+                    </label>
+                    <select
+                      disabled={!canEditSettings}
+                      value={smsProvider}
+                      onChange={(e) => setSmsProvider(e.target.value as any)}
+                      className="erp-input w-full text-sm px-3 py-2 disabled:opacity-60"
+                    >
+                      <option value="disabled">Disabled (Dry-Run Logging)</option>
+                      <option value="msg91">MSG91 (India DLT)</option>
+                      <option value="twilio">Twilio Programmable SMS</option>
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-erp-muted uppercase tracking-wider">
+                      SMS Sender ID (6 chars)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={11}
+                      disabled={!canEditSettings}
+                      value={smsSenderId}
+                      onChange={(e) => setSmsSenderId(e.target.value)}
+                      className="erp-input w-full text-sm px-3 py-2 font-mono uppercase disabled:opacity-60"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-erp-muted uppercase tracking-wider">
+                      DLT Principal Entity ID
+                    </label>
+                    <input
+                      type="text"
+                      disabled={!canEditSettings}
+                      value={smsDltEntityId}
+                      onChange={(e) => setSmsDltEntityId(e.target.value)}
+                      placeholder="Optional until live SMS enabled"
+                      className="erp-input w-full text-sm px-3 py-2 font-mono disabled:opacity-60"
+                    />
+                  </div>
+
+                  <div className="erp-subcard px-3.5 py-2.5 flex items-center justify-between md:col-span-2">
+                    <div>
+                      <span className="text-xs font-semibold text-erp-ink block">
+                        WhatsApp Alerts Feature Flag (Future)
+                      </span>
+                      <span className="text-[10px] text-erp-muted">
+                        Pre-wired adapter flag for upcoming WhatsApp Business alerts.
+                      </span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      aria-label="WhatsApp Alerts Feature Flag"
+                      disabled={!canEditSettings}
+                      checked={whatsappAlertsEnabled}
+                      onChange={(e) => setWhatsappAlertsEnabled(e.target.checked)}
+                      className="w-4 h-4 rounded border-erp-border accent-[var(--erp-primary)]"
+                    />
+                  </div>
+                </div>
+              </div>
+
               {canEditSettings && (
                 <div className="flex justify-end pt-2">
                   <button
@@ -750,6 +1113,7 @@ export default function SettingsAuditModule({
               <option value="Payroll">Trainer Payroll</option>
               <option value="Fees">Fees &amp; Billing</option>
               <option value="Expense">Expense book</option>
+              <option value="Notifications">Notifications &amp; Delivery</option>
               <option value="Settings">System settings</option>
             </select>
           </div>
