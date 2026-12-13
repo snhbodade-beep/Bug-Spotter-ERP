@@ -15,7 +15,6 @@ import {
   TrainerBatchAssignment,
   TrainerPayroll
 } from "./types";
-import { hashPassword } from "./utils/authSecurity";
 
 export const CURRENT_DATA_VERSION = 4;
 
@@ -240,7 +239,6 @@ export const defaultSettings: InstituteSettings = {
   discountPolicy: "Maximum up to 15% on direct counselor approval. Regular reference programs apply.",
   gracePeriodDays: 5,
   taxRate: 18,
-  showDemoSwitcher: true,
   attendanceGreenThreshold: 85,
   attendanceAmberThreshold: 75
 };
@@ -269,8 +267,6 @@ export const defaultNotifications: Notification[] = [
   }
 ];
 
-const DEMO_PASSWORD_HASH = hashPassword("password123");
-
 export const defaultUsers: User[] = [
   {
     id: "user-sa",
@@ -281,12 +277,11 @@ export const defaultUsers: User[] = [
     role: "SUPER_ADMIN",
     status: "active",
     authProvider: "password",
-    passwordHash: DEMO_PASSWORD_HASH,
     createdDate: "2026-05-01",
     twoFactorEnabled: false,
     failedAttempts: 0,
     lockedUntil: null
-  } as any,
+  },
   {
     id: "user-ad",
     uid: "user-ad",
@@ -296,12 +291,11 @@ export const defaultUsers: User[] = [
     role: "ADMIN",
     status: "active",
     authProvider: "password",
-    passwordHash: DEMO_PASSWORD_HASH,
     createdDate: "2026-05-02",
     twoFactorEnabled: false,
     failedAttempts: 0,
     lockedUntil: null
-  } as any,
+  },
   {
     id: "user-co",
     uid: "user-co",
@@ -311,12 +305,11 @@ export const defaultUsers: User[] = [
     role: "CONTRIBUTOR",
     status: "active",
     authProvider: "password",
-    passwordHash: DEMO_PASSWORD_HASH,
     createdDate: "2026-05-03",
     twoFactorEnabled: false,
     failedAttempts: 0,
     lockedUntil: null
-  } as any,
+  },
   {
     id: "user-ro",
     uid: "user-ro",
@@ -326,12 +319,11 @@ export const defaultUsers: User[] = [
     role: "READ_ONLY_MANAGEMENT",
     status: "active",
     authProvider: "password",
-    passwordHash: DEMO_PASSWORD_HASH,
     createdDate: "2026-05-04",
     twoFactorEnabled: false,
     failedAttempts: 0,
     lockedUntil: null
-  } as any
+  }
 ];
 
 export const defaultPermissions: RolePermissions[] = [

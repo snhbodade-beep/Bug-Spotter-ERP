@@ -99,6 +99,22 @@ export const DEFAULT_NOTIFICATION_TEMPLATES: NotificationTemplate[] = [
     active: true
   },
   {
+    id: "tpl-access-request",
+    key: "access_request_submitted",
+    name: "New Role Access Request",
+    category: "Approvals",
+    priority: "high",
+    inAppTitle: "New Access Request: {name} ({course})",
+    inAppBody: "{name} requested {course} access and is awaiting Super Admin approval.",
+    emailSubject: "New access approval requested: {name} ({course})",
+    emailBody:
+      "A new account from {name} is requesting {course} access and awaits Super Admin approval in Faculty Management -> Requests & Access.",
+    smsBody: "BugSpotter ERP: New access request from {name} ({course}) awaiting approval.",
+    dltTemplateId: "DLT-BS-ACCESS-REQ",
+    variables: ["name", "course"],
+    active: true
+  },
+  {
     id: "tpl-teacher-application",
     key: "teacher_application_submitted",
     name: "New Trainer Application",
@@ -108,7 +124,7 @@ export const DEFAULT_NOTIFICATION_TEMPLATES: NotificationTemplate[] = [
     inAppBody: "{name} submitted a trainer application for review and batch assignment.",
     emailSubject: "Trainer approval needed: {name}",
     emailBody:
-      "A new trainer application from {name} is awaiting Admin approval in Faculty Management.",
+      "A new trainer application from {name} is awaiting Super Admin approval in Faculty Management.",
     smsBody: "BugSpotter ERP: New trainer request from {name} awaiting approval.",
     dltTemplateId: "DLT-BS-TRAINER-REQ",
     variables: ["name"],
@@ -346,12 +362,28 @@ export const DEFAULT_NOTIFICATION_RULES: NotificationRule[] = [
     isCritical: true
   },
   {
+    id: "rule-access-request",
+    eventKey: "access_request_submitted",
+    name: "New Account Access Request",
+    description: "Alert Super Admin when a new user registers requesting Contributor, Teacher, or Read-Only Management access.",
+    category: "Approvals",
+    recipientRoles: ["SUPER_ADMIN"],
+    triggerType: "event",
+    priority: "high",
+    enabled: true,
+    channels: ["in_app", "email"],
+    templateId: "tpl-access-request",
+    dedupePeriod: "per_event",
+    respectQuietHours: true,
+    isCritical: true
+  },
+  {
     id: "rule-teacher-application",
     eventKey: "teacher_application_submitted",
     name: "Trainer Onboarding Request",
-    description: "Alert Admin & Super Admin when a new trainer registers via Join as Trainer.",
+    description: "Alert Super Admin when a new trainer registers via Join as Trainer.",
     category: "Approvals",
-    recipientRoles: ["ADMIN", "SUPER_ADMIN"],
+    recipientRoles: ["SUPER_ADMIN"],
     triggerType: "event",
     priority: "high",
     enabled: true,

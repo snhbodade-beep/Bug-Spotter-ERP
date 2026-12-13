@@ -30,7 +30,8 @@ service cloud.firestore {
     function isBootstrappedOwner() {
       return isSignedIn()
         && request.auth.token.email_verified == true
-        && request.auth.token.email == 'snhbodade@gmail.com';
+        && request.auth.token.email != null
+        && request.auth.token.email.lower() == 'snhbodade@gmail.com';
     }
 
     function hasUserDoc() {
@@ -42,7 +43,9 @@ service cloud.firestore {
     }
 
     function isActiveAccount() {
-      return hasUserDoc() && userDoc().status == 'active';
+      return hasUserDoc()
+        && userDoc().status in ['active', 'Active']
+        && userDoc().role != null;
     }
 
     function matchesClaimRole(expectedRole) {
@@ -84,7 +87,9 @@ service cloud.firestore {
     }
 
     function isTeacherUserDoc() {
-      return isSignedIn() && hasUserDoc() && userDoc().role == 'TEACHER';
+      return isSignedIn()
+        && hasUserDoc()
+        && (userDoc().role == 'TEACHER' || userDoc().get('requestedRole', null) == 'TEACHER');
     }
 
     function hasTeacherDoc() {
@@ -201,15 +206,20 @@ service cloud.firestore {
     // ---------------------------------------------------------
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'name', 'email', 'role', 'status', 'authProvider', 'createdAt', 'lastLoginAt'])
-        && data.keys().hasOnly(['uid', 'name', 'email', 'mobile', 'role', 'status', 'teacherId', 'inviteId', 'authProvider', 'createdAt', 'lastLoginAt'])
+        && data.keys().hasOnly([
+          'uid', 'name', 'email', 'mobile', 'role', 'requestedRole',
+          'status', 'teacherId', 'inviteId', 'linkedLegacyId', 'authProvider', 'createdAt', 'lastLoginAt'
+        ])
         && isValidId(data.uid)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
         && (!data.keys().hasAny(['mobile']) || (data.mobile is string && data.mobile.size() <= 40))
         && (!data.keys().hasAny(['teacherId']) || isValidId(data.teacherId))
         && (!data.keys().hasAny(['inviteId']) || isValidId(data.inviteId))
-        && data.role in ['SUPER_ADMIN', 'ADMIN', 'CONTRIBUTOR', 'READ_ONLY_MANAGEMENT', 'TEACHER']
-        && data.status in ['active', 'disabled', 'pending', 'rejected']
+        && (!data.keys().hasAny(['linkedLegacyId']) || data.linkedLegacyId == null || isValidId(data.linkedLegacyId))
+        && (!data.keys().hasAny(['requestedRole']) || data.requestedRole == null || data.requestedRole in ['CONTRIBUTOR', 'TEACHER', 'READ_ONLY_MANAGEMENT'])
+        && (data.role == null || data.role in ['SUPER_ADMIN', 'ADMIN', 'CONTRIBUTOR', 'READ_ONLY_MANAGEMENT', 'TEACHER'])
+        && data.status in ['active', 'Active', 'disabled', 'Disabled', 'pending', 'Pending', 'rejected', 'Rejected']
         && data.authProvider in ['password', 'google']
         && data.createdAt is timestamp
         && data.lastLoginAt is timestamp;
@@ -218,10 +228,11 @@ service cloud.firestore {
     function isValidUserProfileUpdate(data) {
       return data.keys().hasAll(['name', 'email', 'role', 'status'])
         && data.keys().hasOnly([
-          'uid', 'id', 'name', 'email', 'mobile', 'role', 'status', 'teacherId', 'inviteId',
+          'uid', 'id', 'name', 'email', 'mobile', 'role', 'requestedRole', 'status',
+          'teacherId', 'inviteId', 'linkedLegacyId',
           'authProvider', 'createdAt', 'lastLoginAt', 'createdDate', 'twoFactorEnabled',
           'failedLoginAttempts', 'failedAttempts', 'lockedUntil', 'updatedAt', 'photoUrl',
-          'photoURL', 'displayName', 'passwordHash',
+          'photoURL', 'displayName',
           'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
           'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
           'restoredAt', 'restoredBy', 'restoredByName'
@@ -232,8 +243,10 @@ service cloud.firestore {
         && (!data.keys().hasAny(['mobile']) || data.mobile == null || (data.mobile is string && data.mobile.size() <= 40))
         && (!data.keys().hasAny(['teacherId']) || data.teacherId == null || data.teacherId == '' || isValidId(data.teacherId))
         && (!data.keys().hasAny(['inviteId']) || data.inviteId == null || data.inviteId == '' || isValidId(data.inviteId))
-        && data.role in ['SUPER_ADMIN', 'ADMIN', 'CONTRIBUTOR', 'READ_ONLY_MANAGEMENT', 'TEACHER']
-        && data.status in ['active', 'disabled', 'pending', 'rejected']
+        && (!data.keys().hasAny(['linkedLegacyId']) || data.linkedLegacyId == null || data.linkedLegacyId == '' || isValidId(data.linkedLegacyId))
+        && (!data.keys().hasAny(['requestedRole']) || data.requestedRole == null || data.requestedRole in ['CONTRIBUTOR', 'TEACHER', 'READ_ONLY_MANAGEMENT'])
+        && (data.role == null || data.role in ['SUPER_ADMIN', 'ADMIN', 'CONTRIBUTOR', 'READ_ONLY_MANAGEMENT', 'TEACHER'])
+        && data.status in ['active', 'Active', 'disabled', 'Disabled', 'pending', 'Pending', 'rejected', 'Rejected']
         && (!data.keys().hasAny(['authProvider']) || data.authProvider == null || data.authProvider in ['password', 'google'])
         && (!data.keys().hasAny(['createdAt']) || data.createdAt == null || data.createdAt is timestamp || data.createdAt is string)
         && (!data.keys().hasAny(['lastLoginAt']) || data.lastLoginAt == null || data.lastLoginAt is timestamp || data.lastLoginAt is string)
@@ -248,8 +261,11 @@ service cloud.firestore {
         && (!data.keys().hasAny(['mobile']) || data.mobile == null || (data.mobile is string && data.mobile.size() <= 40))
         && (!data.keys().hasAny(['teacherId']) || data.teacherId == null || data.teacherId == '' || isValidId(data.teacherId))
         && (!data.keys().hasAny(['inviteId']) || data.inviteId == null || data.inviteId == '' || isValidId(data.inviteId))
-        && data.role in ['SUPER_ADMIN', 'ADMIN', 'CONTRIBUTOR', 'READ_ONLY_MANAGEMENT', 'TEACHER']
-        && data.status in ['active', 'disabled', 'pending', 'rejected']
+        && (!data.keys().hasAny(['linkedLegacyId']) || data.linkedLegacyId == null || data.linkedLegacyId == '' || isValidId(data.linkedLegacyId))
+        && (!data.keys().hasAny(['requestedRole']) || data.requestedRole == null || data.requestedRole in ['CONTRIBUTOR', 'TEACHER', 'READ_ONLY_MANAGEMENT'])
+        && (data.role == null || data.role in ['SUPER_ADMIN', 'ADMIN', 'CONTRIBUTOR', 'READ_ONLY_MANAGEMENT', 'TEACHER'])
+        && data.status in ['active', 'Active', 'disabled', 'Disabled', 'pending', 'Pending', 'rejected', 'Rejected']
+        && (!(data.status in ['active', 'Active']) || data.role != null)
         && isValidSoftDeleteMeta(data);
     }
 
@@ -765,10 +781,10 @@ service cloud.firestore {
     }
 
     function isValidSettings(data) {
-      return data.keys().hasAll(['instituteName', 'address', 'phone', 'email', 'gstNumber', 'discountPolicy', 'gracePeriodDays', 'taxRate', 'showDemoSwitcher', 'updatedByUid', 'updatedAt'])
+      return data.keys().hasAll(['instituteName', 'address', 'phone', 'email', 'gstNumber', 'discountPolicy', 'gracePeriodDays', 'taxRate', 'updatedByUid', 'updatedAt'])
         && data.keys().hasOnly([
           'instituteName', 'logoPlaceholder', 'address', 'phone', 'email', 'gstNumber',
-          'discountPolicy', 'gracePeriodDays', 'taxRate', 'showDemoSwitcher',
+          'discountPolicy', 'gracePeriodDays', 'taxRate',
           'attendanceGreenThreshold', 'attendanceAmberThreshold', 'attendanceEditWindowDays',
           'recycleBinRetentionDays',
           'notificationsEnabled', 'notificationSendHourIst', 'quietHoursStart', 'quietHoursEnd',
@@ -787,7 +803,6 @@ service cloud.firestore {
         && data.discountPolicy is string && data.discountPolicy.size() <= 500
         && isNonNegNumber(data.gracePeriodDays)
         && isNonNegNumber(data.taxRate)
-        && data.showDemoSwitcher is bool
         && (!data.keys().hasAny(['attendanceGreenThreshold']) || (isNonNegNumber(data.attendanceGreenThreshold) && data.attendanceGreenThreshold <= 100))
         && (!data.keys().hasAny(['attendanceAmberThreshold']) || (isNonNegNumber(data.attendanceAmberThreshold) && data.attendanceAmberThreshold <= 100))
         && (!data.keys().hasAny(['attendanceEditWindowDays']) || (isNonNegNumber(data.attendanceEditWindowDays) && data.attendanceEditWindowDays <= 365))
@@ -1048,11 +1063,38 @@ service cloud.firestore {
     // ---------------------------------------------------------
 
     match /users/{userId} {
-      // Users can read their own profile; SUPER_ADMIN and ADMIN can view users.
-      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
-      allow list: if isSignedIn() && (isAdmin() || existing().uid == request.auth.uid);
+      // Users can read their own profile or email-linked legacy record; SUPER_ADMIN and ADMIN can view users.
+      allow get: if isValidId(userId)
+        && isSignedIn()
+        && (
+          request.auth.uid == userId
+          || isSuperAdmin()
+          || isAdmin()
+          || (
+            request.auth.token.email != null
+            && resource != null
+            && (
+              existing().email == request.auth.token.email
+              || existing().email == request.auth.token.email.lower()
+            )
+          )
+        );
+      allow list: if isSignedIn()
+        && (
+          isSuperAdmin()
+          || isAdmin()
+          || existing().uid == request.auth.uid
+          || (
+            request.auth.token.email != null
+            && (
+              existing().email == request.auth.token.email
+              || existing().email == request.auth.token.email.lower()
+            )
+          )
+        );
 
-      // Users can create only their own profile doc, or SUPER_ADMIN can create/restore user docs.
+      // Users can create ONLY their own Pending access request (role == null, requestedRole allowlisted),
+      // link an existing email-matched legacy doc preserving role/status, or provision pre-saved org emails.
       allow create: if isValidId(userId)
         && isSignedIn()
         && (
@@ -1064,74 +1106,94 @@ service cloud.firestore {
             && incoming().createdAt == request.time
             && incoming().lastLoginAt == request.time
             && (
-              (incoming().role == 'CONTRIBUTOR' && incoming().status == 'active')
-              || (incoming().role == 'TEACHER' && incoming().status == 'pending')
-              || (isBootstrappedOwner() && incoming().role == 'SUPER_ADMIN' && incoming().status == 'active')
-              // [DEMO SEEDING ONLY — REMOVE BEFORE GOING LIVE]
+              (
+                incoming().role == null
+                && incoming().status in ['Pending', 'pending']
+                && incoming().keys().hasAny(['requestedRole'])
+                && incoming().requestedRole in ['CONTRIBUTOR', 'TEACHER', 'READ_ONLY_MANAGEMENT']
+              )
               || (
-                incoming().status == 'active'
-                && request.auth.token.email == incoming().email
+                isBootstrappedOwner()
+                && incoming().role == 'SUPER_ADMIN'
+                && incoming().status in ['Active', 'active']
+              )
+              || (
+                request.auth.token.email != null
+                && incoming().status in ['Active', 'active']
                 && (
-                  (incoming().email == 'superadmin@bugspotter.in' && incoming().role == 'SUPER_ADMIN')
-                  || (incoming().email == 'admin@bugspotter.in' && incoming().role == 'ADMIN')
-                  || (incoming().email == 'contributor@bugspotter.in' && incoming().role == 'CONTRIBUTOR')
-                  || (incoming().email == 'management@bugspotter.in' && incoming().role == 'READ_ONLY_MANAGEMENT')
+                  (request.auth.token.email.lower() == 'ashwa052@gmail.com' && incoming().email == 'ashwa052@gmail.com' && incoming().role == 'SUPER_ADMIN')
+                  || (request.auth.token.email.lower() == 'snehalbodade31@gmail.com' && incoming().email == 'snehalbodade31@gmail.com' && incoming().role == 'ADMIN')
                 )
               )
             )
           )
+          || (
+            isValidUserProfileUpdate(incoming())
+            && incoming().uid == userId
+            && incoming().uid == request.auth.uid
+            && incoming().lastLoginAt == request.time
+            && incoming().keys().hasAny(['linkedLegacyId'])
+            && isValidId(incoming().linkedLegacyId)
+            && incoming().linkedLegacyId != userId
+            && exists(/databases/$(database)/documents/users/$(incoming().linkedLegacyId))
+            && request.auth.token.email != null
+            && (
+              get(/databases/$(database)/documents/users/$(incoming().linkedLegacyId)).data.email == request.auth.token.email
+              || get(/databases/$(database)/documents/users/$(incoming().linkedLegacyId)).data.email == request.auth.token.email.lower()
+            )
+            && incoming().role == get(/databases/$(database)/documents/users/$(incoming().linkedLegacyId)).data.get('role', null)
+            && incoming().status == get(/databases/$(database)/documents/users/$(incoming().linkedLegacyId)).data.status
+          )
         );
 
-      // Self-updates: lastLoginAt/name/authProvider/mobile only (no role/status escalation).
-      // SUPER_ADMIN: unrestricted updates across any user doc (including restore/profile/role/status).
-      // ADMIN: can approve/reject/activate/deactivate/soft-delete/restore TEACHER accounts (without changing role).
+      // Self-updates: lastLoginAt/name/authProvider/mobile only (role, status, and requestedRole can NEVER be edited by the user).
+      // SUPER_ADMIN ONLY: approve, reject, change anyone's role (including ADMIN), or change account status.
       allow update: if isValidId(userId)
         && isSignedIn()
         && (
           (
             isSuperAdmin()
-            && isValidUserProfileUpdate(incoming())
+            && isValidUserAdminMutation(incoming())
           )
           || (
-            (!existing().keys().hasAny(['uid']) || incoming().uid == existing().uid)
+            isValidUserProfileUpdate(incoming())
+            && request.auth.uid == userId
+            && (!existing().keys().hasAny(['uid']) || incoming().uid == existing().uid)
             && (!existing().keys().hasAny(['email']) || incoming().email == existing().email)
             && (!existing().keys().hasAny(['createdAt']) || incoming().createdAt == existing().createdAt)
-            && (
-              (
-                isValidUserProfileUpdate(incoming())
-                && request.auth.uid == userId
-                && incoming().role == existing().role
-                && incoming().status == existing().status
-                && incoming().diff(existing()).affectedKeys().hasOnly(['lastLoginAt', 'name', 'authProvider', 'mobile'])
-              )
-              || (
-                isAdmin()
-                && request.auth.uid != userId
-                && existing().role == 'TEACHER'
-                && incoming().role == 'TEACHER'
-                && incoming().status in ['active', 'disabled', 'rejected']
-                && isValidUserAdminMutation(incoming())
-                && incoming().diff(existing()).affectedKeys().hasOnly([
-                  'status', 'teacherId',
-                  'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
-                  'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
-                  'restoredAt', 'restoredBy', 'restoredByName'
-                ])
-              )
-            )
+            && incoming().role == existing().role
+            && incoming().status == existing().status
+            && (!existing().keys().hasAny(['requestedRole'])
+              ? !incoming().keys().hasAny(['requestedRole'])
+              : incoming().requestedRole == existing().requestedRole)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['lastLoginAt', 'name', 'authProvider', 'mobile'])
           )
         );
 
-      // SUPER_ADMIN can permanently purge deleted user records.
-      allow delete: if isValidId(userId) && isSuperAdmin();
+      // SUPER_ADMIN can purge user records; or atomic legacy email-link cleanup into users/{request.auth.uid}.
+      allow delete: if isValidId(userId)
+        && (
+          isSuperAdmin()
+          || (
+            isSignedIn()
+            && request.auth.uid != userId
+            && request.auth.token.email != null
+            && (
+              existing().email == request.auth.token.email
+              || existing().email == request.auth.token.email.lower()
+            )
+            && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('linkedLegacyId', '') == userId
+          )
+        );
     }
 
     match /teachers/{teacherId} {
-      // Teachers can read ONLY their own teacher doc; Admins can read all.
+      // Teachers can read ONLY their own teacher doc; Admins and Super Admins can read all.
       allow get: if isValidId(teacherId) && isSignedIn() && (isAdmin() || request.auth.uid == teacherId);
       allow list: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
 
-      // Pending trainer signup or Admin onboarding creation
+      // Pending trainer signup or Super Admin onboarding creation
       allow create: if isValidId(teacherId)
         && isSignedIn()
         && isValidTeacherProfile(incoming())
@@ -1141,21 +1203,17 @@ service cloud.firestore {
           || (
             incoming().createdAt == request.time
             && incoming().updatedAt == request.time
-            && (
-              (
-                incoming().uid == request.auth.uid
-                && incoming().approvalStatus == 'Pending'
-                && incoming().active == false
-                && incoming().assignedBatchIds.size() == 0
-                && !incoming().keys().hasAny(['salaryType', 'baseSalary', 'ratePerLecture', 'facultyProfileId', 'approvedByUid', 'approvedAt'])
-              )
-              || isAdmin()
-            )
+            && incoming().uid == request.auth.uid
+            && incoming().approvalStatus == 'Pending'
+            && incoming().active == false
+            && incoming().assignedBatchIds.size() == 0
+            && !incoming().keys().hasAny(['salaryType', 'baseSalary', 'ratePerLecture', 'facultyProfileId', 'approvedByUid', 'approvedAt'])
           )
         );
 
       // Teachers can edit ONLY their own non-sensitive profile details (no salary, role, approval, or batches).
-      // Admins manage approvals, batch assignments, active state, soft-deletes, restores, and compensation terms.
+      // SUPER_ADMIN ONLY manages teacher approvals, rejections, active status, soft-deletes, and restores.
+      // ADMIN can update non-approval faculty profile details and batch assignments on existing teachers.
       allow update: if isValidId(teacherId)
         && isSignedIn()
         && (
@@ -1176,37 +1234,16 @@ service cloud.firestore {
               )
               || (
                 isAdmin()
-                && (
-                  isValidRestoreTransition()
-                  || incoming().diff(existing()).affectedKeys().hasOnly([
-                    'name', 'phone', 'qualification', 'skills', 'experienceYears', 'experienceSummary',
-                    'photoUrl', 'resumeUrl', 'resumeFileName', 'address', 'bankAccountOrUpi',
-                    'approvalStatus', 'active', 'assignedBatchIds', 'facultyProfileId',
-                    'rejectionReason', 'salaryType', 'baseSalary', 'ratePerLecture',
-                    'approvedByUid', 'approvedAt', 'updatedAt',
-                    'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
-                    'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId',
-                    'restoredAt', 'restoredBy', 'restoredByName'
-                  ])
-                )
+                && incoming().approvalStatus == existing().approvalStatus
+                && incoming().active == existing().active
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'name', 'phone', 'qualification', 'skills', 'experienceYears', 'experienceSummary',
+                  'photoUrl', 'resumeUrl', 'resumeFileName', 'address', 'bankAccountOrUpi',
+                  'assignedBatchIds', 'facultyProfileId', 'salaryType', 'baseSalary', 'ratePerLecture',
+                  'updatedAt'
+                ])
               )
             )
-          )
-          || (
-            isAdmin()
-            && isValidSoftDeleteMeta(incoming())
-            && incoming().isDeleted == true
-            && incoming().deletedBy == request.auth.uid
-            && incoming().deletedAt == request.time
-            && incoming().updatedAt == request.time
-            && incoming().active == false
-            && incoming().assignedBatchIds is list
-            && incoming().assignedBatchIds.size() == 0
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'active', 'assignedBatchIds', 'updatedAt',
-              'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'deletedByEmail',
-              'deletedByRole', 'deleteReason', 'expiresAt', 'originalCollection', 'deleteBatchId'
-            ])
           )
         );
 
@@ -1549,19 +1586,26 @@ service cloud.firestore {
     }
 
     match /auditLogs/{logId} {
-      // Only SUPER_ADMIN / ADMIN read all logs; non-teacher users can read their own log entries.
-      // TEACHER must NOT read auditLogs.
-      allow get: if isValidId(logId) && isSignedIn() && (isSuperAdmin() || (!isTeacherUserDoc() && (isAdmin() || existing().userId == request.auth.uid)));
-      allow list: if isSignedIn() && (isSuperAdmin() || (!isTeacherUserDoc() && (isAdmin() || existing().userId == request.auth.uid)));
+      // Only active non-teacher staff can read logs; TEACHER and non-Active users must NOT read auditLogs.
+      allow get: if isValidId(logId) && isSignedIn() && (isSuperAdmin() || (isActiveAccount() && !isTeacherUserDoc() && (isAdmin() || existing().userId == request.auth.uid)));
+      allow list: if isSignedIn() && (isSuperAdmin() || (isActiveAccount() && !isTeacherUserDoc() && (isAdmin() || existing().userId == request.auth.uid)));
 
-      // Strict CREATE-ONLY for non-super-admins; SUPER_ADMIN can also manage/restore logs.
+      // Strict CREATE-ONLY for active users or self-registration event; SUPER_ADMIN can also manage/restore logs.
       allow create: if isValidId(logId)
         && isSignedIn()
         && isValidAuditLog(incoming())
         && incoming().id == logId
         && (
           isSuperAdmin()
-          || (incoming().userId == request.auth.uid && incoming().timestamp == request.time)
+          || (
+            incoming().userId == request.auth.uid
+            && incoming().timestamp == request.time
+            && (
+              isActiveUser()
+              || isActiveTeacher()
+              || (incoming().category == 'Auth' && incoming().action == 'register')
+            )
+          )
         );
 
       allow update: if isValidId(logId) && isSuperAdmin() && isValidAuditLog(incoming()) && incoming().id == logId;
@@ -1754,21 +1798,30 @@ service cloud.firestore {
     }
 
     match /notifications/{notificationId} {
-      // Users can read ONLY their own notifications; Admin can view operational alerts; Super Admin can view all (including P&L digests).
-      // Salary/Payroll notifications are strictly private to recipientId + Admin/Super Admin.
+      // Users can read ONLY their own notifications when Active; Admin can view operational alerts; Super Admin can view all.
       allow get: if isValidId(notificationId)
         && isSignedIn()
         && (
           isSuperAdmin()
-          || (existing().keys().hasAny(['recipientId']) && existing().recipientId == request.auth.uid)
-          || (isAdmin() && (!existing().keys().hasAny(['role']) || existing().role != 'SUPER_ADMIN'))
-          || (!isTeacherUserDoc() && existing().createdByUid == request.auth.uid && (!existing().keys().hasAny(['category']) || existing().category != 'Payroll'))
+          || (
+            isActiveAccount()
+            && (
+              (existing().keys().hasAny(['recipientId']) && existing().recipientId == request.auth.uid)
+              || (isAdmin() && (!existing().keys().hasAny(['role']) || existing().role != 'SUPER_ADMIN'))
+              || (!isTeacherUserDoc() && existing().createdByUid == request.auth.uid && (!existing().keys().hasAny(['category']) || existing().category != 'Payroll'))
+            )
+          )
         );
       allow list: if isSignedIn()
         && (
           isSuperAdmin()
-          || (existing().keys().hasAny(['recipientId']) && existing().recipientId == request.auth.uid)
-          || (isAdmin() && existing().keys().hasAny(['role']) && existing().role in ['ADMIN', 'ALL', 'TEACHER', 'CONTRIBUTOR', 'STUDENT'])
+          || (
+            isActiveAccount()
+            && (
+              (existing().keys().hasAny(['recipientId']) && existing().recipientId == request.auth.uid)
+              || (isAdmin() && existing().keys().hasAny(['role']) && existing().role in ['ADMIN', 'ALL', 'TEACHER', 'CONTRIBUTOR', 'STUDENT'])
+            )
+          )
         );
       allow create: if isValidId(notificationId)
         && isValidNotification(incoming())
@@ -1784,11 +1837,11 @@ service cloud.firestore {
               || canCreateContent()
               || (
                 isSignedIn()
+                && hasUserDoc()
                 && incoming().category == 'Approvals'
-                && incoming().ruleId == 'rule-teacher-application'
-                && incoming().role == 'ADMIN'
+                && incoming().ruleId in ['rule-teacher-application', 'rule-access-request']
+                && incoming().role == 'SUPER_ADMIN'
                 && !incoming().keys().hasAny(['recipientId'])
-                && exists(/databases/$(database)/documents/teachers/$(request.auth.uid))
               )
             )
           )
@@ -1801,7 +1854,8 @@ service cloud.firestore {
             isAdmin() && isValidRestoreTransition()
           )
           || (
-            isValidNotification(incoming())
+            isActiveAccount()
+            && isValidNotification(incoming())
             && incoming().id == existing().id
             && incoming().createdByUid == existing().createdByUid
             && incoming().createdAt == existing().createdAt
@@ -1854,13 +1908,13 @@ service cloud.firestore {
     }
 
     match /notificationPreferences/{prefUid} {
-      allow get: if isValidId(prefUid) && isSignedIn() && (request.auth.uid == prefUid || isAdmin());
-      allow list: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
+      allow get: if isValidId(prefUid) && isSignedIn() && ((isActiveAccount() && request.auth.uid == prefUid) || isAdmin());
+      allow list: if isAdmin() || (isActiveAccount() && existing().uid == request.auth.uid);
       allow create, update: if isValidId(prefUid)
         && isSignedIn()
         && isValidNotificationPreference(incoming())
         && incoming().uid == prefUid
-        && (isSuperAdmin() || (request.auth.uid == prefUid && incoming().updatedAt == request.time));
+        && (isSuperAdmin() || (isActiveAccount() && request.auth.uid == prefUid && incoming().updatedAt == request.time));
       allow delete: if isValidId(prefUid) && isSuperAdmin();
     }
 
@@ -1880,11 +1934,11 @@ service cloud.firestore {
               || canCreateContent()
               || (
                 isSignedIn()
+                && hasUserDoc()
                 && incoming().category == 'Approvals'
-                && incoming().ruleId == 'rule-teacher-application'
+                && incoming().ruleId in ['rule-teacher-application', 'rule-access-request']
                 && incoming().triggeredByUid == request.auth.uid
                 && incoming().channel == 'in_app'
-                && exists(/databases/$(database)/documents/teachers/$(request.auth.uid))
               )
             )
           )

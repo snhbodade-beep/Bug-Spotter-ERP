@@ -494,7 +494,7 @@ export default function BackupRestorePanel({
 
       {/* Restore Preview & Mode Confirmation Modal */}
       {restoreTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#040b14]/75 backdrop-blur-sm">
           <div className="erp-card w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
             <div className="px-5 py-4 border-b border-erp-border flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">

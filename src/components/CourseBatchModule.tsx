@@ -43,6 +43,9 @@ interface CourseBatchModuleProps {
   teachers?: TeacherProfile[];
   teacherInvites?: TeacherInvite[];
   batchAssignments?: BatchAssignment[];
+  users?: UserProfile[];
+  initialSubTab?: "courses" | "batches" | "faculty";
+  initialFacultyTab?: "profile" | "assignments" | "payroll" | "requests";
   settings?: InstituteSettings | null;
   onAddCourse: (payload: any) => void;
   onDeleteCourse?: (course: Course, reason?: string) => Promise<void>;
@@ -81,6 +84,8 @@ interface CourseBatchModuleProps {
     }
   ) => Promise<void>;
   onRejectTeacher?: (teacher: TeacherProfile, rejectionReason: string) => Promise<void>;
+  onApproveAccessRequest?: (targetUser: UserProfile) => Promise<void>;
+  onRejectAccessRequest?: (targetUser: UserProfile, rejectionReason: string) => Promise<void>;
   onAssignTeacherBatches?: (
     teacher: TeacherProfile,
     batchIds: string[],
@@ -127,6 +132,9 @@ export default function CourseBatchModule({
   teachers = [],
   teacherInvites = [],
   batchAssignments = [],
+  users = [],
+  initialSubTab,
+  initialFacultyTab,
   settings,
   onAddCourse,
   onDeleteCourse,
@@ -146,6 +154,8 @@ export default function CourseBatchModule({
   onRevokeTeacherInvite,
   onApproveTeacher,
   onRejectTeacher,
+  onApproveAccessRequest,
+  onRejectAccessRequest,
   onAssignTeacherBatches,
   onToggleTeacherActive,
   onResetTeacherRole,
@@ -160,13 +170,15 @@ export default function CourseBatchModule({
     isAdminOrSuperRole(currentUser?.role) || currentUser?.role === "READ_ONLY_MANAGEMENT";
   const canEditFaculty = isAdminOrSuperRole(currentUser?.role);
 
-  const [activeTab, setActiveTab] = useState<"courses" | "batches" | "faculty">(viewMode);
+  const [activeTab, setActiveTab] = useState<"courses" | "batches" | "faculty">(
+    initialSubTab || viewMode
+  );
   const [selectedCourseIds, setSelectedCourseIds] = useState<string[]>([]);
   const [selectedBatchIds, setSelectedBatchIds] = useState<string[]>([]);
 
   useEffect(() => {
-    setActiveTab(viewMode);
-  }, [viewMode]);
+    setActiveTab(initialSubTab || viewMode);
+  }, [initialSubTab, viewMode]);
 
   // Add course modal/form states
   const [showCourseForm, setShowCourseForm] = useState(false);
@@ -972,6 +984,8 @@ export default function CourseBatchModule({
           settings={settings}
           canEdit={canEditFaculty}
           currentUserRole={currentUser?.role}
+          initialTab={initialFacultyTab}
+          users={users}
           teachers={teachers}
           teacherInvites={teacherInvites}
           batchAssignments={batchAssignments}
@@ -993,6 +1007,8 @@ export default function CourseBatchModule({
           onRevokeTeacherInvite={onRevokeTeacherInvite}
           onApproveTeacher={onApproveTeacher}
           onRejectTeacher={onRejectTeacher}
+          onApproveAccessRequest={onApproveAccessRequest}
+          onRejectAccessRequest={onRejectAccessRequest}
           onAssignTeacherBatches={onAssignTeacherBatches}
           onToggleTeacherActive={onToggleTeacherActive}
           onResetTeacherRole={onResetTeacherRole}
@@ -1004,7 +1020,7 @@ export default function CourseBatchModule({
       {/* MODAL: SOFT DELETE COURSE OR BATCH */}
       {softDeleteTarget && (
         <div
-          className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4 z-50"
+          className="fixed inset-0 bg-[#040b14]/75 backdrop-blur-sm flex items-center justify-center p-4 z-50"
           role="dialog"
           aria-modal="true"
         >

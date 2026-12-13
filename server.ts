@@ -517,8 +517,7 @@ const defaultSettings = {
   gstNumber: "27AAACB3489G1Z8",
   discountPolicy: "Maximum up to 15% on direct counselor approval. Regular reference programs apply.",
   gracePeriodDays: 5,
-  taxRate: 18,
-  showDemoSwitcher: true
+  taxRate: 18
 };
 
 const defaultLogs = [
@@ -755,9 +754,6 @@ function migrateServerDbV1ToV2(parsed: any, backupFileName: string) {
     ...defaultSettings,
     ...(cloned.settings || {})
   };
-  if (typeof cloned.settings.showDemoSwitcher !== "boolean") {
-    cloned.settings.showDemoSwitcher = true;
-  }
 
   cloned.logs = Array.isArray(cloned.logs) ? cloned.logs : [];
   cloned.notifications = Array.isArray(cloned.notifications) ? cloned.notifications : [];
@@ -895,10 +891,6 @@ function readDB() {
   }
   if (!parsed.authLockouts || typeof parsed.authLockouts !== "object") {
     parsed.authLockouts = {};
-    dirty = true;
-  }
-  if (parsed.settings && typeof parsed.settings.showDemoSwitcher !== "boolean") {
-    parsed.settings.showDemoSwitcher = true;
     dirty = true;
   }
   if (!Array.isArray(parsed.exportHistory)) {
@@ -1188,52 +1180,6 @@ app.post("/api/auth/login", (req, res) => {
   writeDB(db);
 
   res.json({ token, user: sanitizeUser(user), message: "Access GRANTED." });
-});
-
-// Demo Switcher Endpoint (only enabled when settings.showDemoSwitcher !== false)
-app.post("/api/auth/demo-switch", (req, res) => {
-  const db = readDB();
-  if (db.settings?.showDemoSwitcher === false || process.env.DISABLE_DEMO_SWITCHER === "true") {
-    return res.status(403).json({ error: "Demo Login Switcher is disabled in settings." });
-  }
-  const { email } = req.body || {};
-  if (!email) {
-    return res.status(400).json({ error: "Target demo email is required." });
-  }
-  const emailLower = String(email).trim().toLowerCase();
-  const user = db.users.find((u: any) => u.email.toLowerCase() === emailLower);
-  if (!user) {
-    return res.status(404).json({ error: "Demo user not found." });
-  }
-  if (user.status === "Disabled") {
-    return res.status(403).json({ error: "Demo account is disabled." });
-  }
-  if (isAccountLocked(user.lockedUntil, Date.now())) {
-    const remainingMs = getRemainingLockMs(user.lockedUntil, Date.now());
-    return res.status(423).json({
-      error: `Account '${user.email}' is currently locked (${formatRemainingLockTime(remainingMs)} remaining).`,
-      lockedUntil: user.lockedUntil,
-      remainingMs
-    });
-  }
-
-  const token = jwt.sign(
-    { id: user.id, email: user.email, role: user.role, name: user.name },
-    JWT_SECRET,
-    { expiresIn: "10h" }
-  );
-  setSessionCookie(req, res, token);
-
-  appendAuditLog(
-    db,
-    "Auth",
-    "Login",
-    `Demo role switch sign-in: ${user.name} (${user.role}).`,
-    user.email,
-    user.role
-  );
-  writeDB(db);
-  res.json({ token, user: sanitizeUser(user) });
 });
 
 // Logout Endpoint (allowed for any authenticated or unauthenticated role at any time)
@@ -2026,7 +1972,6 @@ app.put("/api/settings", requireWriteAccess("globalSettings"), (req, res) => {
     discountPolicy,
     gracePeriodDays,
     taxRate,
-    showDemoSwitcher,
     userEmail,
     userRole
   } = req.body;
@@ -2040,8 +1985,7 @@ app.put("/api/settings", requireWriteAccess("globalSettings"), (req, res) => {
     gstNumber: gstNumber || db.settings.gstNumber,
     discountPolicy: discountPolicy || db.settings.discountPolicy,
     gracePeriodDays: gracePeriodDays !== undefined ? Number(gracePeriodDays) : db.settings.gracePeriodDays,
-    taxRate: taxRate !== undefined ? Number(taxRate) : db.settings.taxRate,
-    showDemoSwitcher: showDemoSwitcher !== undefined ? Boolean(showDemoSwitcher) : db.settings.showDemoSwitcher
+    taxRate: taxRate !== undefined ? Number(taxRate) : db.settings.taxRate
   };
 
   appendAuditLog(

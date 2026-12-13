@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Briefcase,
@@ -33,6 +33,7 @@ import {
   TeacherProfile,
   TrainerBatchAssignment,
   TrainerPayroll,
+  User as UserProfile,
   UserRole
 } from "../types";
 import {
@@ -43,6 +44,7 @@ import {
   toPaise
 } from "../utils/money";
 import { computePayrollNetPayablePaise } from "../services/erpFirestore";
+import { formatTimestampReadable, normalizeAccountStatus, REQUESTABLE_ROLES } from "../utils/rbac";
 
 interface FacultyManagementPanelProps {
   facultyProfiles: FacultyProfile[];
@@ -52,7 +54,9 @@ interface FacultyManagementPanelProps {
   courses: Course[];
   settings?: InstituteSettings | null;
   canEdit: boolean;
-  currentUserRole?: UserRole;
+  currentUserRole?: UserRole | null;
+  initialTab?: "profile" | "assignments" | "payroll" | "requests";
+  users?: UserProfile[];
   teachers?: TeacherProfile[];
   teacherInvites?: TeacherInvite[];
   batchAssignments?: BatchAssignment[];
@@ -88,6 +92,8 @@ interface FacultyManagementPanelProps {
     }
   ) => Promise<void>;
   onRejectTeacher?: (teacher: TeacherProfile, rejectionReason: string) => Promise<void>;
+  onApproveAccessRequest?: (targetUser: UserProfile) => Promise<void>;
+  onRejectAccessRequest?: (targetUser: UserProfile, rejectionReason: string) => Promise<void>;
   onAssignTeacherBatches?: (
     teacher: TeacherProfile,
     batchIds: string[],
@@ -122,6 +128,8 @@ export default function FacultyManagementPanel({
   settings,
   canEdit,
   currentUserRole,
+  initialTab,
+  users = [],
   teachers = [],
   teacherInvites = [],
   batchAssignments = [],
@@ -138,15 +146,23 @@ export default function FacultyManagementPanel({
   onRevokeTeacherInvite,
   onApproveTeacher,
   onRejectTeacher,
+  onApproveAccessRequest,
+  onRejectAccessRequest,
   onAssignTeacherBatches,
   onToggleTeacherActive,
   onResetTeacherRole,
   onDeleteTeacher,
   onDeleteTeacherDocument
 }: FacultyManagementPanelProps) {
+  const isSuperAdmin = currentUserRole === "SUPER_ADMIN";
   const [innerTab, setInnerTab] = useState<"profile" | "assignments" | "payroll" | "requests">(
-    "profile"
+    initialTab && (initialTab !== "requests" || isSuperAdmin) ? initialTab : "profile"
   );
+  useEffect(() => {
+    if (initialTab && (initialTab !== "requests" || isSuperAdmin)) {
+      setInnerTab(initialTab);
+    }
+  }, [initialTab, isSuperAdmin]);
   const [bannerNotice, setBannerNotice] = useState("");
   const [bannerError, setBannerError] = useState("");
 
@@ -232,7 +248,9 @@ export default function FacultyManagementPanel({
   const [savingTeacherAction, setSavingTeacherAction] = useState(false);
 
   const [rejectingTeacher, setRejectingTeacher] = useState<TeacherProfile | null>(null);
+  const [rejectingUser, setRejectingUser] = useState<UserProfile | null>(null);
   const [rejectReason, setRejectReason] = useState("");
+  const [busyAccessUid, setBusyAccessUid] = useState<string | null>(null);
 
   const [managingBatchesTeacher, setManagingBatchesTeacher] = useState<TeacherProfile | null>(null);
   const [managedBatchIds, setManagedBatchIds] = useState<string[]>([]);
@@ -642,6 +660,74 @@ export default function FacultyManagementPanel({
     [teachers]
   );
 
+  // Unified pending approval queue: pending /users docs (any requestedRole) + any unmatched pending trainer apps
+  const pendingAccessEntries = useMemo(() => {
+    const entries: Array<{
+      key: string;
+      user: UserProfile | null;
+      teacher: TeacherProfile | null;
+      name: string;
+      email: string;
+      requestedRole: string;
+      requestedRoleLabel: string;
+      createdAt?: string;
+      authProvider?: string;
+    }> = [];
+    const seenKeys = new Set<string>();
+
+    const formatReqLabel = (roleVal?: string | null) =>
+      REQUESTABLE_ROLES.find((r) => r.value === roleVal)?.label || roleVal || "Contributor";
+
+    for (const u of users) {
+      if (u.isDeleted) continue;
+      if (normalizeAccountStatus(u.status) !== "pending") continue;
+      const uidKey = u.uid || u.id;
+      const emailLower = (u.email || "").toLowerCase();
+      const matchedTeacher =
+        pendingTeachers.find(
+          (t) => t.uid === uidKey || t.email.toLowerCase() === emailLower
+        ) ||
+        teachers.find(
+          (t) =>
+            t.approvalStatus === "Pending" &&
+            (t.uid === uidKey || t.email.toLowerCase() === emailLower)
+        ) ||
+        null;
+      const reqRole = u.requestedRole || (matchedTeacher ? "TEACHER" : "CONTRIBUTOR");
+      seenKeys.add(uidKey);
+      if (emailLower) seenKeys.add(emailLower);
+      entries.push({
+        key: uidKey,
+        user: u,
+        teacher: matchedTeacher,
+        name: u.name || matchedTeacher?.name || emailLower || "Applicant",
+        email: u.email,
+        requestedRole: reqRole,
+        requestedRoleLabel: formatReqLabel(reqRole),
+        createdAt: u.createdAt,
+        authProvider: u.authProvider || "password"
+      });
+    }
+
+    for (const t of pendingTeachers) {
+      const emailLower = (t.email || "").toLowerCase();
+      if (seenKeys.has(t.uid) || (emailLower && seenKeys.has(emailLower))) continue;
+      entries.push({
+        key: t.uid,
+        user: null,
+        teacher: t,
+        name: t.name,
+        email: t.email,
+        requestedRole: "TEACHER",
+        requestedRoleLabel: "Teacher",
+        createdAt: t.createdAt,
+        authProvider: "password"
+      });
+    }
+
+    return entries;
+  }, [users, pendingTeachers, teachers]);
+
   const buildInviteUrl = (inv: TeacherInvite) => {
     const origin =
       typeof window !== "undefined" ? `${window.location.origin}${window.location.pathname}` : "";
@@ -667,7 +753,7 @@ export default function FacultyManagementPanel({
 
   const handleCreateInviteSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canEdit || !onCreateTeacherInvite) return;
+    if (!isSuperAdmin || !onCreateTeacherInvite) return;
     setBannerError("");
     if (!inviteName.trim() || !inviteEmail.trim()) {
       showError("Provide both trainer name and email address.");
@@ -689,9 +775,28 @@ export default function FacultyManagementPanel({
     }
   };
 
+  const handleApproveGeneralUser = async (targetUser: UserProfile) => {
+    if (!isSuperAdmin || !onApproveAccessRequest) return;
+    const uid = targetUser.uid || targetUser.id;
+    setBusyAccessUid(uid);
+    setBannerError("");
+    try {
+      await onApproveAccessRequest(targetUser);
+      const reqLabel =
+        REQUESTABLE_ROLES.find((r) => r.value === targetUser.requestedRole)?.label ||
+        targetUser.requestedRole ||
+        "Contributor";
+      showNotice(`Approved ${targetUser.name} (${targetUser.email}) as ${reqLabel}.`);
+    } catch (err: any) {
+      showError(err?.message || "Failed to approve access request.");
+    } finally {
+      setBusyAccessUid(null);
+    }
+  };
+
   const handleConfirmApprove = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canEdit || !approvingTeacher || !onApproveTeacher) return;
+    if (!isSuperAdmin || !approvingTeacher || !onApproveTeacher) return;
     setSavingTeacherAction(true);
     try {
       const basePaise =
@@ -719,18 +824,23 @@ export default function FacultyManagementPanel({
 
   const handleConfirmReject = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canEdit || !rejectingTeacher || !onRejectTeacher) return;
+    if (!isSuperAdmin) return;
+    const reason = rejectReason.trim() || "Access request declined by Super Admin.";
     setSavingTeacherAction(true);
     try {
-      await onRejectTeacher(
-        rejectingTeacher,
-        rejectReason.trim() || "Application declined by administrator."
-      );
-      showNotice(`Declined trainer application for ${rejectingTeacher.name}.`);
-      setRejectingTeacher(null);
-      setRejectReason("");
+      if (rejectingTeacher && onRejectTeacher) {
+        await onRejectTeacher(rejectingTeacher, reason);
+        showNotice(`Declined trainer application for ${rejectingTeacher.name}.`);
+        setRejectingTeacher(null);
+        setRejectReason("");
+      } else if (rejectingUser && onRejectAccessRequest) {
+        await onRejectAccessRequest(rejectingUser, reason);
+        showNotice(`Declined access request for ${rejectingUser.name} (${rejectingUser.email}).`);
+        setRejectingUser(null);
+        setRejectReason("");
+      }
     } catch (err: any) {
-      showError(err?.message || "Failed to reject trainer application.");
+      showError(err?.message || "Failed to reject request.");
     } finally {
       setSavingTeacherAction(false);
     }
@@ -809,7 +919,7 @@ export default function FacultyManagementPanel({
             >
               Payroll ({trainerPayrolls.length})
             </button>
-            {canEdit && (
+            {isSuperAdmin && (
               <button
                 type="button"
                 onClick={() => setInnerTab("requests")}
@@ -820,9 +930,9 @@ export default function FacultyManagementPanel({
                 }`}
               >
                 <span>Requests &amp; Access</span>
-                {pendingTeachers.length > 0 && (
+                {pendingAccessEntries.length > 0 && (
                   <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-[var(--erp-warning)] text-white">
-                    {pendingTeachers.length}
+                    {pendingAccessEntries.length}
                   </span>
                 )}
               </button>
@@ -1689,8 +1799,8 @@ export default function FacultyManagementPanel({
         </div>
       )}
 
-      {/* ================= TAB 4: TEACHER REQUESTS, INVITES & ACCESS ================= */}
-      {innerTab === "requests" && canEdit && (
+      {/* ================= TAB 4: PENDING ACCESS REQUESTS, TRAINER APPLICATIONS & INVITES (SUPER_ADMIN ONLY) ================= */}
+      {innerTab === "requests" && isSuperAdmin && (
         <div className="space-y-6">
           {/* Invite Generator */}
           <div className="erp-card p-5 space-y-4">
@@ -1701,7 +1811,7 @@ export default function FacultyManagementPanel({
                   <span>Invite a Trainer / Instructor</span>
                 </h4>
                 <p className="text-xs text-erp-muted">
-                  Generate a direct Join-as-Trainer onboarding link. Invited trainers still wait in Pending status until approved with batch assignments.
+                  Generate a direct Join-as-Trainer onboarding link. Invited trainers still wait in Pending status until approved by the Super Admin.
                 </p>
               </div>
             </div>
@@ -1814,204 +1924,190 @@ export default function FacultyManagementPanel({
             )}
           </div>
 
-          {/* Pending Trainer Applications */}
+          {/* Pending Access & Role Approval Queue (All Requestable Roles) */}
           <div className="erp-card p-5 space-y-4">
             <div className="flex justify-between items-center border-b border-erp-border pb-3">
               <div>
                 <h4 className="text-sm font-bold text-erp-ink">
-                  Pending Trainer Applications ({pendingTeachers.length})
+                  Pending Access &amp; Role Approval Requests ({pendingAccessEntries.length})
                 </h4>
                 <p className="text-xs text-erp-muted">
-                  Review credentials, qualifications, and resumes before approving portal access and assigning initial batches.
+                  Review new user sign-ups and trainer applications. Only the Super Admin can approve, reject, or assign roles.
                 </p>
               </div>
             </div>
 
-            {pendingTeachers.length > 0 ? (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                {pendingTeachers.map((t) => (
-                  <div key={t.uid} className="erp-subcard p-4 space-y-3">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        {t.photoUrl ? (
-                          <img
-                            src={t.photoUrl}
-                            alt={t.name}
-                            className="w-11 h-11 rounded-[10px] object-cover border border-erp-border shrink-0"
-                          />
-                        ) : (
-                          <div className="w-11 h-11 rounded-[10px] bg-gradient-to-br from-[#3730A3] to-[#6366F1] text-white font-bold text-sm flex items-center justify-center shrink-0">
-                            {(t.name || "T").charAt(0).toUpperCase()}
-                          </div>
-                        )}
-                        <div className="min-w-0">
-                          <div className="font-bold text-sm text-erp-ink truncate">{t.name}</div>
-                          <div className="text-[11px] font-mono text-erp-muted truncate">{t.email}</div>
-                          <div className="text-[11px] font-mono text-erp-muted">{t.phone}</div>
-                        </div>
-                      </div>
-                      <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-[var(--erp-warning-soft)] text-[var(--erp-warning-ink)] border border-[var(--erp-warning-border)] shrink-0">
-                        Pending
-                      </span>
-                    </div>
+            {pendingAccessEntries.length > 0 ? (
+              <div className="erp-table-wrap overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="erp-table-head text-[10px] uppercase tracking-wider font-bold">
+                      <th className="p-3.5">Applicant</th>
+                      <th className="p-3.5">Requested Role</th>
+                      <th className="p-3.5">Details / Credentials</th>
+                      <th className="p-3.5 text-center">Status</th>
+                      <th className="p-3.5 text-right">Super Admin Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pendingAccessEntries.map((entry) => {
+                      const t = entry.teacher;
+                      const u = entry.user;
+                      const isEntryBusy = busyAccessUid === entry.key;
 
-                    <div className="grid grid-cols-2 gap-2 text-[11px] pt-1 border-t border-erp-border">
-                      <div>
-                        <span className="text-erp-muted block">Qualification</span>
-                        <span className="font-semibold text-erp-ink">{t.qualification || "—"}</span>
-                      </div>
-                      <div>
-                        <span className="text-erp-muted block">Experience</span>
-                        <span className="font-mono font-semibold text-erp-ink">
-                          {t.experienceYears} year(s)
-                        </span>
-                      </div>
-                    </div>
-
-                    {t.skills && t.skills.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {t.skills.map((skill, idx) => (
-                          <span
-                            key={idx}
-                            className="px-2 py-0.5 rounded text-[10px] font-semibold bg-[var(--erp-primary-soft)] text-erp-primary border border-[var(--erp-primary-soft-border)]"
-                          >
-                            {skill}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    {(t.resumeUrl || t.resumeFileName || t.photoUrl) && (
-                      <div className="text-[11px] flex flex-wrap items-center gap-3 text-erp-muted">
-                        {(t.resumeUrl || t.resumeFileName) && (
-                          <span className="inline-flex items-center gap-1.5">
-                            <FileText className="w-3.5 h-3.5 text-erp-primary shrink-0" />
-                            {t.resumeUrl ? (
-                              <a
-                                href={t.resumeUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="text-erp-primary hover:underline font-semibold inline-flex items-center gap-1"
-                              >
-                                <span>{t.resumeFileName || "View Uploaded Resume"}</span>
-                                <ExternalLink className="w-3 h-3" />
-                              </a>
+                      return (
+                        <tr key={entry.key} className="erp-table-row text-erp-ink align-top">
+                          <td className="p-3.5">
+                            <div className="flex items-center gap-2.5">
+                              {t?.photoUrl ? (
+                                <img
+                                  src={t.photoUrl}
+                                  alt={entry.name}
+                                  className="w-9 h-9 rounded-[8px] object-cover border border-erp-border shrink-0"
+                                />
+                              ) : (
+                                <div className="w-9 h-9 rounded-[8px] bg-gradient-to-br from-[#22d3ee] to-[#0ea5e9] text-[#04111d] font-bold text-xs flex items-center justify-center shrink-0">
+                                  {(entry.name || "U").charAt(0).toUpperCase()}
+                                </div>
+                              )}
+                              <div>
+                                <div className="font-bold text-erp-ink">{entry.name}</div>
+                                <div className="text-[11px] font-mono text-erp-muted">{entry.email}</div>
+                                {entry.createdAt && (
+                                  <div className="text-[10px] text-erp-muted">
+                                    Submitted: {formatTimestampReadable(entry.createdAt)}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                          <td className="p-3.5">
+                            <span className="inline-block px-2.5 py-1 rounded-md text-[11px] font-bold bg-[var(--erp-primary-soft)] text-erp-primary border border-[var(--erp-primary-soft-border)]">
+                              {entry.requestedRoleLabel}
+                            </span>
+                            <div className="text-[10px] font-mono text-erp-muted mt-1">
+                              {entry.requestedRole}
+                            </div>
+                          </td>
+                          <td className="p-3.5 text-[11px] text-erp-muted space-y-1">
+                            {t ? (
+                              <>
+                                <div>
+                                  <strong className="text-erp-ink">{t.qualification || "Trainer"}</strong> &middot;{" "}
+                                  {t.experienceYears} yr(s) &middot; {t.phone}
+                                </div>
+                                {t.skills && t.skills.length > 0 && (
+                                  <div className="flex flex-wrap gap-1">
+                                    {t.skills.slice(0, 4).map((skill, idx) => (
+                                      <span
+                                        key={idx}
+                                        className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[var(--erp-bg-subtle)] border border-erp-border text-erp-ink"
+                                      >
+                                        {skill}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                                {(t.resumeUrl || t.resumeFileName) && (
+                                  <div>
+                                    {t.resumeUrl ? (
+                                      <a
+                                        href={t.resumeUrl}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="text-erp-primary hover:underline font-semibold inline-flex items-center gap-1"
+                                      >
+                                        <span>{t.resumeFileName || "View Resume"}</span>
+                                        <ExternalLink className="w-3 h-3" />
+                                      </a>
+                                    ) : (
+                                      <span className="font-mono">{t.resumeFileName}</span>
+                                    )}
+                                  </div>
+                                )}
+                              </>
                             ) : (
-                              <span className="font-mono">{t.resumeFileName}</span>
+                              <div>
+                                Standard Sign-Up ({entry.authProvider || "password"}) &middot; Awaiting role activation
+                              </div>
                             )}
-                            {canEdit && onDeleteTeacherDocument && (
-                              <button
-                                type="button"
-                                title="Move resume document reference to Recycle Bin"
-                                onClick={() => {
-                                  setSoftDeleteReason("");
-                                  setSoftDeleteModal({
-                                    title: "Move Resume Reference to Recycle Bin?",
-                                    subtitle: `${t.name} · ${t.resumeFileName || "Resume"}`,
-                                    detail:
-                                      "Removes the resume reference from the trainer profile while keeping the file intact in Firebase Storage for recovery.",
-                                    onConfirm: (reason) =>
-                                      onDeleteTeacherDocument({
-                                        entityType: "teacher",
-                                        entityId: t.uid,
-                                        entityName: t.name,
-                                        documentKind: "resume",
-                                        documentLabel: "Trainer Resume",
-                                        fileUrl: t.resumeUrl,
-                                        fileName: t.resumeFileName,
-                                        reason
-                                      })
-                                  });
-                                }}
-                                className="p-0.5 text-erp-muted hover:text-[var(--erp-danger)] rounded"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                              </button>
-                            )}
-                          </span>
-                        )}
-                        {t.photoUrl && canEdit && onDeleteTeacherDocument && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSoftDeleteReason("");
-                              setSoftDeleteModal({
-                                title: "Move Trainer Photo Reference to Recycle Bin?",
-                                subtitle: t.name,
-                                detail:
-                                  "Clears the profile photo reference while preserving the uploaded Storage file.",
-                                onConfirm: (reason) =>
-                                  onDeleteTeacherDocument({
-                                    entityType: "teacher",
-                                    entityId: t.uid,
-                                    entityName: t.name,
-                                    documentKind: "teacherPhoto",
-                                    documentLabel: "Trainer Profile Photo",
-                                    fileUrl: t.photoUrl,
-                                    reason
-                                  })
-                              });
-                            }}
-                            className="text-[10px] text-erp-muted hover:text-[var(--erp-danger)] inline-flex items-center gap-1 underline"
-                          >
-                            <Trash2 className="w-3 h-3" /> Remove Photo
-                          </button>
-                        )}
-                      </div>
-                    )}
-
-                    <div className="flex flex-wrap gap-2 pt-2 border-t border-erp-border">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setApprovingTeacher(t);
-                          setApproveBatchIds(t.assignedBatchIds || []);
-                          setApproveSubjectRole("Lead Instructor");
-                          setApproveHoursPerWeek("10");
-                          setApproveSalaryType("Fixed Monthly");
-                          setApproveBaseRupees("40000");
-                          setApproveRateRupees("1500");
-                        }}
-                        className="flex-1 erp-btn-primary px-3 py-2 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
-                      >
-                        <UserCheck className="w-3.5 h-3.5" /> Approve &amp; Assign Batches
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRejectingTeacher(t);
-                          setRejectReason("");
-                        }}
-                        className="erp-btn px-3 py-2 text-xs font-semibold bg-[var(--erp-danger-soft)] text-[var(--erp-danger-ink)] border border-[var(--erp-danger-border)] inline-flex items-center gap-1.5"
-                      >
-                        <XCircle className="w-3.5 h-3.5" /> Reject
-                      </button>
-                      {canEdit && onDeleteTeacher && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSoftDeleteReason("");
-                            setSoftDeleteModal({
-                              title: "Move Trainer Application to Recycle Bin?",
-                              subtitle: `${t.name} (${t.email})`,
-                              detail:
-                                "Soft-deletes the trainer application and revokes portal sign-in access immediately.",
-                              onConfirm: (reason) => onDeleteTeacher(t, reason)
-                            });
-                          }}
-                          title={`Move ${t.name} to Recycle Bin`}
-                          className="erp-btn px-2.5 py-2 text-xs font-semibold text-erp-muted hover:text-[var(--erp-danger)] hover:bg-[var(--erp-danger-soft)] border border-erp-border inline-flex items-center"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
+                          </td>
+                          <td className="p-3.5 text-center">
+                            <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-[var(--erp-warning-soft)] text-[var(--erp-warning-ink)] border border-[var(--erp-warning-border)]">
+                              Pending
+                            </span>
+                          </td>
+                          <td className="p-3.5 text-right whitespace-nowrap">
+                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                              {t ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={isEntryBusy}
+                                    onClick={() => {
+                                      setApprovingTeacher(t);
+                                      setApproveBatchIds(t.assignedBatchIds || []);
+                                      setApproveSubjectRole("Lead Instructor");
+                                      setApproveHoursPerWeek("10");
+                                      setApproveSalaryType("Fixed Monthly");
+                                      setApproveBaseRupees("40000");
+                                      setApproveRateRupees("1500");
+                                    }}
+                                    className="erp-btn-primary px-3 py-1.5 text-[11px] font-semibold inline-flex items-center gap-1"
+                                  >
+                                    <UserCheck className="w-3.5 h-3.5" /> Approve &amp; Assign Batches
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isEntryBusy}
+                                    onClick={() => {
+                                      setRejectingTeacher(t);
+                                      setRejectingUser(null);
+                                      setRejectReason("");
+                                    }}
+                                    className="erp-btn px-3 py-1.5 text-[11px] font-semibold bg-[var(--erp-danger-soft)] text-[var(--erp-danger-ink)] border border-[var(--erp-danger-border)] inline-flex items-center gap-1"
+                                  >
+                                    <XCircle className="w-3.5 h-3.5" /> Reject
+                                  </button>
+                                </>
+                              ) : (
+                                u && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={isEntryBusy || !onApproveAccessRequest}
+                                      onClick={() => handleApproveGeneralUser(u)}
+                                      className="erp-btn-primary px-3 py-1.5 text-[11px] font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                                    >
+                                      <UserCheck className="w-3.5 h-3.5" />
+                                      <span>{isEntryBusy ? "Approving..." : "Approve"}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isEntryBusy || !onRejectAccessRequest}
+                                      onClick={() => {
+                                        setRejectingTeacher(null);
+                                        setRejectingUser(u);
+                                        setRejectReason("");
+                                      }}
+                                      className="erp-btn px-3 py-1.5 text-[11px] font-semibold bg-[var(--erp-danger-soft)] text-[var(--erp-danger-ink)] border border-[var(--erp-danger-border)] inline-flex items-center gap-1 disabled:opacity-50"
+                                    >
+                                      <XCircle className="w-3.5 h-3.5" /> Reject
+                                    </button>
+                                  </>
+                                )
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             ) : (
               <div className="p-6 text-center text-xs text-erp-muted erp-subcard">
-                No pending trainer signup applications right now.
+                No pending access requests or trainer applications right now.
               </div>
             )}
           </div>
@@ -2295,7 +2391,7 @@ export default function FacultyManagementPanel({
 
       {/* MODAL: EDIT PAYROLL */}
       {editingPayroll && (
-        <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-[#040b14]/75 backdrop-blur-sm flex items-center justify-center p-4 z-50">
           <form onSubmit={handleSavePayrollEdit} className="erp-card w-full max-w-lg p-6 space-y-4">
             <div className="flex justify-between items-center border-b border-erp-border pb-3">
               <div>
@@ -2431,7 +2527,7 @@ export default function FacultyManagementPanel({
 
       {/* MODAL: MARK AS PAID (CREATES LINKED TRAINER SALARIES EXPENSE) */}
       {markingPaidPayroll && (
-        <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-[#040b14]/75 backdrop-blur-sm flex items-center justify-center p-4 z-50">
           <form onSubmit={handleConfirmMarkPaid} className="erp-card w-full max-w-md p-6 space-y-4">
             <div className="flex justify-between items-center border-b border-erp-border pb-3">
               <div>
@@ -2533,7 +2629,7 @@ export default function FacultyManagementPanel({
 
       {/* MODAL: SALARY SLIP */}
       {slipPayroll && (
-        <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-[#040b14]/75 backdrop-blur-sm flex items-center justify-center p-4 z-50">
           <div className="erp-card w-full max-w-xl p-6 space-y-5">
             {(() => {
               const fac = facultyProfiles.find((f) => f.id === slipPayroll.facultyId);
@@ -2665,7 +2761,7 @@ export default function FacultyManagementPanel({
 
       {/* MODAL: PER-TRAINER SALARY HISTORY */}
       {historyFaculty && (
-        <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-[#040b14]/75 backdrop-blur-sm flex items-center justify-center p-4 z-50">
           <div className="erp-card w-full max-w-2xl p-6 space-y-4 max-h-[85vh] overflow-y-auto">
             <div className="flex justify-between items-center border-b border-erp-border pb-3">
               <div>
@@ -2749,7 +2845,7 @@ export default function FacultyManagementPanel({
       )}
       {/* MODAL: APPROVE TEACHER & ASSIGN BATCHES */}
       {approvingTeacher && (
-        <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-[#040b14]/75 backdrop-blur-sm flex items-center justify-center p-4 z-50">
           <form
             onSubmit={handleConfirmApprove}
             className="erp-card w-full max-w-lg p-6 space-y-4 max-h-[90vh] overflow-y-auto"
@@ -2901,20 +2997,26 @@ export default function FacultyManagementPanel({
         </div>
       )}
 
-      {/* MODAL: REJECT TEACHER APPLICATION */}
-      {rejectingTeacher && (
-        <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+      {/* MODAL: REJECT ACCESS REQUEST OR TRAINER APPLICATION */}
+      {(rejectingTeacher || rejectingUser) && (
+        <div className="fixed inset-0 bg-[#040b14]/75 backdrop-blur-sm flex items-center justify-center p-4 z-50">
           <form onSubmit={handleConfirmReject} className="erp-card w-full max-w-md p-6 space-y-4">
             <div className="flex justify-between items-center border-b border-erp-border pb-3">
               <div>
-                <h4 className="text-base font-bold text-erp-ink">Reject Trainer Application</h4>
+                <h4 className="text-base font-bold text-erp-ink">
+                  {rejectingTeacher ? "Reject Trainer Application" : "Reject Access Request"}
+                </h4>
                 <p className="text-xs text-erp-muted">
-                  {rejectingTeacher.name} &middot; {rejectingTeacher.email}
+                  {(rejectingTeacher || rejectingUser)?.name} &middot;{" "}
+                  {(rejectingTeacher || rejectingUser)?.email}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setRejectingTeacher(null)}
+                onClick={() => {
+                  setRejectingTeacher(null);
+                  setRejectingUser(null);
+                }}
                 className="text-erp-muted hover:text-erp-ink text-xl font-mono"
               >
                 &times;
@@ -2929,7 +3031,7 @@ export default function FacultyManagementPanel({
                 rows={3}
                 maxLength={500}
                 required
-                placeholder="Explain why the application is declined..."
+                placeholder="Explain why the request is declined..."
                 value={rejectReason}
                 onChange={(e) => setRejectReason(e.target.value)}
                 className="erp-input w-full p-3 text-xs"
@@ -2939,7 +3041,10 @@ export default function FacultyManagementPanel({
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setRejectingTeacher(null)}
+                onClick={() => {
+                  setRejectingTeacher(null);
+                  setRejectingUser(null);
+                }}
                 className="erp-btn-secondary px-4 py-2 text-xs font-semibold"
               >
                 Cancel
@@ -2958,7 +3063,7 @@ export default function FacultyManagementPanel({
 
       {/* MODAL: MANAGE BATCH ASSIGNMENTS FOR APPROVED TEACHER */}
       {managingBatchesTeacher && (
-        <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-[#040b14]/75 backdrop-blur-sm flex items-center justify-center p-4 z-50">
           <form
             onSubmit={handleSaveManagedBatches}
             className="erp-card w-full max-w-lg p-6 space-y-4 max-h-[90vh] overflow-y-auto"
@@ -3063,7 +3168,7 @@ export default function FacultyManagementPanel({
       {/* MODAL: SOFT DELETE FACULTY / TEACHER / DOCUMENT */}
       {softDeleteModal && (
         <div
-          className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4 z-50"
+          className="fixed inset-0 bg-[#040b14]/75 backdrop-blur-sm flex items-center justify-center p-4 z-50"
           role="dialog"
           aria-modal="true"
         >

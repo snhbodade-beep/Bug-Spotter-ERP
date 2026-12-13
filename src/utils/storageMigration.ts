@@ -136,9 +136,6 @@ export function migrateDbV1ToV2(rawDb: any): any {
     ...defaultSettings,
     ...(isPlainObject(cloned.settings) ? cloned.settings : {})
   };
-  if (typeof cloned.settings.showDemoSwitcher !== "boolean") {
-    cloned.settings.showDemoSwitcher = true;
-  }
   cloned.resetTokens = isPlainObject(cloned.resetTokens) ? cloned.resetTokens : {};
   cloned.authLockouts = isPlainObject(cloned.authLockouts) ? cloned.authLockouts : {};
 
@@ -261,10 +258,6 @@ export function loadAndMigrateLocalDB(): MigrationLoadResult {
     }
     if (!isPlainObject(parsed.authLockouts)) {
       parsed.authLockouts = {};
-      touched = true;
-    }
-    if (isPlainObject(parsed.settings) && typeof parsed.settings.showDemoSwitcher !== "boolean") {
-      parsed.settings.showDemoSwitcher = true;
       touched = true;
     }
     if (!Array.isArray(parsed.exportHistory)) {

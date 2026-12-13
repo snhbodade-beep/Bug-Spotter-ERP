@@ -5,6 +5,8 @@ export type UserRole =
   | "READ_ONLY_MANAGEMENT"
   | "TEACHER";
 
+export type RequestableRole = "CONTRIBUTOR" | "TEACHER" | "READ_ONLY_MANAGEMENT";
+
 export type AuthProviderType = "password" | "google";
 
 export type AccountStatus = "active" | "disabled" | "pending" | "rejected";
@@ -31,10 +33,12 @@ export interface User extends SoftDeleteFields {
   name: string;
   email: string;
   mobile?: string;
-  role: UserRole;
+  role: UserRole | null;
+  requestedRole?: RequestableRole | null;
   status: AccountStatus;
   teacherId?: string;
   inviteId?: string;
+  linkedLegacyId?: string;
   createdAt?: any;
   lastLoginAt?: any;
   authProvider: AuthProviderType;
@@ -356,7 +360,6 @@ export interface InstituteSettings {
   discountPolicy: string;
   gracePeriodDays: number;
   taxRate: number;
-  showDemoSwitcher?: boolean;
   attendanceGreenThreshold?: number;
   attendanceAmberThreshold?: number;
   attendanceEditWindowDays?: number;

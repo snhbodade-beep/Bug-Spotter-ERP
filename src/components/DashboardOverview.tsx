@@ -37,7 +37,6 @@ import {
   subPaise,
   toPaise
 } from "../utils/money";
-import { useIsDarkMode } from "../utils/useIsDarkMode";
 import { canCreateRecords, ROLE_META } from "../utils/rbac";
 
 interface DashboardOverviewProps {
@@ -61,7 +60,6 @@ export default function DashboardOverview({
   onTriggerReminders,
   reminderStatus
 }: DashboardOverviewProps) {
-  const isDark = useIsDarkMode();
   const canScanOverdues = canCreateRecords(currentUser?.role);
   const currentUid = currentUser?.uid || currentUser?.id || "";
   const ownCounts = React.useMemo(
@@ -73,7 +71,7 @@ export default function DashboardOverview({
     }),
     [students, expenses, courses, batches, currentUid]
   );
-  const roleMeta = currentUser ? ROLE_META[currentUser.role] : null;
+  const roleMeta = currentUser?.role ? ROLE_META[currentUser.role] : null;
   const CURRENT_DATE_STR = "2026-06-02";
   const currentDate = new Date(CURRENT_DATE_STR);
 
@@ -384,45 +382,71 @@ export default function DashboardOverview({
     }));
   }, [students, courses]);
 
-  // Palette colors aligned with theme tokens (indigo, mint/cyan, amber, rose)
-  const COLORS = isDark
-    ? ["#8B5CF6", "#22D3EE", "#F59E0B", "#F43F5E", "#6366F1", "#34D399"]
-    : ["#3730A3", "#34D399", "#F59E0B", "#F43F5E", "#6366F1", "#10B981"];
+  // Palette colors aligned with cyan/teal/amber/blue/danger dark glass design tokens
+  const COLORS = ["#22d3ee", "#fbbf24", "#2dd4bf", "#0ea5e9", "#f87171", "#38bdf8"];
 
-  const chartPalette = isDark
-    ? {
-        primary: "#8B5CF6",
-        indigo: "#6366F1",
-        mint: "#22D3EE",
-        amber: "#F59E0B",
-        rose: "#F43F5E",
-        grid: "#334155",
-        axis: "#94A3B8",
-        tooltipBg: "#1E293B",
-        tooltipBorder: "#334155",
-        tooltipText: "#F1F5F9"
-      }
-    : {
-        primary: "#3730A3",
-        indigo: "#6366F1",
-        mint: "#34D399",
-        amber: "#F59E0B",
-        rose: "#F43F5E",
-        grid: "#E5E3F5",
-        axis: "#6B7280",
-        tooltipBg: "#FFFFFF",
-        tooltipBorder: "#E5E3F5",
-        tooltipText: "#1E1B4B"
-      };
+  const chartPalette = {
+    primary: "#22d3ee",
+    indigo: "#0ea5e9",
+    mint: "#2dd4bf",
+    amber: "#fbbf24",
+    rose: "#f87171",
+    grid: "rgba(148, 163, 184, 0.12)",
+    axis: "#94a3b8",
+    tooltipBg: "rgba(7, 18, 31, 0.94)",
+    tooltipBorder: "rgba(34, 211, 238, 0.26)",
+    tooltipText: "#ffffff"
+  };
 
   const tooltipStyle: React.CSSProperties = {
     backgroundColor: chartPalette.tooltipBg,
     borderColor: chartPalette.tooltipBorder,
     borderRadius: "12px",
     color: chartPalette.tooltipText,
-    boxShadow: "0 10px 25px rgba(15, 23, 42, 0.14)",
+    boxShadow: "0 14px 32px rgba(2, 8, 18, 0.55)",
     fontSize: "12px"
   };
+
+  const formattedGreetingDate = React.useMemo(() => {
+    try {
+      return new Date().toLocaleDateString("en-US", {
+        weekday: "long",
+        month: "long",
+        day: "numeric",
+        year: "numeric"
+      });
+    } catch {
+      return CURRENT_DATE_STR;
+    }
+  }, []);
+
+  const revenueSparkPoints = React.useMemo(() => {
+    const vals = revenueTrendData.map((d) => Number(d.RevenueCollected || 0));
+    if (vals.length < 2) return null;
+    const slice = vals.slice(-8);
+    const min = Math.min(...slice);
+    const max = Math.max(...slice);
+    const span = Math.max(1, max - min);
+    return slice
+      .map((v, i) => {
+        const x = Math.round((i / (slice.length - 1)) * 72);
+        const y = Math.round(24 - ((v - min) / span) * 18);
+        return `${x},${y}`;
+      })
+      .join(" ");
+  }, [revenueTrendData]);
+
+  const profitMarginPct = React.useMemo(() => {
+    if (activeRevenue <= 0) return 0;
+    return Math.max(0, Math.min(100, Math.round((activeNetProfit / activeRevenue) * 100)));
+  }, [activeRevenue, activeNetProfit]);
+
+  const collectionRatePct = React.useMemo(() => {
+    const totalPayable = students.reduce((acc, s) => addPaise(acc, safePaise(s.netPayable)), 0);
+    if (totalPayable <= 0) return 0;
+    const collected = Math.max(0, subPaise(totalPayable, aggregateOutstanding));
+    return Math.max(0, Math.min(100, Math.round((collected / totalPayable) * 100)));
+  }, [students, aggregateOutstanding]);
 
   const formatChartTooltip = (val: any) => {
     try {
@@ -436,21 +460,21 @@ export default function DashboardOverview({
     <div id="dashboard-overview" className="space-y-8">
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
-          <h2 className="text-2xl font-bold text-erp-ink tracking-tight">
-            Enterprise Financial &amp; Admission Analytics
+          <h2 className="text-2xl font-semibold text-white tracking-tight">
+            Welcome back, {currentUser?.name || "Operator"}
           </h2>
-          <p className="text-erp-muted text-sm mt-0.5">Real-time institute operations with time-based filters.</p>
+          <p className="text-slate-400 text-xs mt-1">{formattedGreetingDate}</p>
         </div>
-        <div className="flex flex-wrap gap-2 items-center">
-          <div className="bg-[var(--erp-bg-subtle)] p-1 rounded-[10px] flex items-center border border-erp-border">
+        <div className="flex flex-wrap gap-2.5 items-center">
+          <div className="bg-[var(--erp-bg-subtle)] p-1 rounded-[10px] flex items-center border border-[var(--erp-border)]">
             {(["today", "week", "month", "year"] as const).map((p) => (
               <button
                 key={p}
                 onClick={() => setSelectedPeriod(p)}
-                className={`px-3 py-1.5 text-xs font-semibold capitalize rounded-[8px] transition-all whitespace-nowrap ${
+                className={`px-3 py-1.5 text-xs font-semibold capitalize rounded-[8px] transition-all whitespace-nowrap cursor-pointer ${
                   selectedPeriod === p
-                    ? "bg-erp-card text-erp-ink shadow-xs"
-                    : "text-erp-muted hover:text-erp-ink"
+                    ? "erp-sidebar-active text-white"
+                    : "text-slate-400 hover:text-white"
                 }`}
               >
                 {p}
@@ -461,59 +485,59 @@ export default function DashboardOverview({
           {canScanOverdues && (
             <button
               onClick={onTriggerReminders}
-              className="erp-btn inline-flex items-center gap-1.5 px-3.5 py-2 border border-[var(--erp-warning-border)] bg-[var(--erp-warning-soft)] hover:brightness-95 text-[var(--erp-warning-ink)] text-xs font-semibold whitespace-nowrap shrink-0"
+              className="erp-btn inline-flex items-center gap-1.5 px-3.5 py-2 border border-[var(--erp-warning-border)] bg-[var(--erp-warning-soft)] hover:brightness-110 text-[#fcd34d] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <AlertTriangle className="w-3.5 h-3.5 text-[var(--erp-warning)] shrink-0" />
+              <AlertTriangle className="w-3.5 h-3.5 text-[#fbbf24] shrink-0" />
               <span>Scan Overdues</span>
             </button>
           )}
-          <div className="erp-subcard text-erp-muted px-3 py-2 text-xs font-mono flex items-center gap-2 whitespace-nowrap shrink-0">
-            <span className="w-2 h-2 rounded-full bg-erp-accent shrink-0"></span>
-            ACTIVE CONSOLIDATION • {CURRENT_DATE_STR}
+          <div className="erp-subcard text-slate-300 px-3 py-2 text-xs font-mono flex items-center gap-2 whitespace-nowrap shrink-0">
+            <span className="w-2 h-2 rounded-full bg-[#2dd4bf] shrink-0"></span>
+            CONSOLIDATION &middot; {CURRENT_DATE_STR}
           </div>
         </div>
       </div>
 
       {/* Role-Specific Dashboard Banner */}
       {currentUser && roleMeta && (
-        <div className="erp-card p-5 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 border-l-4 border-l-[var(--erp-primary)]">
+        <div className="erp-card p-5 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold uppercase tracking-wider ${roleMeta.badgeClasses}`}
+                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[10px] font-bold uppercase tracking-wider ${roleMeta.badgeClasses}`}
               >
                 <ShieldCheck className="w-3 h-3" />
                 {roleMeta.label}
               </span>
-              <h3 className="text-sm font-bold text-erp-ink">
+              <h3 className="text-sm font-semibold text-white">
                 {currentUser.role === "SUPER_ADMIN" && "System Governance & Full Institute Oversight"}
                 {currentUser.role === "ADMIN" && "Campus Operations & Student Directory Oversight"}
                 {currentUser.role === "CONTRIBUTOR" && "Contributor Workspace — My Submitted Records"}
                 {currentUser.role === "READ_ONLY_MANAGEMENT" && "Executive Management Read-Only Briefing"}
               </h3>
             </div>
-            <p className="text-xs text-erp-muted">{roleMeta.summary}</p>
+            <p className="text-xs text-slate-400">{roleMeta.summary}</p>
           </div>
 
           {currentUser.role === "CONTRIBUTOR" && (
             <div className="flex flex-wrap gap-2 text-[11px] font-semibold">
-              <span className="erp-subcard px-3 py-1.5 inline-flex items-center gap-1.5 text-erp-ink tabular-nums">
-                <FolderCheck className="w-3.5 h-3.5 text-[var(--erp-success)]" />
+              <span className="erp-subcard px-3 py-1.5 inline-flex items-center gap-1.5 text-white tabular-nums">
+                <FolderCheck className="w-3.5 h-3.5 text-[#2dd4bf]" />
                 My Students: {ownCounts.students}
               </span>
-              <span className="erp-subcard px-3 py-1.5 inline-flex items-center gap-1.5 text-erp-ink tabular-nums">
-                <FolderCheck className="w-3.5 h-3.5 text-erp-primary" />
+              <span className="erp-subcard px-3 py-1.5 inline-flex items-center gap-1.5 text-white tabular-nums">
+                <FolderCheck className="w-3.5 h-3.5 text-[#22d3ee]" />
                 My Expenses: {ownCounts.expenses}
               </span>
-              <span className="erp-subcard px-3 py-1.5 inline-flex items-center gap-1.5 text-erp-ink tabular-nums">
+              <span className="erp-subcard px-3 py-1.5 inline-flex items-center gap-1.5 text-white tabular-nums">
                 My Courses/Batches: {ownCounts.courses + ownCounts.batches}
               </span>
             </div>
           )}
 
           {currentUser.role === "READ_ONLY_MANAGEMENT" && (
-            <div className="erp-subcard px-3.5 py-2 text-xs text-erp-muted inline-flex items-center gap-2 shrink-0">
-              <Eye className="w-4 h-4 text-erp-accent" />
+            <div className="erp-subcard px-3.5 py-2 text-xs text-slate-300 inline-flex items-center gap-2 shrink-0">
+              <Eye className="w-4 h-4 text-[#22d3ee]" />
               <span>View-only executive mode (create, edit &amp; delete actions disabled)</span>
             </div>
           )}
@@ -521,93 +545,151 @@ export default function DashboardOverview({
       )}
 
       {reminderStatus && (
-        <div className="bg-[var(--erp-success-soft)] border border-[var(--erp-success-border)] text-[var(--erp-success-ink)] p-3.5 rounded-[12px] text-sm flex items-center gap-2 font-medium">
-          <CheckCircle className="w-4 h-4 text-[var(--erp-success)] shrink-0" />
+        <div className="bg-[var(--erp-success-soft)] border border-[var(--erp-success-border)] text-[#5eead4] p-3.5 rounded-[12px] text-sm flex items-center gap-2 font-medium">
+          <CheckCircle className="w-4 h-4 text-[#2dd4bf] shrink-0" />
           <span>{reminderStatus}</span>
         </div>
       )}
 
       {/* KPI Stats Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="erp-kpi-card p-5 flex items-start justify-between gap-3">
-          <div className="space-y-1.5 min-w-0">
-            <span className="text-xs text-erp-muted uppercase font-semibold tracking-wider block">
-              Revenue ({selectedPeriod})
-            </span>
-            <div className="text-2xl font-extrabold text-erp-ink tabular-nums tracking-tight">
-              {formatINRFromPaise(activeRevenue)}
-            </div>
-            <div className="inline-flex items-center gap-1 text-xs text-[var(--erp-success-ink)] font-semibold">
-              <ArrowUpRight className="w-3.5 h-3.5 text-[var(--erp-success)] shrink-0" />
-              <span>Real-time admissions yield</span>
+        <div className="erp-kpi-card p-5 flex flex-col justify-between gap-3">
+          <div className="flex items-start justify-between gap-3">
+            <span className="text-xs text-slate-400 font-medium">Revenue ({selectedPeriod})</span>
+            <div className="p-2.5 bg-cyan-400/10 border border-cyan-400/20 text-[#22d3ee] rounded-[12px] shrink-0">
+              <Wallet className="w-4 h-4" />
             </div>
           </div>
-          <div className="p-3 bg-[var(--erp-primary-soft)] text-erp-primary rounded-[12px] shrink-0">
-            <Wallet className="w-5 h-5" />
+          <div className="flex items-end justify-between gap-2">
+            <div className="space-y-1.5 min-w-0">
+              <div className="text-2xl font-bold text-white tabular-nums tracking-tight">
+                {formatINRFromPaise(activeRevenue)}
+              </div>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--erp-success-soft)] border border-[var(--erp-success-border)] text-[11px] text-[#5eead4] font-semibold">
+                <ArrowUpRight className="w-3 h-3 text-[#2dd4bf] shrink-0" />
+                Admissions yield
+              </span>
+            </div>
+            {revenueSparkPoints && (
+              <svg viewBox="0 0 72 28" className="w-16 h-7 shrink-0" aria-hidden="true">
+                <polyline
+                  fill="none"
+                  stroke="#22d3ee"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  points={revenueSparkPoints}
+                />
+              </svg>
+            )}
           </div>
         </div>
 
-        <div className="erp-kpi-card p-5 flex items-start justify-between gap-3">
+        <div className="erp-kpi-card p-5 flex flex-col justify-between gap-3">
+          <div className="flex items-start justify-between gap-3">
+            <span className="text-xs text-slate-400 font-medium">Expenses ({selectedPeriod})</span>
+            <div className="p-2.5 bg-cyan-400/10 border border-cyan-400/20 text-[#22d3ee] rounded-[12px] shrink-0">
+              <TrendingDown className="w-4 h-4" />
+            </div>
+          </div>
           <div className="space-y-1.5 min-w-0">
-            <span className="text-xs text-erp-muted uppercase font-semibold tracking-wider block">
-              Expenses ({selectedPeriod})
-            </span>
-            <div className="text-2xl font-extrabold text-erp-ink tabular-nums tracking-tight">
+            <div className="text-2xl font-bold text-white tabular-nums tracking-tight">
               {formatINRFromPaise(activeExpense)}
             </div>
-            <div className="inline-flex items-center gap-1 text-xs text-[var(--erp-danger-ink)] font-semibold">
-              <TrendingDown className="w-3.5 h-3.5 text-[var(--erp-danger)] shrink-0" />
-              <span>Operational disbursements</span>
-            </div>
-          </div>
-          <div className="p-3 bg-[var(--erp-danger-soft)] text-[var(--erp-danger)] rounded-[12px] shrink-0">
-            <TrendingDown className="w-5 h-5" />
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--erp-danger-soft)] border border-[var(--erp-danger-border)] text-[11px] text-[#fca5a5] font-semibold">
+              <TrendingDown className="w-3 h-3 text-[#f87171] shrink-0" />
+              Operational outflow
+            </span>
           </div>
         </div>
 
-        <div className="erp-kpi-card p-5 flex items-start justify-between gap-3">
-          <div className="space-y-1.5 min-w-0">
-            <span className="text-xs text-erp-muted uppercase font-semibold tracking-wider block">
-              Net Profit ({selectedPeriod})
-            </span>
-            <div
-              className={`text-2xl font-extrabold tabular-nums tracking-tight ${
-                activeNetProfit >= 0 ? "text-[var(--erp-success-ink)]" : "text-[var(--erp-danger-ink)]"
-              }`}
-            >
-              {formatINRFromPaise(activeNetProfit)}
-            </div>
-            <div className="inline-flex items-center gap-1 text-xs text-erp-muted font-medium">
-              <Activity className="w-3.5 h-3.5 text-erp-primary shrink-0" />
-              <span>Tax &amp; overheads margin</span>
+        <div className="erp-kpi-card p-5 flex flex-col justify-between gap-3">
+          <div className="flex items-start justify-between gap-3">
+            <span className="text-xs text-slate-400 font-medium">Net Profit ({selectedPeriod})</span>
+            <div className="p-2.5 bg-cyan-400/10 border border-cyan-400/20 text-[#22d3ee] rounded-[12px] shrink-0">
+              <TrendingUp className="w-4 h-4" />
             </div>
           </div>
-          <div
-            className={`p-3 rounded-[12px] shrink-0 ${
-              activeNetProfit >= 0
-                ? "bg-[var(--erp-accent-soft)] text-[var(--erp-accent-ink)]"
-                : "bg-[var(--erp-danger-soft)] text-[var(--erp-danger)]"
-            }`}
-          >
-            <TrendingUp className="w-5 h-5" />
+          <div className="flex items-end justify-between gap-2">
+            <div className="space-y-1.5 min-w-0">
+              <div
+                className={`text-2xl font-bold tabular-nums tracking-tight ${
+                  activeNetProfit >= 0 ? "text-white" : "text-[#fca5a5]"
+                }`}
+              >
+                {formatINRFromPaise(activeNetProfit)}
+              </div>
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-semibold ${
+                  activeNetProfit >= 0
+                    ? "bg-[var(--erp-success-soft)] border-[var(--erp-success-border)] text-[#5eead4]"
+                    : "bg-[var(--erp-danger-soft)] border-[var(--erp-danger-border)] text-[#fca5a5]"
+                }`}
+              >
+                <Activity className="w-3 h-3 shrink-0" />
+                {activeRevenue > 0 ? `${profitMarginPct}% margin` : "Margin"}
+              </span>
+            </div>
+            {activeRevenue > 0 && (
+              <svg viewBox="0 0 44 26" className="w-12 h-7 shrink-0" aria-hidden="true">
+                <path
+                  d="M6 22 A 16 16 0 0 1 38 22"
+                  fill="none"
+                  stroke="rgba(148,163,184,0.22)"
+                  strokeWidth="4"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M6 22 A 16 16 0 0 1 38 22"
+                  fill="none"
+                  stroke={activeNetProfit >= 0 ? "#2dd4bf" : "#f87171"}
+                  strokeWidth="4"
+                  strokeLinecap="round"
+                  strokeDasharray={`${Math.round((profitMarginPct / 100) * 50.2)} 60`}
+                />
+              </svg>
+            )}
           </div>
         </div>
 
-        <div className="erp-kpi-card p-5 flex items-start justify-between gap-3">
-          <div className="space-y-1.5 min-w-0">
-            <span className="text-xs text-erp-muted uppercase font-semibold tracking-wider block">
-              Outstanding Accounts
-            </span>
-            <div className="text-2xl font-extrabold text-erp-ink tabular-nums tracking-tight">
-              {formatINRFromPaise(aggregateOutstanding)}
-            </div>
-            <div className="inline-flex items-center gap-1.5 text-xs text-[var(--erp-warning-ink)] font-semibold">
-              <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--erp-warning)] shrink-0"></span>
-              <span>{formatINRFromPaise(overdueValue)} defaults registered</span>
+        <div className="erp-kpi-card p-5 flex flex-col justify-between gap-3">
+          <div className="flex items-start justify-between gap-3">
+            <span className="text-xs text-slate-400 font-medium">Outstanding Accounts</span>
+            <div className="p-2.5 bg-cyan-400/10 border border-cyan-400/20 text-[#22d3ee] rounded-[12px] shrink-0">
+              <AlertTriangle className="w-4 h-4" />
             </div>
           </div>
-          <div className="p-3 bg-[var(--erp-warning-soft)] text-[var(--erp-warning)] rounded-[12px] shrink-0">
-            <AlertTriangle className="w-5 h-5" />
+          <div className="flex items-end justify-between gap-2">
+            <div className="space-y-1.5 min-w-0">
+              <div className="text-2xl font-bold text-white tabular-nums tracking-tight">
+                {formatINRFromPaise(aggregateOutstanding)}
+              </div>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--erp-warning-soft)] border border-[var(--erp-warning-border)] text-[11px] text-[#fcd34d] font-semibold">
+                {formatINRFromPaise(overdueValue)} overdue
+              </span>
+            </div>
+            {students.length > 0 && (
+              <div className="flex flex-col items-center shrink-0">
+                <svg viewBox="0 0 44 26" className="w-12 h-7" aria-hidden="true">
+                  <path
+                    d="M6 22 A 16 16 0 0 1 38 22"
+                    fill="none"
+                    stroke="rgba(148,163,184,0.22)"
+                    strokeWidth="4"
+                    strokeLinecap="round"
+                  />
+                  <path
+                    d="M6 22 A 16 16 0 0 1 38 22"
+                    fill="none"
+                    stroke="#22d3ee"
+                    strokeWidth="4"
+                    strokeLinecap="round"
+                    strokeDasharray={`${Math.round((collectionRatePct / 100) * 50.2)} 60`}
+                  />
+                </svg>
+                <span className="text-[9px] font-mono text-[#22d3ee] tabular-nums">{collectionRatePct}% paid</span>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -814,13 +896,13 @@ export default function DashboardOverview({
               <AreaChart data={revenueTrendData} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
                 <defs>
                   <linearGradient id="revenueTrendGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor={chartPalette.mint} stopOpacity={0.28} />
-                    <stop offset="95%" stopColor={chartPalette.mint} stopOpacity={0} />
+                    <stop offset="5%" stopColor="#2dd4bf" stopOpacity={0.34} />
+                    <stop offset="95%" stopColor="#2dd4bf" stopOpacity={0} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke={chartPalette.grid} />
-                <XAxis dataKey="name" stroke={chartPalette.axis} fontSize={11} tickLine={false} />
-                <YAxis stroke={chartPalette.axis} fontSize={11} tickLine={false} />
+                <CartesianGrid strokeDasharray="3 3" stroke={chartPalette.grid} vertical={false} />
+                <XAxis dataKey="name" stroke={chartPalette.axis} fontSize={11} tickLine={false} axisLine={false} />
+                <YAxis stroke={chartPalette.axis} fontSize={11} tickLine={false} axisLine={false} />
                 <Tooltip
                   contentStyle={tooltipStyle}
                   itemStyle={{ color: chartPalette.tooltipText }}
@@ -830,7 +912,7 @@ export default function DashboardOverview({
                 <Area
                   type="monotone"
                   dataKey="RevenueCollected"
-                  stroke={chartPalette.mint}
+                  stroke="#22d3ee"
                   strokeWidth={2.5}
                   fillOpacity={1}
                   fill="url(#revenueTrendGrad)"
@@ -903,9 +985,9 @@ export default function DashboardOverview({
             </div>
             <SafeChartContainer className="h-56" minHeight={224}>
               <BarChart data={monthlyRevenueData} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke={chartPalette.grid} />
-                <XAxis dataKey="month" stroke={chartPalette.axis} fontSize={11} tickLine={false} />
-                <YAxis stroke={chartPalette.axis} fontSize={11} tickLine={false} />
+                <CartesianGrid strokeDasharray="3 3" stroke={chartPalette.grid} vertical={false} />
+                <XAxis dataKey="month" stroke={chartPalette.axis} fontSize={11} tickLine={false} axisLine={false} />
+                <YAxis stroke={chartPalette.axis} fontSize={11} tickLine={false} axisLine={false} />
                 <Tooltip
                   contentStyle={tooltipStyle}
                   itemStyle={{ color: chartPalette.tooltipText }}
@@ -924,9 +1006,9 @@ export default function DashboardOverview({
             </div>
             <SafeChartContainer className="h-56" minHeight={224}>
               <BarChart data={courseRevenueData} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke={chartPalette.grid} />
-                <XAxis dataKey="courseName" stroke={chartPalette.axis} fontSize={10} tickLine={false} />
-                <YAxis stroke={chartPalette.axis} fontSize={11} tickLine={false} />
+                <CartesianGrid strokeDasharray="3 3" stroke={chartPalette.grid} vertical={false} />
+                <XAxis dataKey="courseName" stroke={chartPalette.axis} fontSize={10} tickLine={false} axisLine={false} />
+                <YAxis stroke={chartPalette.axis} fontSize={11} tickLine={false} axisLine={false} />
                 <Tooltip
                   contentStyle={tooltipStyle}
                   itemStyle={{ color: chartPalette.tooltipText }}
@@ -999,14 +1081,14 @@ export default function DashboardOverview({
             <div>
               <h3 className="font-bold text-erp-ink text-base">Course-wise Outstanding Dues</h3>
               <p className="text-xs mb-4 text-[var(--erp-danger-ink)] font-medium">
-                ⚠️ Live uncollected tuition liabilities pending payment tranche schedules.
+                Live uncollected tuition liabilities pending payment tranche schedules.
               </p>
             </div>
             <SafeChartContainer className="h-56" minHeight={224}>
               <BarChart data={courseOutstandingDuesData} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke={chartPalette.grid} />
-                <XAxis dataKey="courseName" stroke={chartPalette.axis} fontSize={10} tickLine={false} />
-                <YAxis stroke={chartPalette.axis} fontSize={11} tickLine={false} />
+                <CartesianGrid strokeDasharray="3 3" stroke={chartPalette.grid} vertical={false} />
+                <XAxis dataKey="courseName" stroke={chartPalette.axis} fontSize={10} tickLine={false} axisLine={false} />
+                <YAxis stroke={chartPalette.axis} fontSize={11} tickLine={false} axisLine={false} />
                 <Tooltip
                   contentStyle={tooltipStyle}
                   itemStyle={{ color: chartPalette.tooltipText }}

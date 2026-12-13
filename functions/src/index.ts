@@ -33,7 +33,8 @@ async function assertCallerRole(uid: string, allowedRoles: string[]) {
     throw new HttpsError("permission-denied", "User profile not found.");
   }
   const data = snap.data() || {};
-  if (data.isDeleted === true || data.status !== "active" || !allowedRoles.includes(String(data.role))) {
+  const statusLower = String(data.status || "").trim().toLowerCase();
+  if (data.isDeleted === true || statusLower !== "active" || !allowedRoles.includes(String(data.role))) {
     throw new HttpsError("permission-denied", "Insufficient privileges for this operation.");
   }
   return data;
@@ -47,10 +48,12 @@ async function syncClaimsForUid(uid: string) {
     return;
   }
   const userData = userSnap.data() || {};
-  const role = String(userData.role || "CONTRIBUTOR");
+  const role = userData.role ? String(userData.role) : null;
   const isUserDeleted = userData.isDeleted === true;
   let isTeacherDeleted = false;
-  let status = isUserDeleted ? "disabled" : String(userData.status || "active");
+  const rawStatus = String(userData.status || "Pending");
+  let status = isUserDeleted ? "Disabled" : rawStatus;
+  const isActiveStatus = !isUserDeleted && rawStatus.toLowerCase() === "active";
 
   let assignedBatchIds: string[] = [];
   if (role === "TEACHER" && !isUserDeleted) {
@@ -59,7 +62,7 @@ async function syncClaimsForUid(uid: string) {
       const tData = teacherSnap.data() || {};
       if (tData.isDeleted === true) {
         isTeacherDeleted = true;
-        status = "disabled";
+        status = "Disabled";
         assignedBatchIds = [];
       } else if (Array.isArray(tData.assignedBatchIds)) {
         assignedBatchIds = tData.assignedBatchIds.slice(0, 30).map((b: unknown) => String(b));
@@ -68,10 +71,10 @@ async function syncClaimsForUid(uid: string) {
   }
 
   await auth.setCustomUserClaims(uid, {
-    role,
+    role: isActiveStatus ? role : null,
     status,
     isDeleted: isUserDeleted || isTeacherDeleted,
-    teacherId: role === "TEACHER" && !isUserDeleted && !isTeacherDeleted ? uid : null,
+    teacherId: role === "TEACHER" && isActiveStatus && !isTeacherDeleted ? uid : null,
     assignedBatchIds
   });
 }
@@ -119,7 +122,7 @@ export const approveTeacherApplication = onCall(
       throw new HttpsError("unauthenticated", "Authentication is required.");
     }
     const actorUid = request.auth.uid;
-    const actor = await assertCallerRole(actorUid, ["SUPER_ADMIN", "ADMIN"]);
+    const actor = await assertCallerRole(actorUid, ["SUPER_ADMIN"]);
 
     const {
       teacherUid,
@@ -159,8 +162,7 @@ export const approveTeacherApplication = onCall(
 
     if (decision === "reject") {
       batch.update(userRef, {
-        role: "TEACHER",
-        status: "rejected"
+        status: "Rejected"
       });
       batch.update(teacherRef, {
         approvalStatus: "Rejected",
@@ -172,9 +174,9 @@ export const approveTeacherApplication = onCall(
       await batch.commit();
 
       await getAuth().setCustomUserClaims(teacherUid, {
-        role: "TEACHER",
-        status: "rejected",
-        teacherId: teacherUid,
+        role: null,
+        status: "Rejected",
+        teacherId: null,
         assignedBatchIds: []
       });
 
@@ -301,7 +303,7 @@ export const approveTeacherApplication = onCall(
 
     batch.update(userRef, {
       role: "TEACHER",
-      status: "active",
+      status: "Active",
       teacherId: teacherUid
     });
     batch.update(teacherRef, {
@@ -319,7 +321,7 @@ export const approveTeacherApplication = onCall(
 
     await getAuth().setCustomUserClaims(teacherUid, {
       role: "TEACHER",
-      status: "active",
+      status: "Active",
       teacherId: teacherUid,
       assignedBatchIds: cleanBatchIds
     });
@@ -403,7 +405,7 @@ export const manageTeacherAccount = onCall(
       throw new HttpsError("unauthenticated", "Authentication is required.");
     }
     const actorUid = request.auth.uid;
-    const actor = await assertCallerRole(actorUid, ["SUPER_ADMIN", "ADMIN"]);
+    const actor = await assertCallerRole(actorUid, ["SUPER_ADMIN"]);
 
     const { teacherUid, action, nextRole } = (request.data || {}) as {
       teacherUid?: string;
@@ -438,7 +440,7 @@ export const manageTeacherAccount = onCall(
         throw new HttpsError("invalid-argument", "Invalid target role.");
       }
       const batch = db.batch();
-      batch.update(userRef, { role: targetRole, status: "active" });
+      batch.update(userRef, { role: targetRole, status: "Active" });
       if (teacherSnap.exists) {
         batch.update(teacherRef, {
           active: false,
@@ -450,7 +452,7 @@ export const manageTeacherAccount = onCall(
 
       await getAuth().setCustomUserClaims(teacherUid, {
         role: targetRole,
-        status: "active",
+        status: "Active",
         teacherId: null,
         assignedBatchIds: []
       });
@@ -522,7 +524,7 @@ export const manageTeacherAccount = onCall(
 
     const activating = action === "activate";
     const batch = db.batch();
-    batch.update(userRef, { status: activating ? "active" : "disabled" });
+    batch.update(userRef, { status: activating ? "Active" : "Disabled" });
     if (teacherSnap.exists) {
       batch.update(teacherRef, {
         active: activating,
@@ -532,9 +534,9 @@ export const manageTeacherAccount = onCall(
     await batch.commit();
 
     await getAuth().setCustomUserClaims(teacherUid, {
-      role: "TEACHER",
-      status: activating ? "active" : "disabled",
-      teacherId: teacherUid,
+      role: activating ? "TEACHER" : null,
+      status: activating ? "Active" : "Disabled",
+      teacherId: activating ? teacherUid : null,
       assignedBatchIds: Array.isArray(teacherData.assignedBatchIds) ? teacherData.assignedBatchIds : []
     });
 

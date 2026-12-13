@@ -82,7 +82,6 @@ export function formatRemainingLockTime(ms: number): string {
 // --- Per-User Unsaved Form Draft Persistence ---
 
 const DRAFT_PREFIX = "bugspotter_drafts_";
-const DEMO_SWITCHER_PREF_KEY = "bugspotter_show_demo_switcher";
 
 function getDraftStorageKey(userEmail: string): string {
   return `${DRAFT_PREFIX}${userEmail.trim().toLowerCase()}`;
@@ -153,29 +152,4 @@ export function loadLastActiveTab(userEmail?: string | null): string | null {
   if (!userEmail) return null;
   const drafts = readUserDrafts(userEmail);
   return typeof drafts._lastActiveTab === "string" ? drafts._lastActiveTab : null;
-}
-
-export function getDemoSwitcherVisibilityPref(settingsValue?: boolean): boolean {
-  if ((import.meta as any)?.env?.VITE_SHOW_DEMO_SWITCHER === "false") {
-    return false;
-  }
-  if (typeof settingsValue === "boolean") {
-    return settingsValue;
-  }
-  try {
-    const raw = localStorage.getItem(DEMO_SWITCHER_PREF_KEY);
-    if (raw === "false") return false;
-    if (raw === "true") return true;
-  } catch {
-    // ignore
-  }
-  return true;
-}
-
-export function setDemoSwitcherVisibilityPref(visible: boolean): void {
-  try {
-    localStorage.setItem(DEMO_SWITCHER_PREF_KEY, String(visible));
-  } catch {
-    // ignore
-  }
 }

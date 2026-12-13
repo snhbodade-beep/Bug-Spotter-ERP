@@ -14,8 +14,6 @@ import {
   ShieldAlert,
   FileSpreadsheet,
   FileText,
-  Sun,
-  Moon,
   CheckCircle2,
   AlertTriangle,
   Download,
@@ -26,14 +24,15 @@ import {
   Lock,
   User as UserIcon,
   ArrowLeft,
+  ArrowRight,
   UserPlus,
   KeyRound,
-  ArrowRightLeft,
   ShieldCheck,
   GraduationCap,
   BookOpen,
   CalendarCheck,
-  ClipboardList
+  ClipboardList,
+  FileCheck
 } from "lucide-react";
 import { doc, getDoc } from "firebase/firestore";
 import {
@@ -54,6 +53,7 @@ import {
   InstituteSettings,
   User,
   UserRole,
+  RequestableRole,
   RolePermissions,
   ExportHistoryRecord,
   ExportModuleId,
@@ -77,7 +77,6 @@ import {
   loadLastActiveTab,
   saveLastActiveTab
 } from "./utils/authSecurity";
-import { DEMO_ACCOUNTS, DEMO_MODE, DEMO_PASSWORD, type DemoAccountDescriptor } from "./config/demoConfig";
 import {
   ALLOWED_TABS_BY_ROLE,
   canAccessRecycleBin,
@@ -88,10 +87,13 @@ import {
   canManageBackups,
   formatTimestampReadable,
   getRequiredRolesLabelForTab,
+  getRoleMeta,
   isAdminOrSuperRole,
+  isRequestableRole,
   isSuperAdminRole,
   isTeacherRole,
-  ROLE_META,
+  normalizeAccountStatus,
+  REQUESTABLE_ROLES,
   TEACHER_ROUTE_TABS
 } from "./utils/rbac";
 import {
@@ -103,12 +105,12 @@ import {
   logOutFirebase,
   mapFirebaseAuthError,
   onAuthStateChanged,
-  registerWithEmail,
   sendPasswordReset,
   signInWithEmail,
   signInWithGoogle
 } from "./firebase";
 import {
+  approveAccessRequestAction,
   bulkDeleteStudentsDocs,
   collectFeePaymentDoc,
   createBatchDoc,
@@ -117,7 +119,7 @@ import {
   createStudentDoc,
   deleteExpenseDoc,
   deleteStudentDoc,
-  isDemoSeedingActive,
+  isAuthSignupActive,
   loadErpWorkspace,
   logAuthAuditEvent,
   mapTeacherDocSnapshot,
@@ -125,14 +127,14 @@ import {
   markNotificationReadDoc,
   migrateStudentPhonesDoc,
   recordExportHistoryDoc,
+  registerPendingAccount,
+  rejectAccessRequestAction,
   resetWorkspaceDatabase,
   resolveOrCreateUserProfile,
   saveNotificationPreferencesDoc,
   saveNotificationRuleDoc,
   saveNotificationTemplateDoc,
-  seedDemoAccountsIfNeeded,
   seedWorkspaceData,
-  signInWithDemoAccount,
   softDeleteBatchDoc,
   softDeleteCourseDoc,
   softDeleteDocumentRefDoc,
@@ -199,6 +201,7 @@ import PendingApprovalScreen from "./components/PendingApprovalScreen";
 import TeacherPortalView from "./components/TeacherPortalView";
 import RecycleBinPanel from "./components/RecycleBinPanel";
 import BackupRestorePanel from "./components/BackupRestorePanel";
+import BugSpotterLogo from "./components/BugSpotterLogo";
 import { searchErpWorkspace } from "./utils/globalSearch";
 import {
   DEFAULT_NOTIFICATION_RULES,
@@ -257,7 +260,6 @@ export default function App() {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [signingIn, setSigningIn] = useState<boolean>(false);
-  const [switchingDemoEmail, setSwitchingDemoEmail] = useState<string | null>(null);
   const [authMode, setAuthMode] = useState<"login" | "register" | "forgot" | "join-trainer">(() =>
     parseJoinTrainerHashParams() ? "join-trainer" : "login"
   );
@@ -267,11 +269,23 @@ export default function App() {
   const [pendingStatusNotice, setPendingStatusNotice] = useState<string>("");
   const [authError, setAuthError] = useState<string>("");
   const [authNotice, setAuthNotice] = useState<string>("");
-  const [demoSeedNotice, setDemoSeedNotice] = useState<string>("");
   const [asyncError, setAsyncError] = useState<Error | null>(null);
 
   // Email/Password Auth Form states
-  const [loginEmail, setLoginEmail] = useState("");
+  const [rememberMe, setRememberMe] = useState<boolean>(() => {
+    try {
+      return Boolean(localStorage.getItem("bugspotter_remember_email"));
+    } catch {
+      return false;
+    }
+  });
+  const [loginEmail, setLoginEmail] = useState(() => {
+    try {
+      return localStorage.getItem("bugspotter_remember_email") || "";
+    } catch {
+      return "";
+    }
+  });
   const [loginPassword, setLoginPassword] = useState("");
   const [showLoginPassword, setShowLoginPassword] = useState(false);
 
@@ -279,6 +293,7 @@ export default function App() {
   const [regEmail, setRegEmail] = useState("");
   const [regPassword, setRegPassword] = useState("");
   const [regConfirmPassword, setRegConfirmPassword] = useState("");
+  const [regRequestedRole, setRegRequestedRole] = useState<RequestableRole>("CONTRIBUTOR");
   const [showRegPassword, setShowRegPassword] = useState(false);
 
   const [forgotEmail, setForgotEmail] = useState("");
@@ -322,6 +337,12 @@ export default function App() {
 
   // UI & Protected Routing State managers
   const [activeTab, setActiveTab] = useState<string>(() => parseHashRoute() || "dashboard");
+  const [courseBatchInitialSubTab, setCourseBatchInitialSubTab] = useState<
+    "courses" | "batches" | "faculty" | undefined
+  >(undefined);
+  const [courseBatchInitialFacultyTab, setCourseBatchInitialFacultyTab] = useState<
+    "profile" | "assignments" | "payroll" | "requests" | undefined
+  >(undefined);
   const [accessDeniedRoute, setAccessDeniedRoute] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [bellDropdownOpen, setBellDropdownOpen] = useState<boolean>(false);
@@ -330,7 +351,7 @@ export default function App() {
   const [bellCategoryFilter, setBellCategoryFilter] = useState<string>("All");
   const [reminderAlert, setReminderAlert] = useState<string>("");
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(false);
-  const [isDarkMode, setIsDarkMode] = useState<boolean>(false);
+  const [isDarkMode] = useState<boolean>(true);
   const [restoredDraftBanner, setRestoredDraftBanner] = useState<string>("");
   const [globalSearchQuery, setGlobalSearchQuery] = useState<string>("");
   const headerSearchInputRef = useRef<HTMLInputElement | null>(null);
@@ -346,7 +367,6 @@ export default function App() {
 
   const pendingAuthActionRef = useRef<"login" | "register" | null>(null);
   const pendingRegisterNameRef = useRef<string>("");
-  const demoSeedAttemptedRef = useRef<boolean>(false);
 
   if (asyncError) {
     throw asyncError;
@@ -363,6 +383,8 @@ export default function App() {
   const navigateToTab = useCallback(
     (tabId: string) => {
       setGlobalSearchQuery("");
+      setCourseBatchInitialSubTab(undefined);
+      setCourseBatchInitialFacultyTab(undefined);
       if (!currentUser) {
         setActiveTab(tabId);
         return;
@@ -445,7 +467,7 @@ export default function App() {
 
   const reloadDataForUser = useCallback(
     async (profile: User) => {
-      if (profile.status !== "active") return;
+      if (normalizeAccountStatus(profile.status) !== "active" || !profile.role) return;
       try {
         if (isSuperAdminRole(profile.role)) {
           await seedWorkspaceData(profile.uid || profile.id, profile.email);
@@ -504,26 +526,11 @@ export default function App() {
   // Auth Readiness Gate (single canonical Firebase Auth listener)
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
-      if (isDemoSeedingActive() || isTrainerSignupActive()) {
+      if (isAuthSignupActive() || isTrainerSignupActive()) {
         return;
       }
 
       if (!fbUser) {
-        if (DEMO_MODE && !demoSeedAttemptedRef.current) {
-          demoSeedAttemptedRef.current = true;
-          setLoading(true);
-          try {
-            const seedResult = await seedDemoAccountsIfNeeded();
-            if (seedResult.emailPasswordDisabled) {
-              setDemoSeedNotice(
-                "Enable Email/Password in Firebase Console (Authentication -> Sign-in method) to use demo login accounts or email sign-in."
-              );
-            }
-          } catch {
-            // ignore seeding failures; login screen stays usable
-          }
-        }
-
         setFirebaseUser(null);
         setCurrentUser(null);
         setTeacherProfile(null);
@@ -550,8 +557,13 @@ export default function App() {
         });
 
         setCurrentUser(profile);
+        const normStatus = normalizeAccountStatus(profile.status);
 
-        if (profile.status === "pending" || profile.status === "rejected") {
+        if (
+          normStatus === "pending" ||
+          normStatus === "rejected" ||
+          (normStatus === "active" && !profile.role)
+        ) {
           try {
             const tSnap = await getDoc(doc(db, "teachers", profile.uid || profile.id));
             if (tSnap.exists() && isRecordDeleted(tSnap.data())) {
@@ -569,7 +581,7 @@ export default function App() {
           if (typeof window !== "undefined") {
             window.location.hash = "#/pending-approval";
           }
-        } else if (profile.status === "active") {
+        } else if (normStatus === "active" && profile.role) {
           applySignInSessionSetup(profile);
           if (pendingAction === "register" || (created && isInteractiveAuth)) {
             await logAuthAuditEvent(profile, "register");
@@ -617,7 +629,13 @@ export default function App() {
 
   // Watch manual URL hash changes to enforce Protected Routes / Access Denied page
   useEffect(() => {
-    if (!currentUser || currentUser.status !== "active") return;
+    if (
+      !currentUser ||
+      normalizeAccountStatus(currentUser.status) !== "active" ||
+      !currentUser.role
+    ) {
+      return;
+    }
 
     const handleHashChange = () => {
       const requested = parseHashRoute();
@@ -650,6 +668,15 @@ export default function App() {
     setSigningIn(true);
     pendingAuthActionRef.current = "login";
     try {
+      try {
+        if (rememberMe) {
+          localStorage.setItem("bugspotter_remember_email", loginEmail.trim());
+        } else {
+          localStorage.removeItem("bugspotter_remember_email");
+        }
+      } catch {
+        // ignore storage restrictions
+      }
       await signInWithEmail(loginEmail, loginPassword);
       setLoginPassword("");
     } catch (err) {
@@ -672,6 +699,12 @@ export default function App() {
       setAuthError("All registration fields are required.");
       return;
     }
+    if (!isRequestableRole(regRequestedRole)) {
+      setAuthError(
+        "Invalid requested role. Only Contributor, Teacher, or Read-only Management can be requested at sign-up."
+      );
+      return;
+    }
     if (regPassword.length < 6) {
       setAuthError("Weak password: please choose at least 6 characters.");
       return;
@@ -682,19 +715,25 @@ export default function App() {
     }
 
     setSigningIn(true);
-    pendingAuthActionRef.current = "register";
-    pendingRegisterNameRef.current = trimmedName;
+    pendingAuthActionRef.current = null;
+    pendingRegisterNameRef.current = "";
     try {
-      await registerWithEmail(trimmedName, trimmedEmail, regPassword);
+      await registerPendingAccount({
+        name: trimmedName,
+        email: trimmedEmail,
+        password: regPassword,
+        requestedRole: regRequestedRole
+      });
       setRegName("");
       setRegEmail("");
       setRegPassword("");
       setRegConfirmPassword("");
-    } catch (err) {
-      pendingAuthActionRef.current = null;
-      pendingRegisterNameRef.current = "";
+      setRegRequestedRole("CONTRIBUTOR");
+      setAuthMode("login");
+      setAuthNotice("Your request is pending approval by the Super Admin.");
+    } catch (err: any) {
       const mapped = mapFirebaseAuthError(err);
-      if (mapped) setAuthError(mapped);
+      setAuthError(mapped || err?.message || "Failed to register account.");
     } finally {
       setSigningIn(false);
     }
@@ -739,28 +778,22 @@ export default function App() {
     }
   };
 
-  const handleTrainerSubmitted = async (uid: string, warnings: string[]) => {
-    const fbUser = auth.currentUser;
-    if (!fbUser) return;
-    setLoading(true);
-    try {
-      const { user: profile } = await resolveOrCreateUserProfile(fbUser, {
-        updateLastLogin: false
-      });
-      const tSnap = await getDoc(doc(db, "teachers", uid));
-      setTeacherProfile(tSnap.exists() ? mapTeacherDocSnapshot(tSnap.id, tSnap.data()) : null);
-      setFirebaseUser(fbUser);
-      setCurrentUser(profile);
-      setPendingStatusNotice(
-        warnings.length > 0
-          ? `Application submitted. Note: ${warnings.join(" ")}`
-          : "Trainer application submitted successfully. An administrator will review and assign your batches."
-      );
-      if (typeof window !== "undefined") {
-        window.location.hash = "#/pending-approval";
-      }
-    } finally {
-      setLoading(false);
+  const handleTrainerSubmitted = async (_uid: string, warnings: string[]) => {
+    await logOutFirebase().catch(() => {});
+    setFirebaseUser(null);
+    setCurrentUser(null);
+    setTeacherProfile(null);
+    clearWorkspaceState();
+    setJoinInviteContext(null);
+    setAuthMode("login");
+    setAuthError("");
+    setAuthNotice(
+      warnings.length > 0
+        ? `Your request is pending approval by the Super Admin. (${warnings.join(" ")})`
+        : "Your request is pending approval by the Super Admin."
+    );
+    if (typeof window !== "undefined") {
+      window.location.hash = "";
     }
   };
 
@@ -785,12 +818,13 @@ export default function App() {
       setTeacherProfile(tDoc);
       setCurrentUser(updatedProfile);
 
-      if (updatedProfile.status === "active") {
+      const normStatus = normalizeAccountStatus(updatedProfile.status);
+      if (normStatus === "active" && updatedProfile.role) {
         applySignInSessionSetup(updatedProfile);
         await logAuthAuditEvent(updatedProfile, "login");
         await reloadDataForUser(updatedProfile);
-      } else if (updatedProfile.status === "pending") {
-        setPendingStatusNotice("Status checked: Your trainer application is still pending administrator review.");
+      } else if (normStatus === "pending" || !updatedProfile.role) {
+        setPendingStatusNotice("Your request is pending approval by the Super Admin.");
       }
     } catch (err: any) {
       const msg = String(err?.message || "");
@@ -804,23 +838,6 @@ export default function App() {
       } else {
         setPendingStatusNotice(msg || "Unable to refresh status right now.");
       }
-    }
-  };
-
-  const handleDemoSwitch = async (account: DemoAccountDescriptor) => {
-    if (!DEMO_MODE) return;
-    setAuthError("");
-    setAuthNotice("");
-    setSwitchingDemoEmail(account.email);
-    pendingAuthActionRef.current = "login";
-    try {
-      await signInWithDemoAccount(account);
-    } catch (err) {
-      pendingAuthActionRef.current = null;
-      const mapped = mapFirebaseAuthError(err);
-      if (mapped) setAuthError(mapped);
-    } finally {
-      setSwitchingDemoEmail(null);
     }
   };
 
@@ -860,7 +877,11 @@ export default function App() {
         setSessionBannerMsg("");
       }
 
-      if (userSnapshot && userSnapshot.status === "active") {
+      if (
+        userSnapshot &&
+        normalizeAccountStatus(userSnapshot.status) === "active" &&
+        userSnapshot.role
+      ) {
         try {
           await logAuthAuditEvent(
             userSnapshot,
@@ -884,7 +905,11 @@ export default function App() {
   );
 
   const isAuthenticated = Boolean(
-    authReady && firebaseUser && currentUser && currentUser.status === "active"
+    authReady &&
+      firebaseUser &&
+      currentUser &&
+      normalizeAccountStatus(currentUser.status) === "active" &&
+      currentUser.role !== null
   );
 
   // Auto session timeout ticking logic (30 minutes + 2-minute warning modal)
@@ -1350,8 +1375,8 @@ export default function App() {
       ratePerLecture?: number;
     }
   ) => {
-    if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
-      throw new Error("Only Admin or Super Admin can approve trainers.");
+    if (!currentUser || !isSuperAdminRole(currentUser.role)) {
+      throw new Error("Only SUPER_ADMIN can approve trainers.");
     }
     await approveTeacherApplicationAction(currentUser, teacher, {
       ...options,
@@ -1362,8 +1387,8 @@ export default function App() {
   };
 
   const handleRejectTeacher = async (teacher: TeacherProfile, rejectionReason: string) => {
-    if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
-      throw new Error("Only Admin or Super Admin can reject trainers.");
+    if (!currentUser || !isSuperAdminRole(currentUser.role)) {
+      throw new Error("Only SUPER_ADMIN can reject trainers.");
     }
     await rejectTeacherApplicationAction(
       currentUser,
@@ -1371,6 +1396,22 @@ export default function App() {
       rejectionReason,
       staffNotificationContext
     );
+    await reloadData();
+  };
+
+  const handleApproveAccessRequest = async (targetUser: User) => {
+    if (!currentUser || !isSuperAdminRole(currentUser.role)) {
+      throw new Error("Only SUPER_ADMIN can approve access requests.");
+    }
+    await approveAccessRequestAction(currentUser, targetUser);
+    await reloadData();
+  };
+
+  const handleRejectAccessRequest = async (targetUser: User, rejectionReason: string) => {
+    if (!currentUser || !isSuperAdminRole(currentUser.role)) {
+      throw new Error("Only SUPER_ADMIN can reject access requests.");
+    }
+    await rejectAccessRequestAction(currentUser, targetUser, rejectionReason);
     await reloadData();
   };
 
@@ -1398,8 +1439,8 @@ export default function App() {
   };
 
   const handleToggleTeacherActive = async (teacher: TeacherProfile, activate: boolean) => {
-    if (!currentUser || !isAdminOrSuperRole(currentUser.role)) {
-      throw new Error("Only Admin or Super Admin can activate or deactivate trainers.");
+    if (!currentUser || !isSuperAdminRole(currentUser.role)) {
+      throw new Error("Only SUPER_ADMIN can activate or deactivate user accounts.");
     }
     await toggleTeacherActiveStatusAction(
       currentUser,
@@ -1516,6 +1557,15 @@ export default function App() {
     setBellInboxModalOpen(false);
     if (link.tab) {
       navigateToTab(link.tab);
+      const labelLower = (link.label || "").toLowerCase();
+      if (
+        link.tab === "courses" &&
+        isSuperAdminRole(currentUser?.role) &&
+        (labelLower.includes("request") || labelLower.includes("approval") || labelLower.includes("trainer"))
+      ) {
+        setCourseBatchInitialSubTab("faculty");
+        setCourseBatchInitialFacultyTab("requests");
+      }
     }
   };
 
@@ -1837,7 +1887,7 @@ export default function App() {
   }, [effectiveUser, navItems, teacherNavItems]);
 
   useEffect(() => {
-    if (isAuthenticated && effectiveUser && !accessDeniedRoute && filteredNav.length > 0) {
+    if (isAuthenticated && effectiveUser && !accessDeniedRoute && filteredNav.length > 0 && effectiveUser.role) {
       if (!canAccessTab(effectiveUser.role, activeTab)) {
         const fallback = (ALLOWED_TABS_BY_ROLE[effectiveUser.role] || ["dashboard"])[0] || "dashboard";
         setActiveTab(fallback);
@@ -1901,17 +1951,34 @@ export default function App() {
   // --- 1. INITIALIZING AUTH & WORKSPACE ---
   if (!authReady || loading) {
     return (
-      <div className="min-h-screen bg-erp-page flex flex-col justify-center items-center p-6 space-y-4 font-sans text-erp-muted transition-colors duration-200">
-        <div className="w-12 h-12 rounded-full border-4 border-[var(--erp-primary)] border-t-transparent animate-spin"></div>
-        <div className="text-center space-y-1">
-          <h2 className="text-base font-bold text-erp-ink tracking-tight">Initializing BugSpotter ERP</h2>
-          <p className="text-xs text-erp-muted">Verifying cloud session &amp; role clearances...</p>
+      <div className="min-h-screen erp-network-bg font-sans flex flex-col justify-center items-center p-6 text-slate-300">
+        <div className="w-full max-w-4xl erp-card p-6 sm:p-8 space-y-6">
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <BugSpotterLogo size={36} />
+              <div>
+                <h2 className="text-base font-semibold text-white tracking-tight">Initializing Bug Spotter ERP</h2>
+                <p className="text-xs text-slate-400">Verifying session &amp; role clearances...</p>
+              </div>
+            </div>
+            <div className="w-7 h-7 rounded-full border-2 border-[#22d3ee] border-t-transparent animate-spin shrink-0" />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 animate-pulse">
+            <div className="h-20 rounded-[14px] bg-cyan-400/10 border border-cyan-400/15" />
+            <div className="h-20 rounded-[14px] bg-cyan-400/10 border border-cyan-400/15" />
+            <div className="h-20 rounded-[14px] bg-cyan-400/10 border border-cyan-400/15" />
+            <div className="h-20 rounded-[14px] bg-cyan-400/10 border border-cyan-400/15" />
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 animate-pulse">
+            <div className="lg:col-span-8 h-40 rounded-[14px] bg-cyan-400/8 border border-cyan-400/12" />
+            <div className="lg:col-span-4 h-40 rounded-[14px] bg-cyan-400/8 border border-cyan-400/12" />
+          </div>
         </div>
       </div>
     );
   }
 
-  // --- 2. FIREBASE AUTH GATEWAY (Join as Trainer / Sign In / Register / Forgot Password + Demo Switcher) ---
+  // --- 2. FIREBASE AUTH GATEWAY (Join as Trainer / Sign In / Register / Forgot Password) ---
   if (!firebaseUser || !currentUser) {
     if (authMode === "join-trainer") {
       return (
@@ -1932,91 +1999,205 @@ export default function App() {
     }
 
     return (
-      <div className="min-h-screen bg-[#0F172A] font-sans flex flex-col justify-center items-center p-4 sm:p-6 antialiased selection:bg-[#6366F1] selection:text-white relative overflow-hidden">
-        <div className="pointer-events-none absolute inset-0 overflow-hidden">
-          <div className="absolute -top-28 -right-24 w-96 h-96 rounded-full bg-[#3730A3]/25 blur-3xl"></div>
-          <div className="absolute -bottom-28 -left-24 w-96 h-96 rounded-full bg-[#22D3EE]/12 blur-3xl"></div>
-        </div>
-
-        <div className="w-full max-w-4xl grid grid-cols-1 lg:grid-cols-12 gap-5 relative z-10 items-start">
-          {/* Primary Authentication Card */}
-          <div
-            className={`${
-              DEMO_MODE ? "lg:col-span-6" : "lg:col-span-8 lg:col-start-3"
-            } bg-[#1E293B] border border-[#334155] shadow-[0_20px_50px_rgba(2,6,23,0.55)] rounded-[16px] p-6 sm:p-8 space-y-5`}
+      <div className="min-h-screen lg:grid lg:grid-cols-2 font-sans antialiased selection:bg-[#22d3ee] selection:text-[#07121f]">
+        {/* LEFT PANEL: Navy-to-teal brand & governance showcase (hidden below 1024px) */}
+        <div className="hidden lg:flex flex-col justify-between erp-network-bg p-10 xl:p-14 relative overflow-hidden border-r border-[rgba(34,211,238,0.16)]">
+          {/* Decorative network nodes SVG */}
+          <svg
+            className="pointer-events-none absolute inset-0 w-full h-full opacity-35"
+            viewBox="0 0 700 820"
+            fill="none"
+            aria-hidden="true"
           >
-            <div className="text-center space-y-2">
-              <div className="mx-auto w-12 h-12 rounded-[14px] bg-gradient-to-br from-[#3730A3] to-[#6366F1] flex items-center justify-center shadow-lg text-2xl">
-                🐞
-              </div>
-              <div>
-                <h1 className="text-xl font-bold text-[#F1F5F9] tracking-tight">BugSpotter ERP</h1>
-                <p className="text-xs text-[#94A3B8] font-medium mt-0.5">
-                  Role-Based Institute Finance &amp; Operations Portal
-                </p>
-              </div>
+            <path d="M90 120L240 210L410 150L590 250" stroke="#22d3ee" strokeOpacity="0.22" strokeWidth="1" />
+            <path d="M160 660L330 560L540 640L640 480" stroke="#0ea5e9" strokeOpacity="0.22" strokeWidth="1" />
+            <path d="M240 210L330 560" stroke="#22d3ee" strokeOpacity="0.12" strokeWidth="1" strokeDasharray="4 4" />
+            <circle cx="90" cy="120" r="3" fill="#22d3ee" fillOpacity="0.45" />
+            <circle cx="240" cy="210" r="3.5" fill="#67e8f9" fillOpacity="0.55" />
+            <circle cx="410" cy="150" r="3" fill="#22d3ee" fillOpacity="0.45" />
+            <circle cx="590" cy="250" r="4" fill="#0ea5e9" fillOpacity="0.5" />
+            <circle cx="330" cy="560" r="3.5" fill="#22d3ee" fillOpacity="0.4" />
+            <circle cx="540" cy="640" r="3" fill="#2dd4bf" fillOpacity="0.45" />
+          </svg>
+
+          {/* Top-left brand */}
+          <div className="relative z-10 flex items-center gap-3">
+            <BugSpotterLogo size={38} />
+            <span className="text-lg font-semibold text-white tracking-tight">Bug Spotter ERP</span>
+          </div>
+
+          {/* Center headline, subtext & decorative glass overview mockup */}
+          <div className="relative z-10 max-w-lg space-y-7 my-auto py-8">
+            <div className="space-y-4">
+              <h1 className="text-4xl xl:text-[42px] font-semibold leading-[1.15] tracking-tight">
+                <span className="text-white block">Unified institute governance,</span>
+                <span className="text-[#22d3ee] block">admissions and fee intelligence</span>
+              </h1>
+              <p className="text-sm text-slate-300 leading-relaxed max-w-md">
+                Streamline operations, automate collections, and unlock institution-wide insights on one integrated platform.
+              </p>
             </div>
 
-            {/* Mode Switcher Tabs (Sign In / Register) */}
-            {authMode !== "forgot" && (
-              <div className="grid grid-cols-2 gap-1 bg-[#0F172A] p-1 rounded-[10px] border border-[#334155]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthMode("login");
-                    setAuthError("");
-                    setAuthNotice("");
-                  }}
-                  className={`py-2 text-xs font-semibold rounded-[8px] transition-all cursor-pointer ${
-                    authMode === "login"
-                      ? "bg-gradient-to-r from-[#3730A3] to-[#6366F1] text-white shadow-sm"
-                      : "text-[#94A3B8] hover:text-[#F1F5F9]"
-                  }`}
-                >
-                  Sign In
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthMode("register");
-                    setAuthError("");
-                    setAuthNotice("");
-                  }}
-                  className={`py-2 text-xs font-semibold rounded-[8px] transition-all cursor-pointer ${
-                    authMode === "register"
-                      ? "bg-gradient-to-r from-[#3730A3] to-[#6366F1] text-white shadow-sm"
-                      : "text-[#94A3B8] hover:text-[#F1F5F9]"
-                  }`}
-                >
-                  Register
-                </button>
+            {/* Decorative Glass OVERVIEW Preview Card (abstract shapes only, no placeholder numbers) */}
+            <div className="rounded-[16px] bg-[rgba(12,28,46,0.74)] backdrop-blur-md border border-[rgba(34,211,238,0.22)] shadow-[0_20px_50px_rgba(2,8,18,0.5)] p-4 space-y-3">
+              <div className="flex items-center justify-between border-b border-[rgba(34,211,238,0.12)] pb-2.5">
+                <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">
+                  Overview
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-[#22d3ee]/50" />
+                  <span className="w-2 h-2 rounded-full bg-[#2dd4bf]/50" />
+                  <span className="w-2 h-2 rounded-full bg-[#0ea5e9]/50" />
+                </div>
               </div>
-            )}
+
+              <div className="grid grid-cols-12 gap-3">
+                {/* Mini abstract sidebar */}
+                <div className="col-span-3 space-y-2 border-r border-[rgba(34,211,238,0.10)] pr-2.5">
+                  <div className="h-5 rounded-md bg-gradient-to-r from-[#22d3ee] to-[#0ea5e9] opacity-90" />
+                  <div className="h-3.5 rounded bg-slate-700/50 w-5/6" />
+                  <div className="h-3.5 rounded bg-slate-700/40 w-4/5" />
+                  <div className="h-3.5 rounded bg-slate-700/35 w-full" />
+                  <div className="h-3.5 rounded bg-slate-700/30 w-3/4" />
+                </div>
+
+                {/* Mini KPI tiles & 2 abstract charts */}
+                <div className="col-span-9 space-y-3">
+                  <div className="grid grid-cols-3 gap-2">
+                    {[0, 1, 2].map((tile) => (
+                      <div
+                        key={tile}
+                        className="rounded-[10px] bg-[rgba(15,32,50,0.85)] border border-[rgba(34,211,238,0.14)] p-2.5 space-y-2"
+                      >
+                        <div className="w-5 h-5 rounded-md bg-cyan-400/15 border border-cyan-400/25" />
+                        <div className="h-2.5 w-10 rounded bg-slate-200/25" />
+                        <div className="h-1.5 w-12 rounded bg-cyan-400/25" />
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="rounded-[10px] bg-[rgba(15,32,50,0.85)] border border-[rgba(34,211,238,0.14)] p-2.5 space-y-1.5">
+                      <span className="text-[9px] font-medium text-slate-300 block">Intelligence</span>
+                      <svg viewBox="0 0 140 52" className="w-full h-12" aria-hidden="true">
+                        <defs>
+                          <linearGradient id="loginPreviewArea" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor="#22d3ee" stopOpacity="0.35" />
+                            <stop offset="100%" stopColor="#22d3ee" stopOpacity="0" />
+                          </linearGradient>
+                        </defs>
+                        <path
+                          d="M4 42 C24 38, 36 22, 54 26 C72 30, 88 14, 108 18 C122 20, 130 8, 136 6 L136 50 L4 50 Z"
+                          fill="url(#loginPreviewArea)"
+                        />
+                        <path
+                          d="M4 42 C24 38, 36 22, 54 26 C72 30, 88 14, 108 18 C122 20, 130 8, 136 6"
+                          stroke="#22d3ee"
+                          strokeWidth="2"
+                          fill="none"
+                          strokeLinecap="round"
+                        />
+                      </svg>
+                    </div>
+
+                    <div className="rounded-[10px] bg-[rgba(15,32,50,0.85)] border border-[rgba(34,211,238,0.14)] p-2.5 space-y-1.5">
+                      <span className="text-[9px] font-medium text-slate-300 block">Fee Collection</span>
+                      <svg viewBox="0 0 140 52" className="w-full h-12" aria-hidden="true">
+                        {[
+                          { x: 10, h: 16 },
+                          { x: 28, h: 24 },
+                          { x: 46, h: 20 },
+                          { x: 64, h: 32 },
+                          { x: 82, h: 26 },
+                          { x: 100, h: 38 },
+                          { x: 118, h: 42 }
+                        ].map((bar) => (
+                          <rect
+                            key={bar.x}
+                            x={bar.x}
+                            y={48 - bar.h}
+                            width="11"
+                            height={bar.h}
+                            rx="3"
+                            fill="#0ea5e9"
+                            fillOpacity="0.82"
+                          />
+                        ))}
+                      </svg>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Bottom capability badges */}
+          <div className="relative z-10 flex flex-wrap items-center gap-2.5">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-[rgba(15,32,50,0.72)] border border-[rgba(34,211,238,0.18)] text-[11px] font-medium text-slate-300">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#22d3ee]" />
+              Secure sign-in
+            </span>
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-[rgba(15,32,50,0.72)] border border-[rgba(34,211,238,0.18)] text-[11px] font-medium text-slate-300">
+              <Users className="w-3.5 h-3.5 text-[#2dd4bf]" />
+              Role-based access
+            </span>
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-[rgba(15,32,50,0.72)] border border-[rgba(34,211,238,0.18)] text-[11px] font-medium text-slate-300">
+              <FileCheck className="w-3.5 h-3.5 text-[#0ea5e9]" />
+              Audit-logged actions
+            </span>
+          </div>
+        </div>
+
+        {/* RIGHT PANEL: Clean light workspace with centered white Auth Card */}
+        <div className="bg-[#f1f5f9] flex flex-col justify-center items-center p-5 sm:p-8 lg:p-12 min-h-screen">
+          {/* Mobile-only compact brand header (< 1024px) */}
+          <div className="lg:hidden mb-6 inline-flex items-center gap-2.5 px-4 py-2 rounded-full bg-[#07121f] border border-[rgba(34,211,238,0.28)] shadow-md">
+            <BugSpotterLogo size={26} />
+            <span className="text-sm font-semibold text-white tracking-tight">Bug Spotter ERP</span>
+          </div>
+
+          <div className="w-full max-w-[440px] bg-white border border-slate-200/90 shadow-[0_24px_60px_rgba(7,18,31,0.10)] rounded-[16px] p-7 sm:p-9 space-y-5 text-slate-900">
+            <div className="text-center space-y-2">
+              <span className="inline-flex items-center px-3 py-1 rounded-full bg-cyan-50 border border-cyan-200/80 text-[10px] font-bold uppercase tracking-widest text-sky-700">
+                {authMode === "login"
+                  ? "Welcome Back"
+                  : authMode === "register"
+                  ? "Request Access"
+                  : "Reset Password"}
+              </span>
+              <h2 className="text-2xl font-semibold text-slate-900 tracking-tight">
+                {authMode === "login"
+                  ? "Sign in to Workspace"
+                  : authMode === "register"
+                  ? "Request Workspace Access"
+                  : "Reset Your Password"}
+              </h2>
+              <p className="text-xs text-slate-500 leading-relaxed">
+                {authMode === "login"
+                  ? "Enter your credentials to access your institute dashboard"
+                  : authMode === "register"
+                  ? "Submit your details and requested role for Super Admin approval"
+                  : "Enter your registered email to receive a password reset link"}
+              </p>
+            </div>
 
             {sessionBannerMsg && (
-              <div className="bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs rounded-[10px] p-3 flex gap-2 items-start leading-relaxed">
-                <Clock className="w-4 h-4 text-[#F59E0B] shrink-0 mt-0.5" />
+              <div className="bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-[10px] p-3 flex gap-2 items-start leading-relaxed">
+                <Clock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <span>{sessionBannerMsg}</span>
               </div>
             )}
 
-            {demoSeedNotice && (
-              <div className="bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs rounded-[10px] p-3 flex gap-2 items-start leading-relaxed">
-                <AlertTriangle className="w-4 h-4 text-[#F59E0B] shrink-0 mt-0.5" />
-                <span>{demoSeedNotice}</span>
-              </div>
-            )}
-
             {authNotice && (
-              <div className="bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 text-xs rounded-[10px] p-3 flex gap-2 items-start leading-relaxed font-medium">
-                <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+              <div className="bg-teal-50 border border-teal-200 text-teal-900 text-xs rounded-[10px] p-3 flex gap-2 items-start leading-relaxed font-medium">
+                <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
                 <span>{authNotice}</span>
               </div>
             )}
 
             {authError && (
-              <div className="bg-rose-500/10 border border-rose-500/35 text-rose-200 text-xs rounded-[10px] p-3 flex gap-2 items-start leading-relaxed font-semibold">
-                <ShieldAlert className="w-4 h-4 text-[#F43F5E] shrink-0 mt-0.5" />
+              <div className="bg-rose-50 border border-rose-200 text-rose-800 text-xs rounded-[10px] p-3 flex gap-2 items-start leading-relaxed font-semibold">
+                <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                 <div>{authError}</div>
               </div>
             )}
@@ -2024,13 +2205,13 @@ export default function App() {
             {/* LOGIN FORM */}
             {authMode === "login" && (
               <div className="space-y-4">
-                <form onSubmit={handleEmailSignIn} className="space-y-3.5">
+                <form onSubmit={handleEmailSignIn} className="space-y-4">
                   <div className="space-y-1.5">
-                    <label className="text-[11px] font-semibold text-[#CBD5E1] uppercase tracking-wider block">
-                      Email Address
+                    <label className="text-xs font-semibold text-slate-700 block">
+                      Work Email
                     </label>
                     <div className="relative">
-                      <Mail className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
+                      <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                       <input
                         type="email"
                         required
@@ -2038,31 +2219,17 @@ export default function App() {
                         placeholder="you@bugspotter.in"
                         value={loginEmail}
                         onChange={(e) => setLoginEmail(e.target.value)}
-                        className="w-full bg-[#0F172A] border border-[#334155] focus:border-[#8B5CF6] text-[#F1F5F9] placeholder:text-[#64748B] rounded-[10px] pl-9 pr-3 py-2.5 text-xs outline-none transition-colors"
+                        className="w-full bg-slate-50/70 border border-slate-200 focus:bg-white focus:border-[#0ea5e9] focus:ring-3 focus:ring-[#22d3ee]/20 text-slate-900 placeholder:text-slate-400 rounded-[10px] pl-10 pr-3.5 py-2.5 text-sm outline-none transition-all"
                       />
                     </div>
                   </div>
 
                   <div className="space-y-1.5">
-                    <div className="flex justify-between items-center">
-                      <label className="text-[11px] font-semibold text-[#CBD5E1] uppercase tracking-wider">
-                        Password
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setForgotEmail(loginEmail);
-                          setAuthMode("forgot");
-                          setAuthError("");
-                          setAuthNotice("");
-                        }}
-                        className="text-[11px] text-[#22D3EE] hover:underline font-medium cursor-pointer"
-                      >
-                        Forgot password?
-                      </button>
-                    </div>
+                    <label className="text-xs font-semibold text-slate-700 block">
+                      Password
+                    </label>
                     <div className="relative">
-                      <Lock className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
+                      <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                       <input
                         type={showLoginPassword ? "text" : "password"}
                         required
@@ -2070,115 +2237,157 @@ export default function App() {
                         placeholder="Enter your password"
                         value={loginPassword}
                         onChange={(e) => setLoginPassword(e.target.value)}
-                        className="w-full bg-[#0F172A] border border-[#334155] focus:border-[#8B5CF6] text-[#F1F5F9] placeholder:text-[#64748B] rounded-[10px] pl-9 pr-9 py-2.5 text-xs outline-none transition-colors"
+                        className="w-full bg-slate-50/70 border border-slate-200 focus:bg-white focus:border-[#0ea5e9] focus:ring-3 focus:ring-[#22d3ee]/20 text-slate-900 placeholder:text-slate-400 rounded-[10px] pl-10 pr-10 py-2.5 text-sm outline-none transition-all"
                       />
                       <button
                         type="button"
                         onClick={() => setShowLoginPassword((prev) => !prev)}
                         aria-label={showLoginPassword ? "Hide password" : "Show password"}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#CBD5E1] p-1"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1 cursor-pointer"
                       >
-                        {showLoginPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        {showLoginPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
                     </div>
                   </div>
 
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <label className="inline-flex items-center gap-2 text-slate-600 font-medium cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={rememberMe}
+                        onChange={(e) => setRememberMe(e.target.checked)}
+                        className="w-4 h-4 rounded border-slate-300 text-[#0ea5e9] focus:ring-[#22d3ee]/30"
+                      />
+                      <span>Remember me</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForgotEmail(loginEmail);
+                        setAuthMode("forgot");
+                        setAuthError("");
+                        setAuthNotice("");
+                      }}
+                      className="text-[#0284c7] hover:text-[#0ea5e9] hover:underline font-semibold cursor-pointer"
+                    >
+                      Forgot password?
+                    </button>
+                  </div>
+
                   <button
                     type="submit"
-                    disabled={signingIn || Boolean(switchingDemoEmail)}
-                    className="w-full bg-gradient-to-r from-[#3730A3] to-[#6366F1] hover:brightness-110 disabled:opacity-50 text-white font-semibold text-xs py-2.5 px-4 rounded-[10px] transition-all duration-200 shadow-lg cursor-pointer"
+                    disabled={signingIn}
+                    className="w-full erp-btn-primary disabled:opacity-50 font-semibold text-sm py-2.5 px-4 cursor-pointer flex items-center justify-center gap-2"
                   >
-                    {signingIn ? "Signing In..." : "Sign In with Email"}
+                    <span>{signingIn ? "Signing In..." : "Sign in"}</span>
+                    {!signingIn && <ArrowRight className="w-4 h-4" />}
                   </button>
                 </form>
 
-                <div className="relative flex items-center py-1">
-                  <div className="flex-grow border-t border-[#334155]"></div>
-                  <span className="shrink mx-3 text-[10px] font-semibold uppercase tracking-wider text-[#64748B]">
+                <div className="relative flex items-center py-0.5">
+                  <div className="flex-grow border-t border-slate-200"></div>
+                  <span className="shrink mx-3 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                     Or continue with
                   </span>
-                  <div className="flex-grow border-t border-[#334155]"></div>
+                  <div className="flex-grow border-t border-slate-200"></div>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={signingIn || Boolean(switchingDemoEmail)}
-                  onClick={handleGoogleSignIn}
-                  className="w-full bg-[#0F172A] hover:bg-[#283548] border border-[#334155] disabled:opacity-50 text-[#F1F5F9] font-semibold text-xs py-2.5 px-4 rounded-[10px] transition-all duration-200 cursor-pointer flex items-center justify-center gap-2.5"
-                >
-                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                    <path
-                      fill="#4285F4"
-                      d="M21.35 11.1H12v3.2h5.35c-.25 1.45-1.15 2.7-2.45 3.5v2.9h3.95c2.3-2.15 3.65-5.3 3.65-9.05 0-.6-.05-1.2-.15-1.75z"
-                    />
-                    <path
-                      fill="#34A853"
-                      d="M12 22c3.3 0 6.05-1.1 8.05-2.95l-3.95-2.9c-1.1.75-2.5 1.2-4.1 1.2-3.15 0-5.8-2.1-6.75-4.95H1.2v3.05C3.2 19.4 7.3 22 12 22z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M5.25 12.4c-.25-.75-.4-1.55-.4-2.4s.15-1.65.4-2.4V4.55H1.2C.45 6.1 0 7.85 0 10s.45 3.9 1.2 5.45l4.05-3.05z"
-                    />
-                    <path
-                      fill="#EA4335"
-                      d="M12 4.65c1.8 0 3.4.6 4.65 1.85l3.5-3.5C18.05 1.15 15.3 0 12 0 7.3 0 3.2 2.6 1.2 6.55l4.05 3.05C6.2 6.75 8.85 4.65 12 4.65z"
-                    />
-                  </svg>
-                  <span>Sign in with Google</span>
-                </button>
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    disabled={signingIn}
+                    onClick={handleGoogleSignIn}
+                    className="w-full bg-white hover:bg-slate-50 border border-slate-200 disabled:opacity-50 text-slate-700 font-semibold text-xs py-2.5 px-4 rounded-[10px] transition-all duration-200 cursor-pointer flex items-center justify-center gap-2.5 shadow-2xs"
+                  >
+                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        fill="#4285F4"
+                        d="M21.35 11.1H12v3.2h5.35c-.25 1.45-1.15 2.7-2.45 3.5v2.9h3.95c2.3-2.15 3.65-5.3 3.65-9.05 0-.6-.05-1.2-.15-1.75z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 22c3.3 0 6.05-1.1 8.05-2.95l-3.95-2.9c-1.1.75-2.5 1.2-4.1 1.2-3.15 0-5.8-2.1-6.75-4.95H1.2v3.05C3.2 19.4 7.3 22 12 22z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.25 12.4c-.25-.75-.4-1.55-.4-2.4s.15-1.65.4-2.4V4.55H1.2C.45 6.1 0 7.85 0 10s.45 3.9 1.2 5.45l4.05-3.05z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 4.65c1.8 0 3.4.6 4.65 1.85l3.5-3.5C18.05 1.15 15.3 0 12 0 7.3 0 3.2 2.6 1.2 6.55l4.05 3.05C6.2 6.75 8.85 4.65 12 4.65z"
+                      />
+                    </svg>
+                    <span>Sign in with Google</span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setJoinInviteContext(null);
-                    setAuthMode("join-trainer");
-                    setAuthError("");
-                    setAuthNotice("");
-                    if (typeof window !== "undefined") {
-                      window.location.hash = "#/join-trainer";
-                    }
-                  }}
-                  className="w-full bg-[#0F172A] hover:bg-[#1E293B] border border-[#334155] text-[#CBD5E1] hover:text-white font-semibold text-xs py-2.5 px-4 rounded-[10px] transition-all flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <GraduationCap className="w-4 h-4 text-[#22D3EE]" />
-                  <span>Join as Trainer / Instructor</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setJoinInviteContext(null);
+                      setAuthMode("join-trainer");
+                      setAuthError("");
+                      setAuthNotice("");
+                      if (typeof window !== "undefined") {
+                        window.location.hash = "#/join-trainer";
+                      }
+                    }}
+                    className="w-full bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 font-semibold text-xs py-2.5 px-4 rounded-[10px] transition-all flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <GraduationCap className="w-4 h-4 text-[#0284c7]" />
+                    <span>Join as Trainer / Instructor</span>
+                  </button>
+                </div>
+
+                <p className="text-center text-xs text-slate-500 pt-1">
+                  Don&apos;t have an account?{" "}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode("register");
+                      setAuthError("");
+                      setAuthNotice("");
+                    }}
+                    className="text-[#0284c7] hover:text-[#0ea5e9] font-semibold hover:underline cursor-pointer"
+                  >
+                    Request access
+                  </button>
+                </p>
               </div>
             )}
 
-            {/* REGISTER FORM (Always assigns CONTRIBUTOR) */}
+            {/* REGISTER FORM (Creates Pending account with Requested Role only) */}
             {authMode === "register" && (
               <form onSubmit={handleRegister} className="space-y-3.5">
-                <div className="bg-[#0F172A] border border-[#334155] rounded-[10px] p-3 text-[11px] text-[#94A3B8] flex items-start gap-2">
-                  <ShieldCheck className="w-4 h-4 text-[#34D399] shrink-0 mt-0.5" />
+                <div className="bg-slate-50 border border-slate-200 rounded-[10px] p-3 text-[11px] text-slate-600 flex items-start gap-2">
+                  <ShieldCheck className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
                   <span>
-                    New accounts automatically start with the <strong className="text-[#F1F5F9]">CONTRIBUTOR</strong> role. Only a Super Admin can change roles later.
+                    New accounts remain <strong className="text-slate-900">Pending</strong> with no workspace access until approved by the Super Admin.
                   </span>
                 </div>
 
-                <div className="space-y-1.5">
-                  <label className="text-[11px] font-semibold text-[#CBD5E1] uppercase tracking-wider block">
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-700 block">
                     Full Name
                   </label>
                   <div className="relative">
-                    <UserIcon className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
+                    <UserIcon className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
                       required
                       placeholder="e.g. Priya Sharma"
                       value={regName}
                       onChange={(e) => setRegName(e.target.value)}
-                      className="w-full bg-[#0F172A] border border-[#334155] focus:border-[#8B5CF6] text-[#F1F5F9] placeholder:text-[#64748B] rounded-[10px] pl-9 pr-3 py-2.5 text-xs outline-none"
+                      className="w-full bg-slate-50/70 border border-slate-200 focus:bg-white focus:border-[#0ea5e9] focus:ring-3 focus:ring-[#22d3ee]/20 text-slate-900 placeholder:text-slate-400 rounded-[10px] pl-9 pr-3 py-2 text-xs outline-none"
                     />
                   </div>
                 </div>
 
-                <div className="space-y-1.5">
-                  <label className="text-[11px] font-semibold text-[#CBD5E1] uppercase tracking-wider block">
-                    Email Address
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-700 block">
+                    Work Email
                   </label>
                   <div className="relative">
-                    <Mail className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="email"
                       required
@@ -2186,64 +2395,89 @@ export default function App() {
                       placeholder="priya@example.com"
                       value={regEmail}
                       onChange={(e) => setRegEmail(e.target.value)}
-                      className="w-full bg-[#0F172A] border border-[#334155] focus:border-[#8B5CF6] text-[#F1F5F9] placeholder:text-[#64748B] rounded-[10px] pl-9 pr-3 py-2.5 text-xs outline-none"
+                      className="w-full bg-slate-50/70 border border-slate-200 focus:bg-white focus:border-[#0ea5e9] focus:ring-3 focus:ring-[#22d3ee]/20 text-slate-900 placeholder:text-slate-400 rounded-[10px] pl-9 pr-3 py-2 text-xs outline-none"
                     />
                   </div>
                 </div>
 
-                <div className="space-y-1.5">
-                  <label className="text-[11px] font-semibold text-[#CBD5E1] uppercase tracking-wider block">
-                    Password
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-700 block">
+                    Requested role
                   </label>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type={showRegPassword ? "text" : "password"}
-                      required
-                      minLength={6}
-                      autoComplete="new-password"
-                      placeholder="Minimum 6 characters"
-                      value={regPassword}
-                      onChange={(e) => setRegPassword(e.target.value)}
-                      className="w-full bg-[#0F172A] border border-[#334155] focus:border-[#8B5CF6] text-[#F1F5F9] placeholder:text-[#64748B] rounded-[10px] pl-9 pr-9 py-2.5 text-xs outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowRegPassword((prev) => !prev)}
-                      aria-label={showRegPassword ? "Hide password" : "Show password"}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#CBD5E1] p-1"
-                    >
-                      {showRegPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                    </button>
-                  </div>
+                  <select
+                    required
+                    value={regRequestedRole}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (isRequestableRole(val)) {
+                        setRegRequestedRole(val);
+                      }
+                    }}
+                    className="w-full bg-slate-50/70 border border-slate-200 focus:bg-white focus:border-[#0ea5e9] focus:ring-3 focus:ring-[#22d3ee]/20 text-slate-900 rounded-[10px] px-3 py-2 text-xs outline-none"
+                  >
+                    {REQUESTABLE_ROLES.map((opt) => (
+                      <option key={opt.value} value={opt.value} className="bg-white text-slate-900">
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
-                <div className="space-y-1.5">
-                  <label className="text-[11px] font-semibold text-[#CBD5E1] uppercase tracking-wider block">
-                    Confirm Password
-                  </label>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type={showRegPassword ? "text" : "password"}
-                      required
-                      minLength={6}
-                      autoComplete="new-password"
-                      placeholder="Re-enter your password"
-                      value={regConfirmPassword}
-                      onChange={(e) => setRegConfirmPassword(e.target.value)}
-                      className="w-full bg-[#0F172A] border border-[#334155] focus:border-[#8B5CF6] text-[#F1F5F9] placeholder:text-[#64748B] rounded-[10px] pl-9 pr-3 py-2.5 text-xs outline-none"
-                    />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-slate-700 block">
+                      Password
+                    </label>
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type={showRegPassword ? "text" : "password"}
+                        required
+                        minLength={6}
+                        autoComplete="new-password"
+                        placeholder="Min 6 chars"
+                        value={regPassword}
+                        onChange={(e) => setRegPassword(e.target.value)}
+                        className="w-full bg-slate-50/70 border border-slate-200 focus:bg-white focus:border-[#0ea5e9] focus:ring-3 focus:ring-[#22d3ee]/20 text-slate-900 placeholder:text-slate-400 rounded-[10px] pl-9 pr-8 py-2 text-xs outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowRegPassword((prev) => !prev)}
+                        aria-label={showRegPassword ? "Hide password" : "Show password"}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1 cursor-pointer"
+                      >
+                        {showRegPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-slate-700 block">
+                      Confirm Password
+                    </label>
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type={showRegPassword ? "text" : "password"}
+                        required
+                        minLength={6}
+                        autoComplete="new-password"
+                        placeholder="Re-enter password"
+                        value={regConfirmPassword}
+                        onChange={(e) => setRegConfirmPassword(e.target.value)}
+                        className="w-full bg-slate-50/70 border border-slate-200 focus:bg-white focus:border-[#0ea5e9] focus:ring-3 focus:ring-[#22d3ee]/20 text-slate-900 placeholder:text-slate-400 rounded-[10px] pl-9 pr-3 py-2 text-xs outline-none"
+                      />
+                    </div>
                   </div>
                 </div>
 
                 <button
                   type="submit"
-                  disabled={signingIn || Boolean(switchingDemoEmail)}
-                  className="w-full bg-gradient-to-r from-[#3730A3] to-[#6366F1] hover:brightness-110 disabled:opacity-50 text-white font-semibold text-xs py-2.5 px-4 rounded-[10px] transition-all duration-200 shadow-lg cursor-pointer flex items-center justify-center gap-2"
+                  disabled={signingIn}
+                  className="w-full erp-btn-primary disabled:opacity-50 font-semibold text-xs py-2.5 px-4 cursor-pointer flex items-center justify-center gap-2"
                 >
                   <UserPlus className="w-4 h-4" />
-                  <span>{signingIn ? "Creating Account..." : "Create Account"}</span>
+                  <span>{signingIn ? "Submitting Request..." : "Request Access"}</span>
                 </button>
 
                 <button
@@ -2257,11 +2491,26 @@ export default function App() {
                       window.location.hash = "#/join-trainer";
                     }
                   }}
-                  className="w-full bg-[#0F172A] hover:bg-[#1E293B] border border-[#334155] text-[#CBD5E1] hover:text-white font-semibold text-xs py-2 px-4 rounded-[10px] transition-all flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 font-semibold text-xs py-2 px-4 rounded-[10px] transition-all flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <GraduationCap className="w-4 h-4 text-[#22D3EE]" />
+                  <GraduationCap className="w-4 h-4 text-[#0284c7]" />
                   <span>Applying as Faculty? Join as Trainer</span>
                 </button>
+
+                <p className="text-center text-xs text-slate-500 pt-1">
+                  Already have an account?{" "}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode("login");
+                      setAuthError("");
+                      setAuthNotice("");
+                    }}
+                    className="text-[#0284c7] hover:text-[#0ea5e9] font-semibold hover:underline cursor-pointer"
+                  >
+                    Sign in
+                  </button>
+                </p>
               </form>
             )}
 
@@ -2269,27 +2518,27 @@ export default function App() {
             {authMode === "forgot" && (
               <form onSubmit={handleForgotPassword} className="space-y-4">
                 <div className="space-y-1">
-                  <h2 className="text-sm font-bold text-[#F1F5F9] flex items-center gap-2">
-                    <KeyRound className="w-4 h-4 text-[#22D3EE]" /> Reset Your Password
-                  </h2>
-                  <p className="text-xs text-[#94A3B8] leading-relaxed">
-                    Enter your registered email address and Firebase Authentication will send you a password reset link.
+                  <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                    <KeyRound className="w-4 h-4 text-[#0284c7]" /> Password Recovery
+                  </div>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    Firebase Authentication will send a secure password reset link to your inbox.
                   </p>
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-[11px] font-semibold text-[#CBD5E1] uppercase tracking-wider block">
-                    Email Address
+                  <label className="text-xs font-semibold text-slate-700 block">
+                    Work Email
                   </label>
                   <div className="relative">
-                    <Mail className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                     <input
                       type="email"
                       required
                       placeholder="you@bugspotter.in"
                       value={forgotEmail}
                       onChange={(e) => setForgotEmail(e.target.value)}
-                      className="w-full bg-[#0F172A] border border-[#334155] focus:border-[#8B5CF6] text-[#F1F5F9] placeholder:text-[#64748B] rounded-[10px] pl-9 pr-3 py-2.5 text-xs outline-none"
+                      className="w-full bg-slate-50/70 border border-slate-200 focus:bg-white focus:border-[#0ea5e9] focus:ring-3 focus:ring-[#22d3ee]/20 text-slate-900 placeholder:text-slate-400 rounded-[10px] pl-10 pr-3.5 py-2.5 text-sm outline-none"
                     />
                   </div>
                 </div>
@@ -2297,7 +2546,7 @@ export default function App() {
                 <button
                   type="submit"
                   disabled={signingIn}
-                  className="w-full bg-gradient-to-r from-[#3730A3] to-[#6366F1] hover:brightness-110 disabled:opacity-50 text-white font-semibold text-xs py-2.5 px-4 rounded-[10px] transition-all cursor-pointer"
+                  className="w-full erp-btn-primary disabled:opacity-50 font-semibold text-sm py-2.5 px-4 cursor-pointer"
                 >
                   {signingIn ? "Sending Reset Link..." : "Send Password Reset Email"}
                 </button>
@@ -2309,109 +2558,45 @@ export default function App() {
                     setAuthError("");
                     setAuthNotice("");
                   }}
-                  className="w-full text-xs text-[#94A3B8] hover:text-[#F1F5F9] font-medium flex items-center justify-center gap-1.5 py-1.5 cursor-pointer"
+                  className="w-full text-xs text-slate-500 hover:text-slate-900 font-semibold flex items-center justify-center gap-1.5 py-1.5 cursor-pointer"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" /> Back to Sign In
                 </button>
               </form>
             )}
           </div>
-
-          {/* DEMO-ONLY SAVED & ORGANIZATION ACCOUNTS SWITCHER */}
-          {DEMO_MODE && (
-            <div className="lg:col-span-6 bg-[#1E293B] border border-[#334155] shadow-[0_20px_50px_rgba(2,6,23,0.55)] rounded-[16px] p-6 space-y-4">
-              <div className="flex items-start justify-between gap-3 border-b border-[#334155] pb-4">
-                <div>
-                  <h2 className="text-sm font-bold text-[#F1F5F9]">Saved &amp; organization accounts</h2>
-                  <p className="text-xs text-[#94A3B8] mt-0.5">
-                    Demo quick-switch using Firebase Auth (password:{" "}
-                    <code className="font-mono text-[#22D3EE]">{DEMO_PASSWORD}</code>)
-                  </p>
-                </div>
-                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-1 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0">
-                  DEMO_MODE
-                </span>
-              </div>
-
-              <div className="space-y-3">
-                {DEMO_ACCOUNTS.map((acc) => {
-                  const meta = ROLE_META[acc.role];
-                  const isBusy = switchingDemoEmail === acc.email;
-                  return (
-                    <div
-                      key={acc.email}
-                      className="bg-[#0F172A] border border-[#334155] rounded-[12px] p-3.5 flex items-center justify-between gap-3 hover:border-[#6366F1]/60 transition-colors"
-                    >
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-xs font-bold text-[#F1F5F9]">{acc.name}</span>
-                          <span
-                            className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border ${
-                              acc.role === "SUPER_ADMIN"
-                                ? "bg-rose-500/15 text-rose-300 border-rose-500/30"
-                                : acc.role === "ADMIN"
-                                ? "bg-indigo-500/15 text-indigo-300 border-indigo-500/30"
-                                : acc.role === "CONTRIBUTOR"
-                                ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
-                                : "bg-cyan-500/15 text-cyan-300 border-cyan-500/30"
-                            }`}
-                          >
-                            {meta.label}
-                          </span>
-                        </div>
-                        <div className="text-[11px] font-mono text-[#94A3B8] truncate">{acc.email}</div>
-                        <p className="text-[11px] text-[#64748B] leading-snug">{acc.description}</p>
-                      </div>
-
-                      <button
-                        type="button"
-                        disabled={signingIn || Boolean(switchingDemoEmail)}
-                        onClick={() => handleDemoSwitch(acc)}
-                        className="shrink-0 bg-[#3730A3] hover:bg-[#4F46E5] disabled:opacity-50 text-white text-xs font-semibold px-3 py-2 rounded-[10px] inline-flex items-center gap-1.5 transition-all cursor-pointer"
-                      >
-                        <ArrowRightLeft className="w-3.5 h-3.5" />
-                        <span>{isBusy ? "Switching..." : "Switch"}</span>
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="text-[11px] text-[#64748B] border-t border-[#334155] pt-3 leading-relaxed">
-                Toggle <code className="text-[#94A3B8]">DEMO_MODE = false</code> in{" "}
-                <code className="text-[#94A3B8]">src/config/demoConfig.ts</code> and remove the demo seeding block in{" "}
-                <code className="text-[#94A3B8]">firestore.rules</code> before production launch.
-              </div>
-            </div>
-          )}
         </div>
       </div>
     );
   }
 
   // --- 3. ACCOUNT DISABLED SCREEN ---
-  if (currentUser.status === "disabled") {
+  if (normalizeAccountStatus(currentUser.status) === "disabled") {
     return (
-      <div className="min-h-screen bg-[#0F172A] font-sans flex flex-col justify-center items-center p-4 sm:p-6 antialiased">
-        <div className="w-full max-w-md bg-[#1E293B] border border-[#334155] shadow-2xl rounded-[16px] p-6 sm:p-8 space-y-5 text-center">
-          <div className="mx-auto w-12 h-12 rounded-[14px] bg-rose-500/15 border border-rose-500/30 text-[#F43F5E] flex items-center justify-center">
+      <div className="min-h-screen erp-network-bg font-sans flex flex-col justify-center items-center p-4 sm:p-6 antialiased">
+        <div className="w-full max-w-md erp-card p-6 sm:p-8 space-y-5 text-center">
+          <div className="flex items-center justify-center gap-2 pb-2 border-b border-[var(--erp-border)]">
+            <BugSpotterLogo size={26} />
+            <span className="text-sm font-semibold text-white">Bug Spotter ERP</span>
+          </div>
+          <div className="mx-auto w-12 h-12 rounded-[14px] bg-[var(--erp-danger-soft)] border border-[var(--erp-danger-border)] text-[#f87171] flex items-center justify-center">
             <ShieldAlert className="w-6 h-6" />
           </div>
           <div className="space-y-1.5">
-            <h2 className="text-lg font-bold text-[#F1F5F9]">Account Disabled</h2>
-            <p className="text-xs text-[#94A3B8] leading-relaxed">
-              Signed in as <span className="font-mono text-[#22D3EE]">{currentUser.email}</span>.
+            <h2 className="text-lg font-semibold text-white">Account Disabled</h2>
+            <p className="text-xs text-slate-400 leading-relaxed">
+              Signed in as <span className="font-mono text-[#22d3ee]">{currentUser.email}</span>.
             </p>
-            <p className="text-xs text-[#94A3B8] leading-relaxed pt-1">
+            <p className="text-xs text-slate-400 leading-relaxed pt-1">
               Your BugSpotter account has been disabled by an administrator. Contact your Super Admin (
-              <span className="text-[#F1F5F9]">{BOOTSTRAPPED_ADMIN_EMAIL}</span>) to restore access.
+              <span className="text-white">{BOOTSTRAPPED_ADMIN_EMAIL}</span>) to restore access.
             </p>
           </div>
 
           <button
             type="button"
             onClick={() => handleLogout(false)}
-            className="w-full bg-[#0F172A] hover:bg-[#283548] border border-[#334155] text-[#F1F5F9] font-semibold text-xs py-2.5 px-4 rounded-[10px] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            className="w-full erp-btn-secondary font-semibold text-xs py-2.5 px-4 inline-flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" /> Sign Out
           </button>
@@ -2420,8 +2605,12 @@ export default function App() {
     );
   }
 
-  // --- 3B. TEACHER PENDING / REJECTED SCREEN ---
-  if (currentUser.status === "pending" || currentUser.status === "rejected") {
+  // --- 3B. PENDING / REJECTED / UNASSIGNED SCREEN ---
+  if (
+    normalizeAccountStatus(currentUser.status) === "pending" ||
+    normalizeAccountStatus(currentUser.status) === "rejected" ||
+    !currentUser.role
+  ) {
     return (
       <PendingApprovalScreen
         currentUser={currentUser}
@@ -2433,29 +2622,29 @@ export default function App() {
     );
   }
 
-  const activeRoleMeta = ROLE_META[currentUser.role];
+  const activeRoleMeta = getRoleMeta(currentUser.role);
   const isTeacherUser = isTeacherRole(currentUser.role);
 
   // --- 4. AUTHENTICATED ERP DASHBOARD ---
   return (
-    <div className="min-h-screen bg-erp-page text-erp-ink font-sans flex flex-col antialiased transition-colors duration-200">
+    <div className="min-h-screen text-slate-300 font-sans flex antialiased">
       {/* 2-MINUTE SESSION EXPIRY WARNING MODAL */}
       {showExpiryWarning && (
-        <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 bg-[#040b14]/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="erp-card border-[var(--erp-warning-border)] max-w-md w-full p-6 space-y-4">
             <div className="flex items-center gap-3">
-              <div className="p-2.5 bg-[var(--erp-warning-soft)] text-[var(--erp-warning)] rounded-[12px]">
+              <div className="p-2.5 bg-[var(--erp-warning-soft)] text-[#fbbf24] rounded-[12px]">
                 <AlertTriangle className="w-6 h-6" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-erp-ink">Session Expiring Soon</h3>
-                <p className="text-xs text-erp-muted">Inactivity timeout policy</p>
+                <h3 className="text-base font-semibold text-white">Session Expiring Soon</h3>
+                <p className="text-xs text-slate-400">Inactivity timeout policy</p>
               </div>
             </div>
 
-            <p className="text-xs text-erp-muted leading-relaxed">
+            <p className="text-xs text-slate-300 leading-relaxed">
               Your session will expire in{" "}
-              <span className="font-mono font-bold text-[var(--erp-danger)] tabular-nums">
+              <span className="font-mono font-bold text-[#f87171] tabular-nums">
                 {Math.floor(sessionTimeLeft / 60)}:{(sessionTimeLeft % 60).toString().padStart(2, "0")}
               </span>
               . Any unsaved form drafts are auto-saved and will be restored if you sign back in.
@@ -2465,14 +2654,14 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => handleLogout(false)}
-                className="px-4 py-2 text-xs font-semibold erp-btn-secondary"
+                className="px-4 py-2 text-xs font-semibold erp-btn-secondary cursor-pointer"
               >
                 Sign out now
               </button>
               <button
                 type="button"
                 onClick={handleStaySignedIn}
-                className="px-4 py-2 text-xs font-semibold erp-btn-primary"
+                className="px-4 py-2 text-xs font-semibold erp-btn-primary cursor-pointer"
               >
                 Stay signed in
               </button>
@@ -2481,385 +2670,375 @@ export default function App() {
         </div>
       )}
 
-      {restoredDraftBanner && (
-        <div className="bg-[var(--erp-success-soft)] border-b border-[var(--erp-success-border)] text-[var(--erp-success-ink)] px-4 py-2 text-xs flex justify-between items-center font-medium">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-[var(--erp-success)] shrink-0" />
-            <span>{restoredDraftBanner}</span>
-          </div>
-          <button onClick={() => setRestoredDraftBanner("")} className="font-bold text-xs px-2">
-            &times;
-          </button>
-        </div>
-      )}
-
-      {/* Dynamic Header */}
-      <header className="bg-erp-card/95 backdrop-blur-md border-b border-erp-border sticky top-0 z-30 px-4 sm:px-6 py-3 flex flex-wrap lg:flex-nowrap justify-between items-center gap-3 transition-colors duration-200">
-        <div className="flex items-center gap-3 shrink-0">
-          <button
-            onClick={() => setSidebarOpen(!sidebarOpen)}
-            className="md:hidden p-2 text-erp-muted hover:text-erp-ink hover:bg-[var(--erp-bg-subtle)] rounded-[10px] transition-colors"
-          >
-            {sidebarOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-          </button>
-
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-[10px] bg-gradient-to-br from-[#3730A3] to-[#6366F1] text-white flex items-center justify-center shadow-sm text-lg shrink-0">
-              🐞
-            </div>
-            <div>
-              <h1 className="text-base font-bold text-erp-ink tracking-tight flex items-center gap-1.5 whitespace-nowrap">
-                {settings?.instituteName || "BugSpotter ERP"}
-              </h1>
-              <p className="text-[11px] text-erp-muted font-medium whitespace-nowrap">
-                {isTeacherUser ? "Teacher & Cohort Portal" : "Finance, Expense & Revenue Suite"}
-              </p>
-            </div>
+      {/* LEFT NAV SIDEBAR (Desktop >= 1024px) */}
+      <aside className="hidden lg:flex lg:flex-col w-64 erp-glass-sidebar shrink-0 sticky top-0 h-screen">
+        {/* Top Brand Area in Sidebar */}
+        <div className="h-16 px-5 flex items-center gap-3 border-b border-[var(--erp-border)] shrink-0">
+          <BugSpotterLogo size={34} />
+          <div className="min-w-0">
+            <h1 className="text-base font-semibold text-white tracking-tight truncate">
+              {settings?.instituteName || "Bug Spotter ERP"}
+            </h1>
+            <p className="text-[11px] text-slate-400 truncate">
+              {isTeacherUser ? "Teacher & Cohort Portal" : "Institute ERP Suite"}
+            </p>
           </div>
         </div>
 
-        {/* Heading Global Search Bar (Hidden for TEACHER isolation) */}
-        {!isTeacherUser && (
-        <div className="order-3 lg:order-2 w-full lg:w-auto lg:flex-1 lg:max-w-md lg:mx-4">
-          <div className="relative">
-            <Search className="w-4 h-4 text-erp-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              ref={headerSearchInputRef}
-              type="search"
-              value={globalSearchQuery}
-              onChange={(e) => setGlobalSearchQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape" && globalSearchQuery) {
-                  setGlobalSearchQuery("");
-                }
-              }}
-              placeholder="Search"
-              aria-label="Search"
-              className="w-full pl-9 pr-9 py-2 text-xs erp-input placeholder:text-erp-muted"
-            />
-            {globalSearchQuery && (
-              <button
-                type="button"
-                onClick={() => {
-                  setGlobalSearchQuery("");
-                  headerSearchInputRef.current?.focus();
-                }}
-                aria-label="Clear search"
-                title="Clear search"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-erp-muted hover:text-erp-ink rounded"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
+        {/* Navigation Links */}
+        <div className="flex-1 overflow-y-auto px-3.5 py-5 space-y-1.5">
+          <nav className="space-y-1">
+            {filteredNav.map((item) => {
+              const isSelected = !globalSearchQuery.trim() && !accessDeniedRoute && activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => navigateToTab(item.id)}
+                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-[12px] text-[13px] font-medium transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                    isSelected
+                      ? "erp-sidebar-active font-semibold"
+                      : "text-slate-300 hover:text-white hover:bg-cyan-400/10"
+                  }`}
+                >
+                  <item.icon className={`w-4 h-4 shrink-0 ${isSelected ? "text-white" : "text-slate-400"}`} />
+                  <span className="truncate">{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
         </div>
-        )}
 
-        <div className="order-2 lg:order-3 flex items-center gap-2 sm:gap-3 shrink-0">
-          {/* Canonical Role Badge in Header */}
-          <span
-            title={activeRoleMeta.summary}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[10px] font-bold uppercase tracking-wider whitespace-nowrap ${activeRoleMeta.badgeClasses}`}
-          >
-            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-            <span>{activeRoleMeta.label}</span>
-          </span>
-
-          {/* Dynamic Session Inactivity Countdown */}
-          <div className="hidden md:flex items-center gap-2 border border-erp-border bg-[var(--erp-bg-subtle)] rounded-[10px] px-3 py-1.5 text-xs text-erp-muted">
-            <Clock
-              className={`w-4 h-4 ${
-                sessionTimeLeft <= SESSION_WARNING_SECONDS ? "text-[var(--erp-danger)] animate-pulse" : "text-erp-primary"
-              }`}
-            />
-            <span className="font-medium text-erp-ink whitespace-nowrap">
-              Session expires in:{" "}
-              <span
-                className={`font-mono text-xs tabular-nums ${
-                  sessionTimeLeft <= SESSION_WARNING_SECONDS ? "text-[var(--erp-danger)] font-bold" : "text-erp-primary font-semibold"
-                }`}
-              >
-                {Math.floor(sessionTimeLeft / 60)}:{(sessionTimeLeft % 60).toString().padStart(2, "0")}
-              </span>
-            </span>
-          </div>
-
-          <div className="hidden lg:block text-right">
-            <div className="text-xs font-semibold text-erp-ink">{currentUser.name}</div>
-            <div className="text-[11px] font-mono text-erp-muted">{currentUser.email}</div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => handleLogout(false)}
-            title="Log Out Now"
-            aria-label="Log Out"
-            className="px-3 py-2 text-erp-muted hover:text-[var(--erp-danger-ink)] hover:bg-[var(--erp-danger-soft)] hover:border-[var(--erp-danger-border)] rounded-[10px] transition-all duration-200 shrink-0 flex items-center gap-1.5 border border-erp-border text-xs font-semibold cursor-pointer"
-          >
-            <LogOut className="w-4 h-4" />
-            <span className="hidden sm:inline">Log out</span>
-          </button>
-
-          <button
-            onClick={() => setIsDarkMode(!isDarkMode)}
-            title="Toggle Theme Display Mode"
-            aria-label="Toggle Theme Display Mode"
-            className="p-2 text-erp-muted hover:text-erp-ink hover:bg-[var(--erp-bg-subtle)] rounded-[10px] transition-all duration-200 shrink-0 border border-erp-border flex items-center justify-center cursor-pointer"
-          >
-            {isDarkMode ? <Sun className="w-4 h-4 text-[var(--erp-warning)]" /> : <Moon className="w-4 h-4 text-erp-primary" />}
-          </button>
-
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setBellDropdownOpen(!bellDropdownOpen)}
-              aria-label="Notifications"
-              className="p-2 text-erp-muted hover:text-erp-ink hover:bg-[var(--erp-bg-subtle)] rounded-[10px] border border-erp-border transition-all duration-200 relative shrink-0 cursor-pointer"
+        {/* Subtle Sidebar Footer */}
+        <div className="border-t border-[var(--erp-border)] p-4 space-y-2 shrink-0">
+          <div className="flex items-center justify-between gap-2 px-1">
+            <span
+              title={activeRoleMeta.summary}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[10px] font-semibold uppercase tracking-wider whitespace-nowrap ${activeRoleMeta.badgeClasses}`}
             >
-              <Bell className="w-4 h-4" />
-              {unreadCount > 0 && (
-                <span className="absolute -top-1 -right-1 bg-[var(--erp-danger)] text-white font-mono text-[10px] font-bold min-w-4 h-4 px-1 rounded-full flex items-center justify-center">
-                  {unreadCount}
-                </span>
-              )}
-            </button>
-
-            {bellDropdownOpen && (
-              <div className="absolute right-0 mt-3 w-80 sm:w-96 erp-card p-4 overflow-hidden z-40 shadow-xl">
-                <div className="flex justify-between items-center mb-3 pb-2 border-b border-erp-border">
-                  <div>
-                    <span className="text-xs font-bold text-erp-ink block">
-                      Alerts &amp; Notifications
-                    </span>
-                    <span className="text-[10px] text-erp-muted">
-                      {unreadCount > 0 ? `${unreadCount} unread` : "All caught up"}
-                    </span>
-                  </div>
-                  {unreadCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={handleMarkNotificationsRead}
-                      className="text-[11px] text-erp-primary hover:underline font-semibold cursor-pointer"
-                    >
-                      Mark all read
-                    </button>
-                  )}
-                </div>
-
-                <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
-                  {notifications.length > 0 ? (
-                    notifications.slice(0, 12).map((notif) => {
-                      const actorStr = formatActorAttribution(notif.actorName, notif.actorRole);
-                      return (
-                        <div
-                          key={notif.id}
-                          className={`text-xs leading-relaxed border-b border-erp-border pb-2.5 last:border-0 flex gap-2 items-start ${
-                            !notif.read ? "bg-[var(--erp-primary-soft)]/40 -mx-1.5 px-1.5 py-1.5 rounded-[8px]" : ""
-                          }`}
-                        >
-                          <span
-                            className={`w-2 h-2 rounded-full inline-block mt-1.5 shrink-0 ${
-                              !notif.read
-                                ? notif.priority === "critical" || notif.type === "warning"
-                                  ? "bg-[var(--erp-danger)]"
-                                  : "bg-erp-primary"
-                                : "bg-erp-border"
-                            }`}
-                          ></span>
-                          <div className="min-w-0 flex-1 space-y-0.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-semibold text-erp-ink truncate">{notif.title}</span>
-                              {notif.category && (
-                                <span className="text-[9px] px-1.5 py-0.5 rounded border border-erp-border bg-[var(--erp-bg-subtle)] text-erp-muted font-semibold shrink-0">
-                                  {notif.category}
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-erp-muted text-[11px] font-sans line-clamp-2">
-                              {notif.message}
-                            </div>
-                            <div className="flex items-center justify-between gap-2 pt-0.5 text-[10px] text-erp-muted">
-                              <span>{actorStr || formatTimestampReadable(notif.timestamp)}</span>
-                              <div className="flex items-center gap-2">
-                                {notif.link?.tab && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleNavigateNotificationLink(notif.link!)}
-                                    className="text-erp-primary font-semibold hover:underline cursor-pointer"
-                                  >
-                                    Open
-                                  </button>
-                                )}
-                                {!notif.read && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleMarkSingleNotificationRead(notif)}
-                                    className="text-erp-ink font-semibold hover:underline cursor-pointer"
-                                  >
-                                    Mark read
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })
-                  ) : (
-                    <p className="text-xs text-erp-muted py-4 text-center">No notifications right now.</p>
-                  )}
-                </div>
-
-                <div className="mt-3 pt-2.5 border-t border-erp-border flex items-center justify-between gap-2">
-                  {canAccessTab(currentUser.role, "notifications") ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setBellDropdownOpen(false);
-                        navigateToTab("notifications");
-                      }}
-                      className="erp-btn-secondary w-full py-1.5 text-xs font-semibold cursor-pointer"
-                    >
-                      Open Notification Center
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setBellDropdownOpen(false);
-                        setBellModalTab("inbox");
-                        setBellInboxModalOpen(true);
-                      }}
-                      className="erp-btn-secondary w-full py-1.5 text-xs font-semibold cursor-pointer"
-                    >
-                      Inbox &amp; Notification Preferences
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
+              <ShieldCheck className="w-3 h-3 shrink-0" />
+              <span>{activeRoleMeta.shortLabel}</span>
+            </span>
           </div>
         </div>
-      </header>
+      </aside>
 
-      <div className="flex-1 flex relative">
-        {/* LEFT NAV SIDEBAR (Desktop) */}
-        <aside className="hidden md:flex md:flex-col w-64 bg-erp-card border-r border-erp-border p-4 sm:p-5 space-y-6 transition-colors duration-200 shrink-0">
-          <div className="space-y-2 flex-1">
-            <span className="text-[11px] font-semibold text-erp-muted px-3 block">
-              {isTeacherUser ? "Teacher Workspace" : "Academic ERP Suite"}
-            </span>
-            <nav className="space-y-1">
+      {/* MOBILE SIDEBAR MODAL OVERLAY (< 1024px) */}
+      {sidebarOpen && (
+        <div className="lg:hidden fixed inset-0 z-40 flex">
+          <div className="fixed inset-0 bg-[#040b14]/75 backdrop-blur-sm" onClick={() => setSidebarOpen(false)}></div>
+          <aside className="relative flex flex-col w-64 erp-glass-sidebar p-4 h-full space-y-5 overflow-y-auto z-10">
+            <div className="flex justify-between items-center pb-3 border-b border-[var(--erp-border)]">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <BugSpotterLogo size={30} />
+                <span className="text-sm font-semibold text-white truncate">
+                  {settings?.instituteName || "Bug Spotter ERP"}
+                </span>
+              </div>
+              <button
+                onClick={() => setSidebarOpen(false)}
+                className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-cyan-400/10"
+                aria-label="Close navigation menu"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-1 erp-subcard p-3">
+              <span className="text-[11px] block text-slate-400 font-medium">Session expires in</span>
+              <div className="text-xs font-mono font-semibold text-[#22d3ee] tabular-nums">
+                {Math.floor(sessionTimeLeft / 60)}:{(sessionTimeLeft % 60).toString().padStart(2, "0")} left
+              </div>
+            </div>
+
+            <nav className="space-y-1 flex-1">
               {filteredNav.map((item) => {
                 const isSelected = !globalSearchQuery.trim() && !accessDeniedRoute && activeTab === item.id;
                 return (
                   <button
                     key={item.id}
-                    onClick={() => navigateToTab(item.id)}
-                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-[10px] text-xs font-semibold transition-all duration-200 cursor-pointer ${
+                    onClick={() => {
+                      navigateToTab(item.id);
+                      setSidebarOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-[12px] text-xs font-medium transition-all duration-200 whitespace-nowrap ${
                       isSelected
-                        ? "erp-sidebar-active"
-                        : "text-erp-muted hover:text-erp-ink hover:bg-[var(--erp-bg-subtle)]"
+                        ? "erp-sidebar-active font-semibold"
+                        : "text-slate-300 hover:text-white hover:bg-cyan-400/10"
                     }`}
                   >
-                    <item.icon className={`w-4 h-4 shrink-0 ${isSelected ? "text-[var(--erp-accent)]" : "text-erp-muted"}`} />
+                    <item.icon className={`w-4 h-4 shrink-0 ${isSelected ? "text-white" : "text-slate-400"}`} />
                     <span className="truncate">{item.label}</span>
                   </button>
                 );
               })}
             </nav>
-          </div>
-
-          <div className="border-t border-erp-border pt-5 space-y-3 shrink-0">
-            <div className="text-[11px] font-semibold text-erp-muted px-1">Authenticated User</div>
-            <div className="p-3.5 erp-subcard space-y-2">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-[10px] bg-gradient-to-br from-[#3730A3] to-[#6366F1] text-white font-bold text-xs flex items-center justify-center shrink-0">
-                  {(currentUser.name || "U").charAt(0).toUpperCase()}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-xs font-bold text-erp-ink truncate">{currentUser.name}</div>
-                  <div className="mt-1">
-                    <span
-                      className={`inline-block text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border ${activeRoleMeta.badgeClasses}`}
-                    >
-                      {activeRoleMeta.label}
-                    </span>
-                  </div>
-                  <div className="text-[10px] text-erp-muted font-mono truncate max-w-[140px] mt-1">
-                    {currentUser.email}
-                  </div>
-                </div>
-              </div>
-            </div>
 
             <button
               type="button"
               onClick={() => handleLogout(false)}
-              className="w-full flex items-center justify-center gap-2 px-3 py-2.5 text-xs font-semibold text-[var(--erp-danger-ink)] bg-[var(--erp-danger-soft)] hover:brightness-95 border border-[var(--erp-danger-border)] rounded-[10px] transition-all duration-200 cursor-pointer"
+              className="w-full flex items-center justify-center gap-2 px-3 py-2.5 text-xs font-semibold text-slate-200 hover:text-white bg-cyan-400/10 border border-[rgba(34,211,238,0.25)] rounded-[10px] transition-all duration-200"
             >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Log Out Session</span>
+              <LogOut className="w-4 h-4" />
+              <span>Logout</span>
+            </button>
+          </aside>
+        </div>
+      )}
+
+      {/* RIGHT WORKSPACE COLUMN */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {restoredDraftBanner && (
+          <div className="bg-[var(--erp-success-soft)] border-b border-[var(--erp-success-border)] text-[#5eead4] px-4 py-2 text-xs flex justify-between items-center font-medium">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-[#2dd4bf] shrink-0" />
+              <span>{restoredDraftBanner}</span>
+            </div>
+            <button onClick={() => setRestoredDraftBanner("")} className="font-bold text-xs px-2">
+              &times;
             </button>
           </div>
-        </aside>
+        )}
 
-        {/* MOBILE SIDEBAR MODAL OVERLAY */}
-        {sidebarOpen && (
-          <div className="md:hidden fixed inset-0 z-30 flex">
-            <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs" onClick={() => setSidebarOpen(false)}></div>
-            <aside className="relative flex flex-col w-64 bg-erp-card p-5 h-full space-y-6 border-r border-erp-border overflow-y-auto">
-              <div className="flex justify-between items-center mb-2">
-                <span className="text-xs font-semibold text-erp-muted">ERP Suite Menu</span>
-                <button
-                  onClick={() => setSidebarOpen(false)}
-                  className="p-1 text-erp-muted hover:text-erp-ink rounded font-bold"
-                >
-                  &times;
-                </button>
-              </div>
+        {/* TOP BAR: Search left; Notification Bell + User Avatar/Name/Role + Outlined Logout right */}
+        <header className="erp-glass-header sticky top-0 z-30 px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 flex-1 min-w-0">
+            <button
+              onClick={() => setSidebarOpen(!sidebarOpen)}
+              className="lg:hidden p-2 text-slate-300 hover:text-white hover:bg-cyan-400/10 rounded-[10px] border border-[var(--erp-border)] transition-colors shrink-0"
+              aria-label="Toggle navigation menu"
+            >
+              {sidebarOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            </button>
 
-              <div className="space-y-1 erp-subcard p-3">
-                <span className="text-[11px] block text-erp-muted font-semibold">Session countdown</span>
-                <div className="text-xs font-mono font-bold text-erp-primary tabular-nums">
-                  {Math.floor(sessionTimeLeft / 60)}:{(sessionTimeLeft % 60).toString().padStart(2, "0")} left
+            <div className="flex lg:hidden items-center gap-2 shrink-0">
+              <BugSpotterLogo size={26} />
+              <span className="text-sm font-semibold text-white hidden sm:inline whitespace-nowrap">
+                {settings?.instituteName || "Bug Spotter ERP"}
+              </span>
+            </div>
+
+            {/* Global Search Bar on left (Hidden for TEACHER isolation) */}
+            {!isTeacherUser ? (
+              <div className="w-full max-w-md">
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    ref={headerSearchInputRef}
+                    type="search"
+                    value={globalSearchQuery}
+                    onChange={(e) => setGlobalSearchQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape" && globalSearchQuery) {
+                        setGlobalSearchQuery("");
+                      }
+                    }}
+                    placeholder="Search courses, students, invoices..."
+                    aria-label="Search"
+                    className="w-full pl-9 pr-9 py-2 text-xs erp-input"
+                  />
+                  {globalSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGlobalSearchQuery("");
+                        headerSearchInputRef.current?.focus();
+                      }}
+                      aria-label="Clear search"
+                      title="Clear search"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-white rounded"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
+            ) : (
+              <div className="hidden lg:block text-xs text-slate-400 font-medium">
+                Teacher &amp; Cohort Portal
+              </div>
+            )}
+          </div>
 
-              <nav className="space-y-1 flex-1">
-                {filteredNav.map((item) => {
-                  const isSelected = !globalSearchQuery.trim() && !accessDeniedRoute && activeTab === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      onClick={() => {
-                        navigateToTab(item.id);
-                        setSidebarOpen(false);
-                      }}
-                      className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-[10px] text-xs font-semibold transition-all duration-200 ${
-                        isSelected
-                          ? "erp-sidebar-active"
-                          : "text-erp-muted hover:text-erp-ink hover:bg-[var(--erp-bg-subtle)]"
-                      }`}
-                    >
-                      <item.icon className={`w-4 h-4 shrink-0 ${isSelected ? "text-[var(--erp-accent)]" : ""}`} />
-                      <span>{item.label}</span>
-                    </button>
-                  );
-                })}
-              </nav>
+          <div className="flex items-center gap-2.5 sm:gap-3.5 shrink-0">
+            {/* Session Timer Pill */}
+            <div className="hidden xl:flex items-center gap-2 border border-[var(--erp-border)] bg-[var(--erp-bg-subtle)] rounded-[10px] px-3 py-1.5 text-xs text-slate-300">
+              <Clock
+                className={`w-3.5 h-3.5 ${
+                  sessionTimeLeft <= SESSION_WARNING_SECONDS ? "text-[#f87171] animate-pulse" : "text-[#22d3ee]"
+                }`}
+              />
+              <span className="whitespace-nowrap">
+                Session:{" "}
+                <span
+                  className={`font-mono text-xs tabular-nums ${
+                    sessionTimeLeft <= SESSION_WARNING_SECONDS ? "text-[#f87171] font-bold" : "text-[#22d3ee] font-semibold"
+                  }`}
+                >
+                  {Math.floor(sessionTimeLeft / 60)}:{(sessionTimeLeft % 60).toString().padStart(2, "0")}
+                </span>
+              </span>
+            </div>
 
+            {/* Notification Bell */}
+            <div className="relative">
               <button
                 type="button"
-                onClick={() => handleLogout(false)}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2.5 text-xs font-semibold text-[var(--erp-danger-ink)] bg-[var(--erp-danger-soft)] border border-[var(--erp-danger-border)] rounded-[10px] transition-all duration-200"
+                onClick={() => setBellDropdownOpen(!bellDropdownOpen)}
+                aria-label="Notifications"
+                className="p-2 text-slate-300 hover:text-white hover:bg-cyan-400/10 rounded-[10px] border border-[var(--erp-border)] transition-all duration-200 relative shrink-0 cursor-pointer"
               >
-                <LogOut className="w-4 h-4" />
-                <span>Log Out</span>
+                <Bell className="w-4 h-4" />
+                {unreadCount > 0 && (
+                  <span className="absolute -top-1 -right-1 bg-[#f87171] text-[#07121f] font-mono text-[10px] font-bold min-w-4 h-4 px-1 rounded-full flex items-center justify-center">
+                    {unreadCount}
+                  </span>
+                )}
               </button>
-            </aside>
+
+              {bellDropdownOpen && (
+                <div className="absolute right-0 mt-3 w-80 sm:w-96 erp-card p-4 overflow-hidden z-40 shadow-2xl">
+                  <div className="flex justify-between items-center mb-3 pb-2 border-b border-[var(--erp-border)]">
+                    <div>
+                      <span className="text-xs font-semibold text-white block">
+                        Alerts &amp; Notifications
+                      </span>
+                      <span className="text-[10px] text-slate-400">
+                        {unreadCount > 0 ? `${unreadCount} unread` : "All caught up"}
+                      </span>
+                    </div>
+                    {unreadCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleMarkNotificationsRead}
+                        className="text-[11px] text-[#22d3ee] hover:underline font-semibold cursor-pointer"
+                      >
+                        Mark all read
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+                    {notifications.length > 0 ? (
+                      notifications.slice(0, 12).map((notif) => {
+                        const actorStr = formatActorAttribution(notif.actorName, notif.actorRole);
+                        return (
+                          <div
+                            key={notif.id}
+                            className={`text-xs leading-relaxed border-b border-[var(--erp-border)] pb-2.5 last:border-0 flex gap-2 items-start ${
+                              !notif.read ? "bg-[var(--erp-primary-soft)] -mx-1.5 px-1.5 py-1.5 rounded-[8px]" : ""
+                            }`}
+                          >
+                            <span
+                              className={`w-2 h-2 rounded-full inline-block mt-1.5 shrink-0 ${
+                                !notif.read
+                                  ? notif.priority === "critical" || notif.type === "warning"
+                                    ? "bg-[#f87171]"
+                                    : "bg-[#22d3ee]"
+                                  : "bg-slate-600"
+                              }`}
+                            ></span>
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold text-white truncate">{notif.title}</span>
+                                {notif.category && (
+                                  <span className="text-[9px] px-1.5 py-0.5 rounded-full border border-[var(--erp-border)] bg-[var(--erp-bg-subtle)] text-slate-300 font-semibold shrink-0">
+                                    {notif.category}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-slate-300 text-[11px] font-sans line-clamp-2">
+                                {notif.message}
+                              </div>
+                              <div className="flex items-center justify-between gap-2 pt-0.5 text-[10px] text-slate-400">
+                                <span>{actorStr || formatTimestampReadable(notif.timestamp)}</span>
+                                <div className="flex items-center gap-2">
+                                  {notif.link?.tab && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleNavigateNotificationLink(notif.link!)}
+                                      className="text-[#22d3ee] font-semibold hover:underline cursor-pointer"
+                                    >
+                                      Open
+                                    </button>
+                                  )}
+                                  {!notif.read && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleMarkSingleNotificationRead(notif)}
+                                      className="text-white font-semibold hover:underline cursor-pointer"
+                                    >
+                                      Mark read
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })
+                    ) : (
+                      <p className="text-xs text-slate-400 py-4 text-center">No notifications right now.</p>
+                    )}
+                  </div>
+
+                  <div className="mt-3 pt-2.5 border-t border-[var(--erp-border)] flex items-center justify-between gap-2">
+                    {canAccessTab(currentUser.role, "notifications") ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBellDropdownOpen(false);
+                          navigateToTab("notifications");
+                        }}
+                        className="erp-btn-secondary w-full py-1.5 text-xs font-semibold cursor-pointer"
+                      >
+                        Open Notification Center
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBellDropdownOpen(false);
+                          setBellModalTab("inbox");
+                          setBellInboxModalOpen(true);
+                        }}
+                        className="erp-btn-secondary w-full py-1.5 text-xs font-semibold cursor-pointer"
+                      >
+                        Inbox &amp; Notification Preferences
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* User Avatar + Name + Role */}
+            <div className="flex items-center gap-2.5 pl-1">
+              <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#22d3ee] to-[#0ea5e9] text-white font-semibold text-xs flex items-center justify-center shrink-0 shadow-[0_0_12px_rgba(34,211,238,0.28)]">
+                {(currentUser.name || "U").charAt(0).toUpperCase()}
+              </div>
+              <div className="hidden md:block text-left leading-tight">
+                <div className="text-xs font-semibold text-white truncate max-w-[140px]">
+                  {currentUser.name}
+                </div>
+                <div className="text-[11px] text-slate-400 truncate max-w-[140px]">
+                  {activeRoleMeta.shortLabel}
+                </div>
+              </div>
+            </div>
+
+            {/* Outlined Rounded Logout Button */}
+            <button
+              type="button"
+              onClick={() => handleLogout(false)}
+              title="Log Out Now"
+              aria-label="Log Out"
+              className="px-3.5 py-1.5 text-slate-200 hover:text-white hover:bg-cyan-400/10 hover:border-[#22d3ee]/50 rounded-[10px] transition-all duration-200 shrink-0 flex items-center gap-1.5 border border-[var(--erp-border-strong)] text-xs font-semibold cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Logout</span>
+            </button>
           </div>
-        )}
+        </header>
 
         {/* MAIN PANEL VIEW CONTENT */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto max-w-full">
@@ -2986,6 +3165,9 @@ export default function App() {
                   teachers={teachers}
                   teacherInvites={teacherInvites}
                   batchAssignments={batchAssignments}
+                  users={users}
+                  initialSubTab={courseBatchInitialSubTab}
+                  initialFacultyTab={courseBatchInitialFacultyTab}
                   settings={settings}
                   onAddCourse={handleAddCourse}
                   onDeleteCourse={handleDeleteCourse}
@@ -3005,6 +3187,8 @@ export default function App() {
                   onRevokeTeacherInvite={handleRevokeTeacherInvite}
                   onApproveTeacher={handleApproveTeacher}
                   onRejectTeacher={handleRejectTeacher}
+                  onApproveAccessRequest={handleApproveAccessRequest}
+                  onRejectAccessRequest={handleRejectAccessRequest}
                   onAssignTeacherBatches={handleAssignTeacherBatches}
                   onToggleTeacherActive={handleToggleTeacherActive}
                   onResetTeacherRole={handleResetTeacherRole}
@@ -3032,6 +3216,9 @@ export default function App() {
                   teachers={teachers}
                   teacherInvites={teacherInvites}
                   batchAssignments={batchAssignments}
+                  users={users}
+                  initialSubTab={courseBatchInitialSubTab}
+                  initialFacultyTab={courseBatchInitialFacultyTab}
                   settings={settings}
                   onAddCourse={handleAddCourse}
                   onDeleteCourse={handleDeleteCourse}
@@ -3051,6 +3238,8 @@ export default function App() {
                   onRevokeTeacherInvite={handleRevokeTeacherInvite}
                   onApproveTeacher={handleApproveTeacher}
                   onRejectTeacher={handleRejectTeacher}
+                  onApproveAccessRequest={handleApproveAccessRequest}
+                  onRejectAccessRequest={handleRejectAccessRequest}
                   onAssignTeacherBatches={handleAssignTeacherBatches}
                   onToggleTeacherActive={handleToggleTeacherActive}
                   onResetTeacherRole={handleResetTeacherRole}
@@ -3288,7 +3477,7 @@ export default function App() {
 
       {/* Role-Scoped Notification Inbox & Preferences Modal (for Teacher / Read-Only roles without sidebar item) */}
       {bellInboxModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#040b14]/75 backdrop-blur-sm">
           <div className="erp-card w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden">
             <div className="px-5 py-4 border-b border-erp-border flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">

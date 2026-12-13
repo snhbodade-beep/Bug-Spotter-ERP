@@ -13,7 +13,6 @@ import {
   where,
   writeBatch
 } from "firebase/firestore";
-import { DEMO_ACCOUNTS, DEMO_MODE, DEMO_PASSWORD, type DemoAccountDescriptor } from "../config/demoConfig";
 import {
   auth,
   BOOTSTRAPPED_ADMIN_EMAIL,
@@ -23,8 +22,7 @@ import {
   logOutFirebase,
   OperationType,
   registerWithEmail,
-  sanitizeStr,
-  signInWithEmail
+  sanitizeStr
 } from "../firebase";
 import {
   CURRENT_DATA_VERSION,
@@ -66,6 +64,7 @@ import {
   NotificationTemplate,
   RecycleBinCollectionName,
   RecycleBinEntry,
+  RequestableRole,
   RolePermissions,
   SalaryType,
   Student,
@@ -82,7 +81,13 @@ import {
 import { formatPhone, validatePhone } from "../utils/phone";
 import { sortStudents } from "../utils/studentList";
 import { addPaise, formatINRFromPaise, safePaise, subPaise } from "../utils/money";
-import { normalizeRole } from "../utils/rbac";
+import {
+  CANONICAL_ROLES,
+  isRequestableRole,
+  normalizeAccountStatus,
+  normalizeNullableRole,
+  REQUESTABLE_ROLES
+} from "../utils/rbac";
 import {
   DEFAULT_DAILY_SMS_CAP,
   DEFAULT_NOTIFICATION_RULES,
@@ -107,6 +112,7 @@ import {
   notifyPayrollGeneratedBatch,
   notifyPayrollPaid,
   notifyPayrollUpdated,
+  notifySuperAdminNewAccessRequest,
   notifyTeacherAccountDecision
 } from "./staffNotifications";
 import {
@@ -161,12 +167,15 @@ export interface ErpWorkspaceState {
   teacherPublicPolicy?: TeacherPublicPolicy;
 }
 
-const DEMO_SEED_STORAGE_KEY = "bugspotter_demo_seeded_v1";
+export const PRE_SAVED_ORG_ROLES: Record<string, UserRole> = {
+  "ashwa052@gmail.com": "SUPER_ADMIN",
+  "snehalbodade31@gmail.com": "ADMIN"
+};
 
-let demoSeedingInProgress = false;
+let authSignupInProgress = false;
 
-export function isDemoSeedingActive(): boolean {
-  return demoSeedingInProgress;
+export function isAuthSignupActive(): boolean {
+  return authSignupInProgress;
 }
 
 function makeDocId(prefix: string): string {
@@ -199,11 +208,7 @@ function toIsoTimestamp(val: unknown): string {
 }
 
 function mapAccountStatus(raw: unknown): AccountStatus {
-  const val = String(raw || "").trim().toLowerCase();
-  if (val === "disabled") return "disabled";
-  if (val === "pending") return "pending";
-  if (val === "rejected") return "rejected";
-  return "active";
+  return normalizeAccountStatus(raw);
 }
 
 function resolveSoftDeleteActor(user: User): User {
@@ -218,16 +223,19 @@ function resolveSoftDeleteActor(user: User): User {
 function mapUserSnapshot(uid: string, data: any): User {
   const createdIso = toIsoTimestamp(data.createdAt);
   const lastLoginIso = data.lastLoginAt ? toIsoTimestamp(data.lastLoginAt) : createdIso;
+  const rawReqRole = data.requestedRole ? String(data.requestedRole) : null;
   return {
     id: uid,
     uid: uid || String(data.uid || ""),
     name: String(data.name || "Operator"),
     email: String(data.email || ""),
     mobile: data.mobile ? String(data.mobile) : "",
-    role: normalizeRole(data.role),
+    role: normalizeNullableRole(data.role),
+    requestedRole: isRequestableRole(rawReqRole) ? rawReqRole : null,
     status: mapAccountStatus(data.status),
     teacherId: data.teacherId ? String(data.teacherId) : undefined,
     inviteId: data.inviteId ? String(data.inviteId) : undefined,
+    linkedLegacyId: data.linkedLegacyId ? String(data.linkedLegacyId) : undefined,
     authProvider: data.authProvider === "google" ? "google" : "password",
     createdAt: createdIso,
     lastLoginAt: lastLoginIso,
@@ -283,7 +291,7 @@ export async function appendAuditLogDoc(
     category,
     description: sanitizeStr(description, 600),
     userEmail: sanitizeStr(user.email, 160),
-    userRole: sanitizeStr(user.role, 60)
+    userRole: sanitizeStr(user.role || user.requestedRole || "PENDING", 60)
   };
   if (targetUserId) {
     payload.targetUserId = sanitizeStr(targetUserId, 128);
@@ -300,20 +308,23 @@ export async function logAuthAuditEvent(
   action: "login" | "logout" | "register",
   description?: string
 ): Promise<void> {
+  const roleLabel = user.role || user.requestedRole || "PENDING";
   const defaultDesc =
     action === "register"
-      ? `Registered new ${user.role} account for ${user.email} via ${user.authProvider}.`
+      ? `Registered new access request (${roleLabel}) for ${user.email} via ${user.authProvider}.`
       : action === "logout"
-      ? `User signed out: ${user.email} (${user.role}).`
-      : `User signed in via ${user.authProvider}: ${user.email} (${user.role}).`;
+      ? `User signed out: ${user.email} (${roleLabel}).`
+      : `User signed in via ${user.authProvider}: ${user.email} (${roleLabel}).`;
   await appendAuditLogDoc(user, "Auth", action, description || defaultDesc);
 }
 
 /**
  * Resolves an authenticated Firebase User against Firestore /users/{uid}.
- * - Existing user: enforces status/role stored in Firestore and updates lastLoginAt when requested.
- * - New registration / first login: ALWAYS assigns CONTRIBUTOR (except bootstrapped owner
- *   or predefined @bugspotter.in demo accounts when DEMO_MODE is active).
+ * 1. Reads /users/{uid} if it already exists.
+ * 2. Otherwise searches /users by email to link an existing pre-saved/legacy record
+ *    without duplicating or overwriting role, permissions, or status.
+ * 3. Otherwise initializes pre-saved SUPER_ADMIN / ADMIN / bootstrapped owner emails,
+ *    or creates a Pending request record (role: null, requestedRole, status: "Pending").
  */
 export async function resolveOrCreateUserProfile(
   fbUser: FirebaseUser,
@@ -321,11 +332,13 @@ export async function resolveOrCreateUserProfile(
     authProvider?: AuthProviderType;
     overrideName?: string;
     isNewRegistration?: boolean;
+    requestedRole?: RequestableRole;
     updateLastLogin?: boolean;
   } = {}
 ): Promise<{ user: User; created: boolean }> {
   const uid = fbUser.uid;
-  const emailLower = (fbUser.email || "").trim().toLowerCase();
+  const rawEmail = (fbUser.email || "").trim();
+  const emailLower = rawEmail.toLowerCase();
   const providerId = fbUser.providerData?.[0]?.providerId || "";
   const detectedProvider: AuthProviderType =
     options.authProvider || (providerId.includes("google") ? "google" : "password");
@@ -335,6 +348,7 @@ export async function resolveOrCreateUserProfile(
   );
   const userPath = `users/${uid}`;
 
+  // 1. Direct UID lookup
   let existingSnap;
   try {
     existingSnap = await getDoc(doc(db, "users", uid));
@@ -350,7 +364,7 @@ export async function resolveOrCreateUserProfile(
       );
     }
     const mapped = mapUserSnapshot(uid, rawUser);
-    if (options.updateLastLogin !== false && mapped.status === "active") {
+    if (options.updateLastLogin !== false && mapped.status === "active" && mapped.role) {
       try {
         await updateDoc(doc(db, "users", uid), {
           lastLoginAt: serverTimestamp(),
@@ -365,162 +379,257 @@ export async function resolveOrCreateUserProfile(
     return { user: mapped, created: false };
   }
 
-  const isBootstrapOwner =
-    Boolean(fbUser.emailVerified) && emailLower === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+  // 2. Link existing /users record by email without duplicating or overwriting role/status/permissions
+  if (emailLower) {
+    const candidateEmails = Array.from(new Set([emailLower, rawEmail].filter(Boolean)));
+    try {
+      const emailMatches = await getDocs(
+        query(collection(db, "users"), where("email", "in", candidateEmails), limit(5))
+      );
+      const legacyDoc = emailMatches.docs.find((d) => d.id !== uid);
+      if (legacyDoc) {
+        const legacyData = legacyDoc.data() || {};
+        if (isRecordDeleted(legacyData)) {
+          throw new Error(
+            "ACCOUNT_DELETED: This user account has been removed by an administrator and no longer has portal access."
+          );
+        }
+        const rawLegacy = { ...legacyData };
+        delete rawLegacy.passwordHash;
+        const linkedPayload: Record<string, any> = {
+          ...rawLegacy,
+          id: uid,
+          uid,
+          email: rawLegacy.email ? String(rawLegacy.email) : emailLower,
+          authProvider: detectedProvider,
+          linkedLegacyId: legacyDoc.id,
+          lastLoginAt: serverTimestamp()
+        };
+        if (linkedPayload.role === undefined) linkedPayload.role = null;
+        if (!linkedPayload.createdAt) linkedPayload.createdAt = serverTimestamp();
 
-  let assignedRole: UserRole = "CONTRIBUTOR";
-  let assignedName = fallbackName;
+        const batch = writeBatch(db);
+        batch.set(doc(db, "users", uid), linkedPayload);
+        batch.delete(doc(db, "users", legacyDoc.id));
+        await batch.commit();
 
-  if (isBootstrapOwner) {
-    assignedRole = "SUPER_ADMIN";
-  } else if (DEMO_MODE && !options.isNewRegistration) {
-    const demoMatch = DEMO_ACCOUNTS.find((d) => d.email.toLowerCase() === emailLower);
-    if (demoMatch) {
-      assignedRole = demoMatch.role;
-      assignedName = options.overrideName || demoMatch.name;
+        const mappedLinked = mapUserSnapshot(uid, linkedPayload);
+        mappedLinked.lastLoginAt = new Date().toISOString();
+        return { user: mappedLinked, created: false };
+      }
+    } catch (err: any) {
+      if (String(err?.message || "").startsWith("ACCOUNT_DELETED:")) {
+        throw err;
+      }
+      // If email-link query fails, continue cleanly to creation rules below
     }
   }
 
-  // Exact schema required by firestore.rules isValidUserProfile()
-  const newUserDoc: Record<string, any> = {
+  // 3. Provision pre-saved organization accounts or create a Pending access request
+  const isBootstrapOwner =
+    Boolean(fbUser.emailVerified) && emailLower === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+  const preSavedOrgRole = PRE_SAVED_ORG_ROLES[emailLower];
+
+  if (!options.isNewRegistration && (isBootstrapOwner || preSavedOrgRole)) {
+    const assignedRole: UserRole = isBootstrapOwner ? "SUPER_ADMIN" : preSavedOrgRole;
+    const preSavedDoc: Record<string, any> = {
+      uid,
+      name: sanitizeStr(fallbackName, 120),
+      email: sanitizeStr(emailLower || `${uid}@bugspotter.in`, 160),
+      role: assignedRole,
+      status: "Active",
+      authProvider: detectedProvider,
+      createdAt: serverTimestamp(),
+      lastLoginAt: serverTimestamp()
+    };
+
+    try {
+      await setDoc(doc(db, "users", uid), preSavedDoc);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, userPath);
+    }
+
+    const nowIso = new Date().toISOString();
+    return {
+      created: true,
+      user: {
+        id: uid,
+        uid,
+        name: preSavedDoc.name,
+        email: preSavedDoc.email,
+        mobile: "",
+        role: assignedRole,
+        requestedRole: null,
+        status: "active",
+        authProvider: detectedProvider,
+        createdAt: nowIso,
+        lastLoginAt: nowIso,
+        createdDate: nowIso.slice(0, 10),
+        twoFactorEnabled: false
+      }
+    };
+  }
+
+  const requestedRole: RequestableRole = isRequestableRole(options.requestedRole)
+    ? options.requestedRole
+    : "CONTRIBUTOR";
+
+  const pendingUserDoc: Record<string, any> = {
     uid,
-    name: sanitizeStr(assignedName, 120),
-    email: sanitizeStr(emailLower || `${uid}@bugspotter.in`, 160),
-    role: assignedRole,
-    status: "active",
+    name: sanitizeStr(fallbackName, 120),
+    email: sanitizeStr(emailLower, 160),
+    role: null,
+    requestedRole,
+    status: "Pending",
     authProvider: detectedProvider,
     createdAt: serverTimestamp(),
     lastLoginAt: serverTimestamp()
   };
 
   try {
-    await setDoc(doc(db, "users", uid), newUserDoc);
+    await setDoc(doc(db, "users", uid), pendingUserDoc);
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, userPath);
   }
 
   const nowIso = new Date().toISOString();
+  const pendingUser: User = {
+    id: uid,
+    uid,
+    name: pendingUserDoc.name,
+    email: pendingUserDoc.email,
+    mobile: "",
+    role: null,
+    requestedRole,
+    status: "pending",
+    authProvider: detectedProvider,
+    createdAt: nowIso,
+    lastLoginAt: nowIso,
+    createdDate: nowIso.slice(0, 10),
+    twoFactorEnabled: false
+  };
+
+  const roleOption = REQUESTABLE_ROLES.find((r) => r.value === requestedRole);
+  await logAuthAuditEvent(
+    pendingUser,
+    "register",
+    `Submitted access request (${requestedRole}) for ${pendingUser.name} (${pendingUser.email}) via ${detectedProvider}.`
+  );
+  await notifySuperAdminNewAccessRequest(
+    pendingUser,
+    roleOption?.label || requestedRole
+  );
+
   return {
     created: true,
-    user: {
-      id: uid,
-      uid,
-      name: newUserDoc.name,
-      email: newUserDoc.email,
-      mobile: "",
-      role: assignedRole,
-      status: "active",
-      authProvider: detectedProvider,
-      createdAt: nowIso,
-      lastLoginAt: nowIso,
-      createdDate: nowIso.slice(0, 10),
-      twoFactorEnabled: false
-    }
+    user: pendingUser
   };
 }
 
 /**
- * On first run (when DEMO_MODE === true and no user is currently signed in),
- * creates the 4 predefined @bugspotter.in demo accounts in Firebase Authentication
- * + matching /users/{uid} Firestore docs if they do not exist yet, then signs out.
+ * Registers a brand-new user via the Sign-Up form:
+ * - Strictly allows ONLY CONTRIBUTOR, TEACHER, or READ_ONLY_MANAGEMENT as requestedRole
+ *   (explicitly rejects SUPER_ADMIN, ADMIN, or any invalid role).
+ * - Creates Firebase Auth user + /users/{uid} with role: null, requestedRole, status: "Pending".
+ * - Writes Auth/register AuditLog and notifies Super Admin.
+ * - Immediately signs the user out so they must await Super Admin approval.
  */
-export async function seedDemoAccountsIfNeeded(): Promise<{
-  seeded: boolean;
-  emailPasswordDisabled: boolean;
-}> {
-  if (!DEMO_MODE || typeof window === "undefined") {
-    return { seeded: false, emailPasswordDisabled: false };
+export async function registerPendingAccount(input: {
+  name: string;
+  email: string;
+  password: string;
+  requestedRole: string;
+}): Promise<{ email: string; requestedRole: RequestableRole }> {
+  if (!isRequestableRole(input.requestedRole)) {
+    throw new Error(
+      "Invalid requested role. Only Contributor, Teacher, or Read-only Management can be requested."
+    );
   }
-  if (localStorage.getItem(DEMO_SEED_STORAGE_KEY) === "true") {
-    return { seeded: false, emailPasswordDisabled: false };
+  const cleanName = sanitizeStr(input.name, 120);
+  const cleanEmail = sanitizeStr(input.email, 160).toLowerCase();
+  if (!cleanName || !cleanEmail || !cleanEmail.includes("@")) {
+    throw new Error("Full name and a valid email address are required.");
   }
-  if (auth.currentUser) {
-    // Never interrupt an active signed-in session
-    return { seeded: false, emailPasswordDisabled: false };
+  if (!input.password || input.password.length < 6) {
+    throw new Error("Password must be at least 6 characters.");
   }
 
-  demoSeedingInProgress = true;
-  let emailPasswordDisabled = false;
-  let allHandledCleanly = true;
-
+  authSignupInProgress = true;
   try {
-    for (const acc of DEMO_ACCOUNTS) {
-      try {
-        const cred = await registerWithEmail(acc.name, acc.email, DEMO_PASSWORD);
-        if (cred.user) {
-          const { user, created } = await resolveOrCreateUserProfile(cred.user, {
-            authProvider: "password",
-            overrideName: acc.name,
-            isNewRegistration: false,
-            updateLastLogin: false
-          });
-          if (created) {
-            await logAuthAuditEvent(
-              user,
-              "register",
-              `Seeded demo account ${acc.email} with role ${acc.role}.`
-            );
-          }
-        }
-      } catch (err: any) {
-        const code = String(err?.code || "");
-        if (code === "auth/email-already-in-use") {
-          // Account already exists in Firebase Auth — continue cleanly
-          continue;
-        }
-        if (code === "auth/operation-not-allowed") {
-          emailPasswordDisabled = true;
-          allHandledCleanly = false;
-          break;
-        }
-        allHandledCleanly = false;
+    const cred = await registerWithEmail(cleanName, cleanEmail, input.password);
+    const uid = cred.user.uid;
+
+    // Ensure no duplicate /users record already exists for this email before writing
+    try {
+      const existingByEmail = await getDocs(
+        query(collection(db, "users"), where("email", "==", cleanEmail), limit(2))
+      );
+      if (!existingByEmail.empty && existingByEmail.docs.some((d) => d.id !== uid)) {
+        throw new Error(
+          "An account with this email already exists in the system. Please sign in instead."
+        );
+      }
+    } catch (err: any) {
+      if (String(err?.message || "").includes("already exists")) {
+        throw err;
       }
     }
+
+    const pendingDoc: Record<string, any> = {
+      uid,
+      name: cleanName,
+      email: cleanEmail,
+      role: null,
+      requestedRole: input.requestedRole,
+      status: "Pending",
+      authProvider: "password",
+      createdAt: serverTimestamp(),
+      lastLoginAt: serverTimestamp()
+    };
+
+    try {
+      await setDoc(doc(db, "users", uid), pendingDoc);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `users/${uid}`);
+    }
+
+    const nowIso = new Date().toISOString();
+    const pendingUser: User = {
+      id: uid,
+      uid,
+      name: cleanName,
+      email: cleanEmail,
+      mobile: "",
+      role: null,
+      requestedRole: input.requestedRole,
+      status: "pending",
+      authProvider: "password",
+      createdAt: nowIso,
+      lastLoginAt: nowIso,
+      createdDate: nowIso.slice(0, 10)
+    };
+
+    const roleLabel =
+      REQUESTABLE_ROLES.find((r) => r.value === input.requestedRole)?.label ||
+      input.requestedRole;
+
+    await logAuthAuditEvent(
+      pendingUser,
+      "register",
+      `New access request registered: ${cleanName} (${cleanEmail}) requested ${input.requestedRole}. Status: Pending.`
+    );
+    await notifySuperAdminNewAccessRequest(pendingUser, roleLabel);
+
+    return { email: cleanEmail, requestedRole: input.requestedRole };
   } finally {
     try {
       if (auth.currentUser) {
         await logOutFirebase();
       }
     } catch {
-      // ignore signout error during cleanup
+      // ignore sign-out error during cleanup
     }
-    demoSeedingInProgress = false;
-  }
-
-  if (allHandledCleanly && !emailPasswordDisabled) {
-    localStorage.setItem(DEMO_SEED_STORAGE_KEY, "true");
-    return { seeded: true, emailPasswordDisabled: false };
-  }
-
-  return { seeded: false, emailPasswordDisabled };
-}
-
-/**
- * Signs out the active user (if any) and signs in as the selected demo account.
- * If Firebase Auth does not have the demo account yet, provisions it seamlessly.
- */
-export async function signInWithDemoAccount(account: DemoAccountDescriptor): Promise<FirebaseUser> {
-  if (auth.currentUser) {
-    await logOutFirebase();
-  }
-
-  try {
-    const cred = await signInWithEmail(account.email, DEMO_PASSWORD);
-    return cred.user;
-  } catch (err: any) {
-    const code = String(err?.code || "");
-    if (DEMO_MODE && (code === "auth/user-not-found" || code === "auth/invalid-credential")) {
-      try {
-        const createdCred = await registerWithEmail(account.name, account.email, DEMO_PASSWORD);
-        return createdCred.user;
-      } catch (createErr: any) {
-        if (String(createErr?.code || "") === "auth/email-already-in-use") {
-          throw err;
-        }
-        throw createErr;
-      }
-    }
-    throw err;
+    authSignupInProgress = false;
   }
 }
 
@@ -734,7 +843,6 @@ export async function seedWorkspaceData(uid: string, userEmail: string, force = 
       discountPolicy: sanitizeStr(defaultSettings.discountPolicy, 500),
       gracePeriodDays: Number(defaultSettings.gracePeriodDays),
       taxRate: Number(defaultSettings.taxRate),
-      showDemoSwitcher: Boolean(defaultSettings.showDemoSwitcher),
       attendanceGreenThreshold: Number(defaultSettings.attendanceGreenThreshold ?? 85),
       attendanceAmberThreshold: Number(defaultSettings.attendanceAmberThreshold ?? 75),
       attendanceEditWindowDays: 7,
@@ -1048,8 +1156,12 @@ export function mapTeacherDocSnapshot(id: string, data: any): TeacherProfile {
 }
 
 export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
+  if (!user.role || normalizeAccountStatus(user.status) !== "active") {
+    throw new Error("ACCOUNT_INACTIVE: Your account must be active with an assigned role to load ERP data.");
+  }
+  const activeRole: UserRole = user.role;
   const uid = user.uid || user.id;
-  const isAdminOrSuper = user.role === "SUPER_ADMIN" || user.role === "ADMIN";
+  const isAdminOrSuper = activeRole === "SUPER_ADMIN" || activeRole === "ADMIN";
 
   // Centralized active-record query helper (excludes isDeleted === true everywhere)
   async function safeListActive<T extends object>(
@@ -1253,7 +1365,7 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
   }
 
   const notifications = mergedRawNotifications
-    .filter((n) => canUserReadNotification(n, uid, user.role))
+    .filter((n) => canUserReadNotification(n, uid, activeRole))
     .sort((a, b) =>
       String(b.timestamp || toIsoTimestamp(b.createdAt)).localeCompare(
         String(a.timestamp || toIsoTimestamp(a.createdAt))
@@ -1623,7 +1735,7 @@ export async function createNotificationDoc(
         ruleId: extras?.ruleId,
         actorUid: uid,
         actorName: sanitizeStr(user.name || user.email, 120),
-        actorRole: sanitizeStr(user.role, 60),
+        actorRole: sanitizeStr(user.role || "PENDING", 60),
         createdByUid: uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
@@ -3234,10 +3346,6 @@ export async function updateSettingsDoc(user: User, payload: any, currentSetting
     discountPolicy: sanitizeStr(payload.discountPolicy ?? currentSettings?.discountPolicy ?? "", 500),
     gracePeriodDays: Number(payload.gracePeriodDays ?? currentSettings?.gracePeriodDays ?? 5),
     taxRate: Number(payload.taxRate ?? currentSettings?.taxRate ?? 18),
-    showDemoSwitcher:
-      payload.showDemoSwitcher !== undefined
-        ? Boolean(payload.showDemoSwitcher)
-        : Boolean(currentSettings?.showDemoSwitcher ?? true),
     attendanceGreenThreshold: greenThreshold,
     attendanceAmberThreshold: amberThreshold,
     attendanceEditWindowDays: editWindowDays,
@@ -3406,12 +3514,22 @@ export async function updateUserRoleOrStatus(
   }
 
   const updates: Record<string, any> = {};
+  const nextStatusString =
+    payload.status === "active"
+      ? "Active"
+      : payload.status === "disabled"
+      ? "Disabled"
+      : payload.status === "rejected"
+      ? "Rejected"
+      : payload.status === "pending"
+      ? "Pending"
+      : undefined;
   if (payload.role !== undefined) {
     updates.role = payload.role;
   } else if (payload.status !== undefined) {
     updates.role = targetUser.role;
   }
-  if (payload.status !== undefined) updates.status = payload.status;
+  if (nextStatusString !== undefined) updates.status = nextStatusString;
   if (payload.name !== undefined) updates.name = sanitizeStr(payload.name, 120);
   if (payload.mobile !== undefined) updates.mobile = sanitizeStr(payload.mobile, 40);
 
@@ -3425,6 +3543,8 @@ export async function updateUserRoleOrStatus(
     handleFirestoreError(err, OperationType.UPDATE, `users/${targetUid}`);
   }
 
+  const effectiveRole = payload.role ?? targetUser.role;
+  const effectiveStatus = payload.status ?? targetUser.status;
   if (targetUser.role === "TEACHER" && payload.role && payload.role !== "TEACHER") {
     try {
       const tSnap = await getDoc(doc(db, "teachers", targetUid));
@@ -3438,14 +3558,36 @@ export async function updateUserRoleOrStatus(
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `teachers/${targetUid}`);
     }
-  } else if (targetUser.role === "TEACHER" && payload.status) {
+  } else if (effectiveRole === "TEACHER") {
     try {
       const tSnap = await getDoc(doc(db, "teachers", targetUid));
       if (tSnap.exists()) {
         await updateDoc(doc(db, "teachers", targetUid), {
-          active: payload.status === "active",
+          active: effectiveStatus === "active",
+          approvalStatus: effectiveStatus === "active" ? "Approved" : tSnap.data()?.approvalStatus || "Pending",
           updatedAt: serverTimestamp()
         });
+      } else if (effectiveStatus === "active") {
+        await setDoc(
+          doc(db, "teachers", targetUid),
+          cleanOptionalFields({
+            id: targetUid,
+            uid: targetUid,
+            name: sanitizeStr(targetUser.name || "Teacher", 120),
+            email: sanitizeStr(targetUser.email, 160),
+            phone: sanitizeStr(targetUser.mobile || "N/A", 40),
+            qualification: "Faculty",
+            skills: [],
+            experienceYears: 0,
+            approvalStatus: "Approved",
+            active: true,
+            assignedBatchIds: [],
+            approvedByUid: actorUid,
+            approvedAt: serverTimestamp(),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          })
+        );
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `teachers/${targetUid}`);
@@ -3459,7 +3601,7 @@ export async function updateUserRoleOrStatus(
       actor,
       "Settings",
       "role change",
-      `Changed role for ${targetUser.name} (${targetUser.email}) from ${targetUser.role} to ${payload.role}.`,
+      `Changed role for ${targetUser.name} (${targetUser.email}) from ${targetUser.role || "Unassigned"} to ${payload.role}.`,
       targetUid
     );
     if (isTeacherTarget) {
@@ -3485,10 +3627,12 @@ export async function updateUserRoleOrStatus(
       actor,
       "Settings",
       "status change",
-      `Changed account status for ${targetUser.name} (${targetUser.email}) to ${payload.status}.`,
+      `Changed account status for ${targetUser.name} (${targetUser.email}) to ${nextStatusString || payload.status}.`,
       targetUid
     );
     if (isTeacherTarget) {
+      const notifRole: UserRole =
+        payload.role || targetUser.role || (targetUser.requestedRole as UserRole) || "TEACHER";
       await notifyTeacherAccountDecision(
         actor,
         {
@@ -3497,8 +3641,8 @@ export async function updateUserRoleOrStatus(
           email: targetUser.email,
           phone: targetUser.mobile,
           decision: payload.status === "active" ? "activated" : "deactivated",
-          detailText: payload.status,
-          recipientRole: payload.role || targetUser.role,
+          detailText: nextStatusString || payload.status,
+          recipientRole: notifRole,
           targetIsDeleted: targetUser.isDeleted
         },
         notificationContext
@@ -3507,6 +3651,170 @@ export async function updateUserRoleOrStatus(
   }
 
   return { success: true };
+}
+
+/**
+ * Super Admin ONLY: approve a pending user's access request.
+ * Sets role = targetUser.requestedRole (or explicit valid role override) and status = "Active".
+ * If grantedRole === "TEACHER", also activates /teachers/{uid} so Firestore rules recognize isActiveTeacher().
+ */
+export async function approveAccessRequestAction(
+  actor: User,
+  targetUser: User,
+  options?: {
+    roleOverride?: UserRole;
+    notificationContext?: StaffNotificationContext;
+  }
+): Promise<void> {
+  if (actor.role !== "SUPER_ADMIN") {
+    throw new Error("Access denied: Only Super Admin can approve access requests.");
+  }
+  const targetUid = targetUser.uid || targetUser.id;
+  const actorUid = actor.uid || actor.id;
+  const grantedRole = options?.roleOverride || targetUser.requestedRole;
+  if (!grantedRole || !CANONICAL_ROLES.includes(grantedRole)) {
+    throw new Error("Target user has no valid requestedRole to approve.");
+  }
+
+  const batch = writeBatch(db);
+  const userUpdates: Record<string, any> = {
+    role: grantedRole,
+    status: "Active"
+  };
+  if (grantedRole === "TEACHER") {
+    userUpdates.teacherId = targetUid;
+  }
+  batch.update(doc(db, "users", targetUid), userUpdates);
+
+  if (grantedRole === "TEACHER") {
+    const teacherSnap = await getDoc(doc(db, "teachers", targetUid));
+    if (teacherSnap.exists()) {
+      batch.update(doc(db, "teachers", targetUid), {
+        approvalStatus: "Approved",
+        active: true,
+        rejectionReason: "",
+        approvedByUid: actorUid,
+        approvedAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+    } else {
+      batch.set(
+        doc(db, "teachers", targetUid),
+        cleanOptionalFields({
+          id: targetUid,
+          uid: targetUid,
+          name: sanitizeStr(targetUser.name || targetUser.email, 120),
+          email: sanitizeStr(targetUser.email, 160),
+          phone: sanitizeStr(targetUser.mobile || "N/A", 40),
+          qualification: "Faculty",
+          skills: [],
+          experienceYears: 0,
+          approvalStatus: "Approved",
+          active: true,
+          assignedBatchIds: [],
+          approvedByUid: actorUid,
+          approvedAt: serverTimestamp(),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        })
+      );
+    }
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `users/${targetUid}`);
+  }
+
+  await appendAuditLogDoc(
+    actor,
+    "Settings",
+    "status change",
+    `Approved access request for ${targetUser.name} (${targetUser.email}) with role ${grantedRole} and status Active.`,
+    targetUid
+  );
+
+  await notifyTeacherAccountDecision(
+    actor,
+    {
+      teacherUid: targetUid,
+      name: targetUser.name || targetUser.email,
+      email: targetUser.email,
+      phone: targetUser.mobile,
+      decision: "approved",
+      detailText: `Role: ${grantedRole}`,
+      recipientRole: grantedRole,
+      targetIsDeleted: targetUser.isDeleted,
+      eventUniqueId: `${targetUid}_access_approved_${Date.now()}`
+    },
+    options?.notificationContext
+  );
+}
+
+/**
+ * Super Admin ONLY: reject a pending user's access request.
+ * Sets status = "Rejected" (leaving role = null) and updates /teachers/{uid} if present.
+ */
+export async function rejectAccessRequestAction(
+  actor: User,
+  targetUser: User,
+  reason = "Access request declined by Super Admin.",
+  notificationContext?: StaffNotificationContext
+): Promise<void> {
+  if (actor.role !== "SUPER_ADMIN") {
+    throw new Error("Access denied: Only Super Admin can reject access requests.");
+  }
+  const targetUid = targetUser.uid || targetUser.id;
+  const cleanReason = sanitizeStr(reason || "Access request declined by Super Admin.", 500);
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, "users", targetUid), {
+    status: "Rejected"
+  });
+
+  const teacherSnap = await getDoc(doc(db, "teachers", targetUid));
+  if (teacherSnap.exists()) {
+    batch.update(doc(db, "teachers", targetUid), {
+      approvalStatus: "Rejected",
+      active: false,
+      assignedBatchIds: [],
+      rejectionReason: cleanReason,
+      updatedAt: serverTimestamp()
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `users/${targetUid}`);
+  }
+
+  await appendAuditLogDoc(
+    actor,
+    "Settings",
+    "status change",
+    `Rejected access request for ${targetUser.name} (${targetUser.email}) requesting ${
+      targetUser.requestedRole || "access"
+    }. Reason: ${cleanReason}`,
+    targetUid
+  );
+
+  await notifyTeacherAccountDecision(
+    actor,
+    {
+      teacherUid: targetUid,
+      name: targetUser.name || targetUser.email,
+      email: targetUser.email,
+      phone: targetUser.mobile,
+      decision: "rejected",
+      detailText: cleanReason.slice(0, 80),
+      recipientRole: (targetUser.requestedRole as UserRole) || "CONTRIBUTOR",
+      targetIsDeleted: targetUser.isDeleted,
+      eventUniqueId: `${targetUid}_access_rejected_${Date.now()}`
+    },
+    notificationContext
+  );
 }
 
 export async function triggerInstallmentRemindersDocs(
@@ -3531,7 +3839,7 @@ export async function recordExportHistoryDoc(
       id: exportId,
       createdAt: sanitizeStr(job.createdAt || new Date().toISOString(), 64),
       requestedBy: sanitizeStr(job.requestedByEmail || user.email, 160),
-      requestedByRole: sanitizeStr(job.requestedByRole || user.role, 60),
+      requestedByRole: sanitizeStr(job.requestedByRole || user.role || "PENDING", 60),
       requestedByUid: uid,
       modules: job.modules.slice(0, 10),
       format: job.format,

@@ -54,7 +54,7 @@ export default function TeacherPortalView({
       {/* Top Scoped Banner */}
       <div className="erp-card p-5 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div className="flex items-center gap-3.5">
-          <div className="w-11 h-11 rounded-[12px] bg-gradient-to-br from-[#3730A3] to-[#6366F1] text-white flex items-center justify-center shadow-sm shrink-0">
+          <div className="w-11 h-11 rounded-[12px] bg-gradient-to-br from-[#22d3ee] to-[#0ea5e9] text-[#04111d] flex items-center justify-center shadow-[0_6px_18px_rgba(34,211,238,0.25)] shrink-0">
             <GraduationCap className="w-6 h-6" />
           </div>
           <div>
@@ -321,7 +321,7 @@ export default function TeacherPortalView({
                   className="w-14 h-14 rounded-[14px] object-cover border border-erp-border shrink-0"
                 />
               ) : (
-                <div className="w-14 h-14 rounded-[14px] bg-gradient-to-br from-[#3730A3] to-[#6366F1] text-white text-lg font-bold flex items-center justify-center shrink-0">
+                <div className="w-14 h-14 rounded-[14px] bg-gradient-to-br from-[#22d3ee] to-[#0ea5e9] text-[#04111d] text-lg font-bold flex items-center justify-center shadow-[0_6px_18px_rgba(34,211,238,0.25)] shrink-0">
                   {(teacherProfile?.name || currentUser.name || "T").charAt(0).toUpperCase()}
                 </div>
               )}

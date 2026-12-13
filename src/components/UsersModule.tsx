@@ -11,7 +11,13 @@ import {
   ShieldCheck
 } from "lucide-react";
 import { AccountStatus, ExportFilters, ExportScope, User, UserRole } from "../types";
-import { CANONICAL_ROLES, formatTimestampReadable, ROLE_META } from "../utils/rbac";
+import {
+  CANONICAL_ROLES,
+  formatTimestampReadable,
+  getRoleMeta,
+  normalizeAccountStatus,
+  REQUESTABLE_ROLES
+} from "../utils/rbac";
 
 interface UsersModuleProps {
   currentUser: User | null;
@@ -41,12 +47,13 @@ export default function UsersModule({
   const [actionError, setActionError] = useState("");
   const [busyUid, setBusyUid] = useState<string | null>(null);
 
+  const q = searchQuery.toLowerCase();
   const filteredUsers = users.filter(
     (usr) =>
-      usr.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      usr.email.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      usr.role.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      usr.status.toLowerCase().includes(searchQuery.toLowerCase())
+      (usr.name || "").toLowerCase().includes(q) ||
+      (usr.email || "").toLowerCase().includes(q) ||
+      (usr.role || usr.requestedRole || "unassigned").toLowerCase().includes(q) ||
+      (usr.status || "").toLowerCase().includes(q)
   );
 
   const handleRoleChange = async (usr: User, nextRole: UserRole) => {
@@ -66,7 +73,8 @@ export default function UsersModule({
 
   const handleToggleStatus = async (usr: User) => {
     if (!canManageUsers) return;
-    const nextStatus = usr.status === "active" ? "disabled" : "active";
+    const isActive = normalizeAccountStatus(usr.status) === "active";
+    const nextStatus: AccountStatus = isActive ? "disabled" : "active";
     setActionError("");
     setActionMessage("");
     setBusyUid(usr.uid || usr.id);
@@ -170,7 +178,10 @@ export default function UsersModule({
               (usr.uid || usr.id) === (currentUser?.uid || currentUser?.id) ||
               usr.email.toLowerCase() === currentUser?.email?.toLowerCase();
             const isSelected = selectedUserIds.includes(usr.id);
-            const roleMeta = ROLE_META[usr.role];
+            const roleMeta = getRoleMeta(usr.role);
+            const normStatus = normalizeAccountStatus(usr.status);
+            const requestedRoleLabel =
+              REQUESTABLE_ROLES.find((r) => r.value === usr.requestedRole)?.label || usr.requestedRole;
             const isBusy = busyUid === (usr.uid || usr.id);
 
             return (
@@ -178,7 +189,7 @@ export default function UsersModule({
                 key={usr.id}
                 className={`erp-kpi-card p-5 relative space-y-4 flex flex-col justify-between ${
                   isSelected ? "border-[var(--erp-primary)] ring-2 ring-[var(--erp-primary-soft)]" : ""
-                } ${usr.status === "disabled" ? "opacity-80" : ""}`}
+                } ${normStatus === "disabled" ? "opacity-80" : ""}`}
               >
                 <div className="space-y-3">
                   <div className="flex justify-between items-start gap-2">
@@ -202,11 +213,16 @@ export default function UsersModule({
                         >
                           {roleMeta.label}
                         </span>
+                        {!usr.role && requestedRoleLabel && (
+                          <span className="text-[10px] px-2 py-0.5 rounded-md font-semibold inline-block border bg-[var(--erp-primary-soft)] text-erp-primary border-[var(--erp-primary-soft-border)]">
+                            Requested: {requestedRoleLabel}
+                          </span>
+                        )}
                         <span
                           className={`text-[10px] px-2 py-0.5 rounded-md font-bold uppercase tracking-wider inline-block border ${
-                            usr.status === "active"
+                            normStatus === "active"
                               ? "bg-[var(--erp-success-soft)] text-[var(--erp-success-ink)] border-[var(--erp-success-border)]"
-                              : usr.status === "pending"
+                              : normStatus === "pending"
                               ? "bg-[var(--erp-warning-soft)] text-[var(--erp-warning-ink)] border-[var(--erp-warning-border)]"
                               : "bg-[var(--erp-danger-soft)] text-[var(--erp-danger-ink)] border-[var(--erp-danger-border)]"
                           }`}
@@ -256,12 +272,20 @@ export default function UsersModule({
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] text-erp-muted font-semibold">Assign Role:</span>
                       <select
-                        value={usr.role}
+                        value={usr.role ?? ""}
                         disabled={isBusy}
-                        onChange={(e) => handleRoleChange(usr, e.target.value as UserRole)}
+                        onChange={(e) => {
+                          if (!e.target.value) return;
+                          handleRoleChange(usr, e.target.value as UserRole);
+                        }}
                         aria-label={`Assign role for ${usr.name}`}
                         className="erp-input px-2.5 py-1.5 text-[11px] font-semibold disabled:opacity-50"
                       >
+                        {!usr.role && (
+                          <option value="" disabled>
+                            -- Pending Approval --
+                          </option>
+                        )}
                         {CANONICAL_ROLES.map((roleOpt) => (
                           <option key={roleOpt} value={roleOpt}>
                             {roleOpt}
@@ -270,9 +294,9 @@ export default function UsersModule({
                       </select>
                     </div>
 
-                    {usr.status === "pending" ? (
+                    {normStatus === "pending" ? (
                       <div className="p-2 rounded-[8px] bg-[var(--erp-warning-soft)] border border-[var(--erp-warning-border)] text-[var(--erp-warning-ink)] text-[11px] font-medium text-center">
-                        Pending Trainer Request &mdash; approve &amp; assign batches in Courses/Batches &rarr; Faculty Management &rarr; Requests &amp; Access.
+                        Pending Access Request &mdash; approve or reject in Courses/Batches &rarr; Faculty Management &rarr; Requests &amp; Access.
                       </div>
                     ) : (
                       <button
@@ -280,12 +304,12 @@ export default function UsersModule({
                         disabled={isBusy}
                         onClick={() => handleToggleStatus(usr)}
                         className={`w-full py-2 px-3 rounded-[10px] text-xs font-semibold inline-flex items-center justify-center gap-1.5 border transition-all cursor-pointer disabled:opacity-50 ${
-                          usr.status === "active"
+                          normStatus === "active"
                             ? "bg-[var(--erp-danger-soft)] text-[var(--erp-danger-ink)] border-[var(--erp-danger-border)] hover:brightness-95"
                             : "bg-[var(--erp-success-soft)] text-[var(--erp-success-ink)] border-[var(--erp-success-border)] hover:brightness-95"
                         }`}
                       >
-                        {usr.status === "active" ? (
+                        {normStatus === "active" ? (
                           <>
                             <UserX className="w-3.5 h-3.5" />
                             <span>{isBusy ? "Updating..." : "Disable User"}</span>

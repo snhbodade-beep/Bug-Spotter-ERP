@@ -1,4 +1,4 @@
-import { User, UserRole } from "../types";
+import { AccountStatus, RequestableRole, User, UserRole } from "../types";
 
 export const CANONICAL_ROLES: UserRole[] = [
   "SUPER_ADMIN",
@@ -7,6 +7,36 @@ export const CANONICAL_ROLES: UserRole[] = [
   "READ_ONLY_MANAGEMENT",
   "TEACHER"
 ];
+
+export const REQUESTABLE_ROLES: {
+  value: RequestableRole;
+  label: string;
+  description: string;
+}[] = [
+  {
+    value: "CONTRIBUTOR",
+    label: "Contributor",
+    description: "Create records and edit or delete records you created."
+  },
+  {
+    value: "TEACHER",
+    label: "Teacher",
+    description: "Access assigned batch rosters, attendance, syllabus, and marks."
+  },
+  {
+    value: "READ_ONLY_MANAGEMENT",
+    label: "Read-only Management",
+    description: "View dashboards, students, courses, batches, and financial reports."
+  }
+];
+
+export function isRequestableRole(rawRole?: string | null): rawRole is RequestableRole {
+  return (
+    rawRole === "CONTRIBUTOR" ||
+    rawRole === "TEACHER" ||
+    rawRole === "READ_ONLY_MANAGEMENT"
+  );
+}
 
 export const TEACHER_ROUTE_TABS = [
   "dashboard",
@@ -63,16 +93,45 @@ export const ROLE_META: Record<
   }
 };
 
-export function normalizeRole(rawRole?: string | null): UserRole {
-  const val = String(rawRole || "")
+export function normalizeNullableRole(rawRole?: string | null): UserRole | null {
+  if (rawRole === null || rawRole === undefined) return null;
+  const val = String(rawRole)
     .trim()
     .toUpperCase()
     .replace(/[\s-]+/g, "_");
+  if (!val) return null;
   if (val === "SUPER_ADMIN") return "SUPER_ADMIN";
   if (val === "ADMIN") return "ADMIN";
+  if (val === "CONTRIBUTOR") return "CONTRIBUTOR";
   if (val === "READ_ONLY_MANAGEMENT") return "READ_ONLY_MANAGEMENT";
   if (val === "TEACHER" || val === "TRAINER") return "TEACHER";
-  return "CONTRIBUTOR";
+  return null;
+}
+
+export function normalizeRole(rawRole?: string | null): UserRole {
+  return normalizeNullableRole(rawRole) ?? "CONTRIBUTOR";
+}
+
+export function normalizeAccountStatus(rawStatus?: unknown): AccountStatus {
+  const val = String(rawStatus || "").trim().toLowerCase();
+  if (val === "active") return "active";
+  if (val === "disabled") return "disabled";
+  if (val === "rejected") return "rejected";
+  if (val === "pending") return "pending";
+  return "pending";
+}
+
+export function getRoleMeta(role?: UserRole | null) {
+  if (role && ROLE_META[role]) {
+    return ROLE_META[role];
+  }
+  return {
+    label: "UNASSIGNED",
+    shortLabel: "Pending Approval",
+    summary: "No permissions assigned until approved by the Super Admin.",
+    badgeClasses:
+      "bg-[var(--erp-warning-soft)] text-[var(--erp-warning-ink)] border-[var(--erp-warning-border)]"
+  };
 }
 
 export const ALLOWED_TABS_BY_ROLE: Record<UserRole, string[]> = {
@@ -151,7 +210,9 @@ export function isTeacherRole(role?: UserRole | null): boolean {
 }
 
 export function isActiveTeacherUser(user?: User | null): boolean {
-  return Boolean(user && user.role === "TEACHER" && user.status === "active");
+  return Boolean(
+    user && user.role === "TEACHER" && normalizeAccountStatus(user.status) === "active"
+  );
 }
 
 export function canCreateRecords(role?: UserRole | null): boolean {
@@ -174,7 +235,7 @@ export function canEditRecord(
   user: User | null | undefined,
   record: { createdByUid?: string } | null | undefined
 ): boolean {
-  if (!user || user.status !== "active") return false;
+  if (!user || !user.role || normalizeAccountStatus(user.status) !== "active") return false;
   if (user.role === "SUPER_ADMIN" || user.role === "ADMIN") return true;
   if (user.role === "CONTRIBUTOR") {
     const uid = user.uid || user.id;
@@ -187,7 +248,7 @@ export function canDeleteRecord(
   user: User | null | undefined,
   record: { createdByUid?: string } | null | undefined
 ): boolean {
-  if (!user || user.status !== "active") return false;
+  if (!user || !user.role || normalizeAccountStatus(user.status) !== "active") return false;
   if (user.role === "SUPER_ADMIN" || user.role === "ADMIN") return true;
   if (user.role === "CONTRIBUTOR") {
     const uid = user.uid || user.id;

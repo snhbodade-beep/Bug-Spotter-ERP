@@ -144,14 +144,16 @@ export async function submitTeacherApplication(
       name: cleanName,
       email: cleanEmail,
       mobile: cleanPhone,
-      role: "TEACHER" as const,
-      status: "pending" as const,
+      requestedRole: "TEACHER" as const,
+      status: "Pending" as const,
       teacherId: uid,
       inviteId: input.inviteId ? sanitizeStr(input.inviteId, 128) : undefined,
       authProvider: "password" as const,
       createdAt: serverTimestamp(),
       lastLoginAt: serverTimestamp()
     });
+    // Explicitly preserve null role until Super Admin approves
+    (userDocData as any).role = null;
 
     const teacherDocData = cleanOptionalFields({
       id: uid,
@@ -215,7 +217,8 @@ export async function submitTeacherApplication(
       name: cleanName,
       email: cleanEmail,
       mobile: cleanPhone,
-      role: "TEACHER",
+      role: null,
+      requestedRole: "TEACHER",
       status: "pending",
       teacherId: uid,
       authProvider: "password"
@@ -227,7 +230,7 @@ export async function submitTeacherApplication(
       "register",
       `Submitted Join as Trainer application for ${cleanName} (${cleanEmail})${
         input.inviteId ? ` via invite ${input.inviteId}` : ""
-      }. Status: Pending admin approval.`
+      }. Status: Pending Super Admin approval.`
     );
 
     await notifyAdminsNewTeacherApplication(pendingUserForLog, cleanQualification);
@@ -330,8 +333,8 @@ export async function approveTeacherApplicationAction(
     notificationContext?: StaffNotificationContext;
   }
 ): Promise<void> {
-  if (actor.role !== "SUPER_ADMIN" && actor.role !== "ADMIN") {
-    throw new Error("Only Admin or Super Admin can approve trainer applications.");
+  if (actor.role !== "SUPER_ADMIN") {
+    throw new Error("Only Super Admin can approve trainer applications.");
   }
 
   const actorUid = actor.uid || actor.id;
@@ -434,7 +437,8 @@ export async function approveTeacherApplicationAction(
   }
 
   batch.update(doc(db, "users", teacher.uid), {
-    status: "active",
+    role: "TEACHER",
+    status: "Active",
     teacherId: teacher.uid
   });
 
@@ -492,8 +496,8 @@ export async function rejectTeacherApplicationAction(
   rejectionReason: string,
   notificationContext?: StaffNotificationContext
 ): Promise<void> {
-  if (actor.role !== "SUPER_ADMIN" && actor.role !== "ADMIN") {
-    throw new Error("Only Admin or Super Admin can reject trainer applications.");
+  if (actor.role !== "SUPER_ADMIN") {
+    throw new Error("Only Super Admin can reject trainer applications.");
   }
 
   try {
@@ -510,7 +514,7 @@ export async function rejectTeacherApplicationAction(
 
   const batch = writeBatch(db);
   batch.update(doc(db, "users", teacher.uid), {
-    status: "rejected"
+    status: "Rejected"
   });
   batch.update(doc(db, "teachers", teacher.uid), {
     approvalStatus: "Rejected",
@@ -679,8 +683,8 @@ export async function toggleTeacherActiveStatusAction(
   activate: boolean,
   notificationContext?: StaffNotificationContext
 ): Promise<void> {
-  if (actor.role !== "SUPER_ADMIN" && actor.role !== "ADMIN") {
-    throw new Error("Only Admin or Super Admin can activate or deactivate trainers.");
+  if (actor.role !== "SUPER_ADMIN") {
+    throw new Error("Only Super Admin can activate or deactivate trainers.");
   }
 
   try {
@@ -696,7 +700,7 @@ export async function toggleTeacherActiveStatusAction(
 
   const batch = writeBatch(db);
   batch.update(doc(db, "users", teacher.uid), {
-    status: activate ? "active" : "disabled"
+    status: activate ? "Active" : "Disabled"
   });
   batch.update(doc(db, "teachers", teacher.uid), {
     active: activate,
@@ -758,7 +762,7 @@ export async function resetTeacherRoleAction(
   const batch = writeBatch(db);
   batch.update(doc(db, "users", teacher.uid), {
     role: nextRole,
-    status: "active"
+    status: "Active"
   });
   batch.update(doc(db, "teachers", teacher.uid), {
     active: false,

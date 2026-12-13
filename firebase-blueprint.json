@@ -10,15 +10,20 @@
         "email": { "type": "string", "minLength": 3, "maxLength": 160 },
         "mobile": { "type": "string", "maxLength": 40 },
         "role": {
-          "type": "string",
-          "enum": ["SUPER_ADMIN", "ADMIN", "CONTRIBUTOR", "READ_ONLY_MANAGEMENT", "TEACHER"]
+          "type": ["string", "null"],
+          "enum": ["SUPER_ADMIN", "ADMIN", "CONTRIBUTOR", "READ_ONLY_MANAGEMENT", "TEACHER", null]
+        },
+        "requestedRole": {
+          "type": ["string", "null"],
+          "enum": ["CONTRIBUTOR", "TEACHER", "READ_ONLY_MANAGEMENT", null]
         },
         "status": {
           "type": "string",
-          "enum": ["active", "disabled", "pending", "rejected"]
+          "enum": ["active", "disabled", "pending", "rejected", "Active", "Disabled", "Pending", "Rejected"]
         },
         "teacherId": { "type": "string", "maxLength": 128 },
         "inviteId": { "type": "string", "maxLength": 128 },
+        "linkedLegacyId": { "type": "string", "maxLength": 128 },
         "authProvider": {
           "type": "string",
           "enum": ["password", "google"]
@@ -39,7 +44,7 @@
         "restoredBy": { "type": "string", "maxLength": 128 },
         "restoredByName": { "type": "string", "maxLength": 120 }
       },
-      "required": ["uid", "name", "email", "role", "status", "authProvider", "createdAt", "lastLoginAt"]
+      "required": ["uid", "name", "email", "status", "authProvider", "createdAt", "lastLoginAt"]
     },
     "Course": {
       "title": "Course",
@@ -312,7 +317,7 @@
         "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["instituteName", "address", "phone", "email", "gstNumber", "discountPolicy", "gracePeriodDays", "taxRate", "showDemoSwitcher", "updatedByUid", "updatedAt"]
+      "required": ["instituteName", "address", "phone", "email", "gstNumber", "discountPolicy", "gracePeriodDays", "taxRate", "updatedByUid", "updatedAt"]
     },
     "RolePermissions": {
       "title": "RolePermissions",

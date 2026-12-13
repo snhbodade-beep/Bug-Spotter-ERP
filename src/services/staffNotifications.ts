@@ -38,6 +38,7 @@ import {
   renderTemplateString,
   resolveEffectiveRuleAndTemplate
 } from "../utils/notificationEngine";
+import { normalizeAccountStatus } from "../utils/rbac";
 import { isRecordDeleted } from "../utils/softDelete";
 import { dispatchEngineNotificationDoc } from "./erpFirestore";
 
@@ -442,7 +443,7 @@ export async function notifyAdminsNewTeacherApplication(
       DEFAULT_NOTIFICATION_TEMPLATES.find((t) => t.id === rule.templateId) ||
       DEFAULT_NOTIFICATION_TEMPLATES[2];
 
-    const dedupeKey = buildDedupeKey(rule.id, "admins", uid);
+    const dedupeKey = buildDedupeKey(rule.id, "super-admin", uid);
     const title = renderTemplateString(tpl.inAppTitle, { name: pendingUser.name });
     const message = `${renderTemplateString(tpl.inAppBody, {
       name: pendingUser.name
@@ -458,7 +459,7 @@ export async function notifyAdminsNewTeacherApplication(
       type: "warning",
       category: "Approvals",
       priority: "high",
-      role: "ADMIN",
+      role: "SUPER_ADMIN",
       link: {
         tab: "courses",
         recordId: uid,
@@ -473,7 +474,7 @@ export async function notifyAdminsNewTeacherApplication(
       ruleId: rule.id,
       actorUid: uid,
       actorName: sanitizeStr(pendingUser.name || pendingUser.email, 120),
-      actorRole: "TEACHER",
+      actorRole: pendingUser.requestedRole || pendingUser.role || "TEACHER",
       createdByUid: uid,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp()
@@ -486,7 +487,7 @@ export async function notifyAdminsNewTeacherApplication(
       templateId: tpl.id,
       category: "Approvals",
       priority: "high",
-      recipientLabel: "Admin & Super Admin",
+      recipientLabel: "Super Admin",
       channel: "in_app",
       status: "sent",
       attempts: 1,
@@ -495,13 +496,97 @@ export async function notifyAdminsNewTeacherApplication(
       subjectOrTitle: sanitizeStr(title, 180),
       bodyPreview: sanitizeStr(message, 600),
       triggeredByUid: uid,
-      triggeredByRole: "TEACHER",
+      triggeredByRole: pendingUser.requestedRole || pendingUser.role || "TEACHER",
       createdAt: serverTimestamp(),
       sentAt: serverTimestamp(),
       updatedAt: serverTimestamp()
     });
   } catch (err) {
     console.warn("notifyAdminsNewTeacherApplication skipped:", err);
+  }
+}
+
+/**
+ * 4b. New Access Request Submitted (`rule-access-request`)
+ * Alerts Super Admin when a new user signs up requesting CONTRIBUTOR, TEACHER, or READ_ONLY_MANAGEMENT.
+ */
+export async function notifySuperAdminNewAccessRequest(
+  pendingUser: User,
+  requestedRoleLabel: string
+): Promise<void> {
+  try {
+    const uid = pendingUser.uid || pendingUser.id;
+    const rule =
+      DEFAULT_NOTIFICATION_RULES.find((r) => r.id === "rule-access-request") ||
+      DEFAULT_NOTIFICATION_RULES[3];
+    const tpl =
+      DEFAULT_NOTIFICATION_TEMPLATES.find((t) => t.id === rule.templateId) ||
+      DEFAULT_NOTIFICATION_TEMPLATES[3];
+
+    const dedupeKey = buildDedupeKey(rule.id, "super-admin", uid);
+    const title = renderTemplateString(tpl.inAppTitle, {
+      name: pendingUser.name,
+      course: requestedRoleLabel
+    });
+    const message = renderTemplateString(tpl.inAppBody, {
+      name: `${pendingUser.name} (${pendingUser.email})`,
+      course: requestedRoleLabel
+    });
+
+    const notifId = makeLocalId("notif");
+    const logId = makeLocalId("nlog");
+
+    await setDoc(doc(db, "notifications", notifId), {
+      id: notifId,
+      title: sanitizeStr(title, 180),
+      message: sanitizeStr(message, 600),
+      type: "warning",
+      category: "Approvals",
+      priority: "high",
+      role: "SUPER_ADMIN",
+      link: {
+        tab: "courses",
+        recordId: uid,
+        subTab: "faculty",
+        label: "Review Request in Approvals"
+      },
+      channels: ["in_app"],
+      status: "sent",
+      timestamp: new Date().toISOString(),
+      read: false,
+      dedupeKey: sanitizeStr(dedupeKey, 180),
+      ruleId: rule.id,
+      actorUid: uid,
+      actorName: sanitizeStr(pendingUser.name || pendingUser.email, 120),
+      actorRole: pendingUser.requestedRole || "PENDING",
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+
+    await setDoc(doc(db, "notificationLogs", logId), {
+      id: logId,
+      notificationId: notifId,
+      ruleId: rule.id,
+      templateId: tpl.id,
+      category: "Approvals",
+      priority: "high",
+      recipientLabel: "Super Admin",
+      channel: "in_app",
+      status: "sent",
+      attempts: 1,
+      dedupeKey: sanitizeStr(`${dedupeKey}:in_app`, 180),
+      provider: "in_app",
+      subjectOrTitle: sanitizeStr(title, 180),
+      bodyPreview: sanitizeStr(message, 600),
+      triggeredByUid: uid,
+      triggeredByRole: pendingUser.requestedRole || "PENDING",
+      createdAt: serverTimestamp(),
+      sentAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+  } catch (err) {
+    console.warn("notifySuperAdminNewAccessRequest skipped:", err);
   }
 }
 
@@ -873,7 +958,7 @@ export async function notifyContributorOnRecordActivity(
     const creatorUser =
       ctx?.users?.find((u) => (u.uid || u.id) === params.createdByUid) ||
       (await fetchUserDocSafe(params.createdByUid));
-    if (!creatorUser || !isNotificationTargetEligible(creatorUser) || creatorUser.status !== "active") {
+    if (!creatorUser || !isNotificationTargetEligible(creatorUser) || normalizeAccountStatus(creatorUser.status) !== "active") {
       return;
     }
     if (creatorUser.role !== "CONTRIBUTOR") {

@@ -58,7 +58,7 @@ export function computeAttendanceBadge(
       tier: "green",
       badgeClass:
         "bg-[var(--erp-success-soft)] text-[var(--erp-success-ink)] border-[var(--erp-success-border)]",
-      barColor: "#10B981"
+      barColor: "#2dd4bf"
     };
   }
   if (percentage >= amber) {
@@ -67,7 +67,7 @@ export function computeAttendanceBadge(
       tier: "amber",
       badgeClass:
         "bg-[var(--erp-warning-soft)] text-[var(--erp-warning-ink)] border-[var(--erp-warning-border)]",
-      barColor: "#F59E0B"
+      barColor: "#fbbf24"
     };
   }
   return {
@@ -75,7 +75,7 @@ export function computeAttendanceBadge(
     tier: "red",
     badgeClass:
       "bg-[var(--erp-danger-soft)] text-[var(--erp-danger-ink)] border-[var(--erp-danger-border)]",
-    barColor: "#F43F5E"
+    barColor: "#f87171"
   };
 }
 
@@ -365,9 +365,11 @@ export function StudentAttendanceTab({
               />
               <Tooltip
                 contentStyle={{
-                  backgroundColor: "var(--erp-bg-card)",
-                  borderColor: "var(--erp-border)",
-                  borderRadius: "10px",
+                  backgroundColor: "rgba(7, 18, 31, 0.94)",
+                  borderColor: "rgba(34, 211, 238, 0.26)",
+                  borderRadius: "12px",
+                  color: "#f8fafc",
+                  boxShadow: "0 12px 30px rgba(2, 6, 23, 0.55)",
                   fontSize: "12px"
                 }}
                 formatter={(value: any, _name: any, item: any) => [
@@ -377,13 +379,13 @@ export function StudentAttendanceTab({
               />
               <ReferenceLine
                 y={thresholds.green}
-                stroke="#10B981"
+                stroke="#2dd4bf"
                 strokeDasharray="4 4"
                 strokeWidth={1.5}
               />
               <ReferenceLine
                 y={thresholds.amber}
-                stroke="#F59E0B"
+                stroke="#fbbf24"
                 strokeDasharray="4 4"
                 strokeWidth={1.5}
               />

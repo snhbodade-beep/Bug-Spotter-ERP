@@ -423,7 +423,7 @@ export default function ReceiptDeskModule({
 
       {/* MODAL: COLLECT PAYMENT INPUT DIALOG */}
       {showPaymentModal && canCollect && (
-        <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-[#040b14]/75 backdrop-blur-sm flex items-center justify-center p-4 z-50">
           <div className="erp-card w-full max-w-md overflow-hidden">
             <div className="p-5 border-b border-erp-border bg-[var(--erp-bg-subtle)] flex justify-between items-center">
               <h4 className="font-bold text-erp-ink text-sm">Collect Student Payment</h4>
@@ -518,11 +518,11 @@ export default function ReceiptDeskModule({
 
       {/* OVERLAY: TAX INVOICE PRINTABLE PREVIEW */}
       {selectedReceiptForInvoice && invoiceTaxBreakdown && (
-        <div className="fixed inset-0 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto">
+        <div className="fixed inset-0 bg-[#040b14]/80 backdrop-blur-sm flex items-center justify-center p-4 z-50 overflow-y-auto">
           <div className="bg-white rounded-[16px] shadow-2xl w-full max-w-2xl border border-erp-border overflow-hidden my-4">
             <div
-              className="p-4 text-white flex justify-between items-center print:hidden"
-              style={{ background: "linear-gradient(135deg, #1E1B4B 0%, #3730A3 100%)" }}
+              className="p-4 text-white flex justify-between items-center print:hidden border-b border-cyan-400/20"
+              style={{ background: "linear-gradient(135deg, #07121f 0%, #0b2233 100%)" }}
             >
               <span className="text-xs font-semibold">🐞 Bug Spotter Tax Invoice Voucher (Draft Model)</span>
               <div className="flex gap-2">

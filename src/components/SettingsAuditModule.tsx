@@ -22,8 +22,7 @@ import BackupRestorePanel from "./BackupRestorePanel";
 import {
   clearFormDraft,
   loadFormDraft,
-  saveFormDraft,
-  setDemoSwitcherVisibilityPref
+  saveFormDraft
 } from "../utils/authSecurity";
 import {
   canAccessRecycleBin,
@@ -99,9 +98,6 @@ export default function SettingsAuditModule({
   const [recycleBinRetentionDays, setRecycleBinRetentionDays] = useState(
     Number(settings.recycleBinRetentionDays ?? 90)
   );
-  const [showDemoSwitcherFlag, setShowDemoSwitcherFlag] = useState<boolean>(
-    settings.showDemoSwitcher !== undefined ? settings.showDemoSwitcher : true
-  );
   const [notifEnabled, setNotifEnabled] = useState<boolean>(settings.notificationsEnabled ?? true);
   const [notifSendHourIst, setNotifSendHourIst] = useState<number>(
     Number(settings.notificationSendHourIst ?? 9)
@@ -161,7 +157,6 @@ export default function SettingsAuditModule({
       if (saved.recycleBinRetentionDays !== undefined) {
         setRecycleBinRetentionDays(Number(saved.recycleBinRetentionDays));
       }
-      if (saved.showDemoSwitcherFlag !== undefined) setShowDemoSwitcherFlag(saved.showDemoSwitcherFlag);
       if (saved.notifEnabled !== undefined) setNotifEnabled(Boolean(saved.notifEnabled));
       if (saved.notifSendHourIst !== undefined) setNotifSendHourIst(Number(saved.notifSendHourIst));
       if (saved.quietHoursStart !== undefined) setQuietHoursStart(String(saved.quietHoursStart));
@@ -193,7 +188,6 @@ export default function SettingsAuditModule({
     setAttAmberThreshold(Number(settings.attendanceAmberThreshold ?? 75));
     setAttEditWindowDays(Number(settings.attendanceEditWindowDays ?? 7));
     setRecycleBinRetentionDays(Number(settings.recycleBinRetentionDays ?? 90));
-    setShowDemoSwitcherFlag(settings.showDemoSwitcher !== undefined ? settings.showDemoSwitcher : true);
     setNotifEnabled(settings.notificationsEnabled ?? true);
     setNotifSendHourIst(Number(settings.notificationSendHourIst ?? 9));
     setQuietHoursStart(settings.quietHoursStart || "21:00");
@@ -223,7 +217,6 @@ export default function SettingsAuditModule({
     Number(attAmberThreshold) !== Number(settings.attendanceAmberThreshold ?? 75) ||
     Number(attEditWindowDays) !== Number(settings.attendanceEditWindowDays ?? 7) ||
     Number(recycleBinRetentionDays) !== Number(settings.recycleBinRetentionDays ?? 90) ||
-    showDemoSwitcherFlag !== (settings.showDemoSwitcher !== undefined ? settings.showDemoSwitcher : true) ||
     notifEnabled !== (settings.notificationsEnabled ?? true) ||
     Number(notifSendHourIst) !== Number(settings.notificationSendHourIst ?? 9) ||
     quietHoursStart !== (settings.quietHoursStart || "21:00") ||
@@ -254,7 +247,6 @@ export default function SettingsAuditModule({
         attAmberThreshold,
         attEditWindowDays,
         recycleBinRetentionDays,
-        showDemoSwitcherFlag,
         notifEnabled,
         notifSendHourIst,
         quietHoursStart,
@@ -288,7 +280,6 @@ export default function SettingsAuditModule({
     attAmberThreshold,
     attEditWindowDays,
     recycleBinRetentionDays,
-    showDemoSwitcherFlag,
     notifEnabled,
     notifSendHourIst,
     quietHoursStart,
@@ -320,7 +311,6 @@ export default function SettingsAuditModule({
           attAmberThreshold,
           attEditWindowDays,
           recycleBinRetentionDays,
-          showDemoSwitcherFlag,
           notifEnabled,
           notifSendHourIst,
           quietHoursStart,
@@ -355,7 +345,6 @@ export default function SettingsAuditModule({
     attAmberThreshold,
     attEditWindowDays,
     recycleBinRetentionDays,
-    showDemoSwitcherFlag,
     notifEnabled,
     notifSendHourIst,
     quietHoursStart,
@@ -386,7 +375,6 @@ export default function SettingsAuditModule({
     setRecycleBinRetentionDays(cleanRetentionDays);
     setNotifSendHourIst(cleanSendHour);
     setDailySmsCap(cleanSmsCap);
-    setDemoSwitcherVisibilityPref(showDemoSwitcherFlag);
     onUpdateSettings({
       instituteName: instName,
       address: instAddr,
@@ -400,7 +388,6 @@ export default function SettingsAuditModule({
       attendanceAmberThreshold: cleanAmber,
       attendanceEditWindowDays: cleanWindowDays,
       recycleBinRetentionDays: cleanRetentionDays,
-      showDemoSwitcher: showDemoSwitcherFlag,
       notificationsEnabled: notifEnabled,
       notificationSendHourIst: cleanSendHour,
       quietHoursStart: quietHoursStart || "21:00",
@@ -728,22 +715,6 @@ export default function SettingsAuditModule({
                   </span>
                 </div>
 
-                {/* Demo Switcher visibility flag */}
-                <div className="erp-subcard space-y-1 flex flex-col justify-center px-3.5 py-2.5 md:col-span-2">
-                  <label className="flex items-center gap-2 text-xs font-semibold text-erp-ink cursor-pointer">
-                    <input
-                      type="checkbox"
-                      disabled={!canEditSettings}
-                      checked={showDemoSwitcherFlag}
-                      onChange={(e) => setShowDemoSwitcherFlag(e.target.checked)}
-                      className="rounded border-erp-border accent-[var(--erp-primary)]"
-                    />
-                    <span>Show Role Preview Switcher</span>
-                  </label>
-                  <span className="text-[10px] text-erp-muted">
-                    Allows Super Admin to preview UI permissions across roles in the header (or set VITE_SHOW_DEMO_SWITCHER=false).
-                  </span>
-                </div>
               </div>
 
               <div className="space-y-1">

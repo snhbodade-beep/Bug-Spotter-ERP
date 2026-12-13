@@ -22,7 +22,6 @@ import {
   subPaise,
   toPaise
 } from "../utils/money";
-import { useIsDarkMode } from "../utils/useIsDarkMode";
 
 interface ReportsModuleProps {
   courses: Course[];
@@ -45,40 +44,27 @@ export default function ReportsModule({
   payments,
   onOpenExport
 }: ReportsModuleProps) {
-  const isDark = useIsDarkMode();
   const [selectedReportView, setSelectedReportView] = useState<"finance" | "admission" | "expense">("finance");
   const [selectedCourseFilter, setSelectedCourseFilter] = useState("all");
 
-  const COLORS = isDark
-    ? ["#8B5CF6", "#22D3EE", "#F59E0B", "#F43F5E", "#6366F1", "#34D399"]
-    : ["#3730A3", "#34D399", "#F59E0B", "#F43F5E", "#6366F1", "#10B981"];
+  const COLORS = ["#22d3ee", "#2dd4bf", "#fbbf24", "#0ea5e9", "#f87171", "#38bdf8"];
 
-  const chartPalette = isDark
-    ? {
-        primary: "#8B5CF6",
-        accent: "#22D3EE",
-        grid: "#334155",
-        axis: "#94A3B8",
-        tooltipBg: "#1E293B",
-        tooltipBorder: "#334155",
-        tooltipText: "#F1F5F9"
-      }
-    : {
-        primary: "#3730A3",
-        accent: "#34D399",
-        grid: "#E5E3F5",
-        axis: "#6B7280",
-        tooltipBg: "#FFFFFF",
-        tooltipBorder: "#E5E3F5",
-        tooltipText: "#1E1B4B"
-      };
+  const chartPalette = {
+    primary: "#22d3ee",
+    accent: "#2dd4bf",
+    grid: "rgba(148, 163, 184, 0.14)",
+    axis: "#94a3b8",
+    tooltipBg: "rgba(7, 18, 31, 0.94)",
+    tooltipBorder: "rgba(34, 211, 238, 0.26)",
+    tooltipText: "#f8fafc"
+  };
 
   const tooltipStyle: React.CSSProperties = {
     backgroundColor: chartPalette.tooltipBg,
     borderColor: chartPalette.tooltipBorder,
     borderRadius: "12px",
     color: chartPalette.tooltipText,
-    boxShadow: "0 10px 25px rgba(15, 23, 42, 0.14)",
+    boxShadow: "0 12px 30px rgba(2, 6, 23, 0.55)",
     fontSize: "12px"
   };
 
@@ -330,9 +316,9 @@ export default function ReportsModule({
                       <stop offset="95%" stopColor={chartPalette.primary} stopOpacity={0} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke={chartPalette.grid} />
-                  <XAxis dataKey="month" stroke={chartPalette.axis} fontSize={11} tickLine={false} />
-                  <YAxis stroke={chartPalette.axis} fontSize={11} tickLine={false} />
+                  <CartesianGrid strokeDasharray="3 3" stroke={chartPalette.grid} vertical={false} />
+                  <XAxis dataKey="month" stroke={chartPalette.axis} fontSize={11} axisLine={false} tickLine={false} />
+                  <YAxis stroke={chartPalette.axis} fontSize={11} axisLine={false} tickLine={false} />
                   <Tooltip
                     contentStyle={tooltipStyle}
                     itemStyle={{ color: chartPalette.tooltipText }}

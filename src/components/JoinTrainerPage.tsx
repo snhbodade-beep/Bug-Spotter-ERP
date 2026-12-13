@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { mapFirebaseAuthError } from "../firebase";
 import { submitTeacherApplication } from "../services/teacherService";
+import BugSpotterLogo from "./BugSpotterLogo";
 
 export interface JoinTrainerInviteContext {
   inviteId?: string;
@@ -168,22 +169,22 @@ export default function JoinTrainerPage({
   const hasInvite = Boolean(inviteContext?.inviteId);
 
   return (
-    <div className="min-h-screen bg-[#0F172A] font-sans flex flex-col justify-center items-center p-4 sm:p-6 antialiased selection:bg-[#6366F1] selection:text-white relative overflow-hidden">
+    <div className="min-h-screen erp-network-bg font-sans flex flex-col justify-center items-center p-4 sm:p-6 antialiased selection:bg-[#22d3ee] selection:text-[#07121f] relative overflow-hidden">
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        <div className="absolute -top-28 -right-24 w-96 h-96 rounded-full bg-[#3730A3]/25 blur-3xl"></div>
-        <div className="absolute -bottom-28 -left-24 w-96 h-96 rounded-full bg-[#22D3EE]/12 blur-3xl"></div>
+        <div className="absolute -top-28 -right-24 w-96 h-96 rounded-full bg-[#22d3ee]/14 blur-3xl"></div>
+        <div className="absolute -bottom-28 -left-24 w-96 h-96 rounded-full bg-[#0ea5e9]/12 blur-3xl"></div>
       </div>
 
-      <div className="w-full max-w-2xl bg-[#1E293B] border border-[#334155] shadow-[0_20px_50px_rgba(2,6,23,0.55)] rounded-[16px] p-6 sm:p-8 space-y-5 relative z-10">
-        <div className="flex items-start justify-between gap-4 border-b border-[#334155] pb-4">
+      <div className="w-full max-w-2xl erp-card p-6 sm:p-8 space-y-5 relative z-10">
+        <div className="flex items-start justify-between gap-4 border-b border-[var(--erp-border)] pb-4">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-[12px] bg-gradient-to-br from-[#3730A3] to-[#6366F1] flex items-center justify-center shadow-lg text-white shrink-0">
-              <GraduationCap className="w-6 h-6" />
+            <div className="w-11 h-11 rounded-[12px] bg-[var(--erp-primary-soft)] border border-[var(--erp-primary-soft-border)] flex items-center justify-center shrink-0">
+              <BugSpotterLogo size={28} />
             </div>
             <div>
-              <h1 className="text-lg font-bold text-[#F1F5F9] tracking-tight">Join as Trainer / Faculty</h1>
-              <p className="text-xs text-[#94A3B8]">
-                BugSpotter ERP &middot; Submit your teaching profile for administrator approval
+              <h1 className="text-lg font-semibold text-white tracking-tight">Join as Trainer / Faculty</h1>
+              <p className="text-xs text-slate-400">
+                Bug Spotter ERP &middot; Submit your teaching profile for administrator approval
               </p>
             </div>
           </div>
@@ -191,33 +192,33 @@ export default function JoinTrainerPage({
           <button
             type="button"
             onClick={onBackToSignIn}
-            className="text-xs text-[#94A3B8] hover:text-[#F1F5F9] font-semibold inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] border border-[#334155] bg-[#0F172A] transition-colors shrink-0 cursor-pointer"
+            className="text-xs text-slate-300 hover:text-white font-semibold inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] erp-btn-secondary shrink-0 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" /> Sign In
           </button>
         </div>
 
         {hasInvite ? (
-          <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-[10px] p-3 text-xs text-emerald-200 flex items-start gap-2.5">
-            <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+          <div className="bg-[var(--erp-success-soft)] border border-[var(--erp-success-border)] rounded-[10px] p-3 text-xs text-slate-200 flex items-start gap-2.5">
+            <CheckCircle2 className="w-4 h-4 text-[#2dd4bf] shrink-0 mt-0.5" />
             <div>
-              <span className="font-semibold">Admin Invitation Detected:</span> Complete your profile below to link your application to invitation{" "}
-              <code className="font-mono text-[#34D399]">{inviteContext?.inviteId}</code>. Your account remains in{" "}
+              <span className="font-semibold text-white">Admin Invitation Detected:</span> Complete your profile below to link your application to invitation{" "}
+              <code className="font-mono text-[#5eead4]">{inviteContext?.inviteId}</code>. Your account remains in{" "}
               <strong className="text-white">Pending</strong> status until an admin reviews and assigns batches.
             </div>
           </div>
         ) : (
-          <div className="bg-[#0F172A] border border-[#334155] rounded-[10px] p-3 text-[11px] text-[#94A3B8] flex items-start gap-2.5">
-            <ShieldCheck className="w-4 h-4 text-[#34D399] shrink-0 mt-0.5" />
+          <div className="erp-subcard p-3 text-[11px] text-slate-300 flex items-start gap-2.5">
+            <ShieldCheck className="w-4 h-4 text-[#2dd4bf] shrink-0 mt-0.5" />
             <span>
-              New trainer accounts always enter <strong className="text-[#F1F5F9]">Pending</strong> verification. An administrator must approve your application and assign cohorts before portal access is enabled.
+              New trainer accounts always enter <strong className="text-white">Pending</strong> verification. An administrator must approve your application and assign cohorts before portal access is enabled.
             </span>
           </div>
         )}
 
         {error && (
-          <div className="bg-rose-500/10 border border-rose-500/35 text-rose-200 text-xs rounded-[10px] p-3 flex gap-2 items-start font-semibold">
-            <ShieldAlert className="w-4 h-4 text-[#F43F5E] shrink-0 mt-0.5" />
+          <div className="bg-[var(--erp-danger-soft)] border border-[var(--erp-danger-border)] text-[#fca5a5] text-xs rounded-[10px] p-3 flex gap-2 items-start font-semibold">
+            <ShieldAlert className="w-4 h-4 text-[#f87171] shrink-0 mt-0.5" />
             <span>{error}</span>
           </div>
         )}
@@ -225,28 +226,28 @@ export default function JoinTrainerPage({
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div className="space-y-1.5">
-              <label className="text-[11px] font-semibold text-[#CBD5E1] uppercase tracking-wider block">
+              <label className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider block">
                 Full Name *
               </label>
               <div className="relative">
-                <UserIcon className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
+                <UserIcon className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   required
                   placeholder="e.g. Rohan Deshmukh"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="w-full bg-[#0F172A] border border-[#334155] focus:border-[#8B5CF6] text-[#F1F5F9] placeholder:text-[#64748B] rounded-[10px] pl-9 pr-3 py-2 text-xs outline-none"
+                  className="erp-input w-full pl-9 pr-3 py-2 text-xs"
                 />
               </div>
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-[11px] font-semibold text-[#CBD5E1] uppercase tracking-wider block">
+              <label className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider block">
                 Email Address *
               </label>
               <div className="relative">
-                <Mail className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
+                <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="email"
                   required
@@ -254,7 +255,7 @@ export default function JoinTrainerPage({
                   placeholder="trainer@example.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className={`w-full bg-[#0F172A] border border-[#334155] focus:border-[#8B5CF6] text-[#F1F5F9] placeholder:text-[#64748B] rounded-[10px] pl-9 pr-3 py-2 text-xs outline-none ${
+                  className={`erp-input w-full pl-9 pr-3 py-2 text-xs ${
                     inviteContext?.email ? "opacity-80 cursor-not-allowed" : ""
                   }`}
                 />
@@ -262,41 +263,41 @@ export default function JoinTrainerPage({
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-[11px] font-semibold text-[#CBD5E1] uppercase tracking-wider block">
+              <label className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider block">
                 Phone Number *
               </label>
               <div className="relative">
-                <Phone className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
+                <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="tel"
                   required
                   placeholder="+91 98765 43210"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  className="w-full bg-[#0F172A] border border-[#334155] focus:border-[#8B5CF6] text-[#F1F5F9] placeholder:text-[#64748B] rounded-[10px] pl-9 pr-3 py-2 text-xs font-mono outline-none"
+                  className="erp-input w-full pl-9 pr-3 py-2 text-xs font-mono"
                 />
               </div>
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-[11px] font-semibold text-[#CBD5E1] uppercase tracking-wider block">
+              <label className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider block">
                 Highest Qualification *
               </label>
               <div className="relative">
-                <Award className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
+                <Award className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   required
                   placeholder="e.g. B.Tech Computer Science / ISTQB"
                   value={qualification}
                   onChange={(e) => setQualification(e.target.value)}
-                  className="w-full bg-[#0F172A] border border-[#334155] focus:border-[#8B5CF6] text-[#F1F5F9] placeholder:text-[#64748B] rounded-[10px] pl-9 pr-3 py-2 text-xs outline-none"
+                  className="erp-input w-full pl-9 pr-3 py-2 text-xs"
                 />
               </div>
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-[11px] font-semibold text-[#CBD5E1] uppercase tracking-wider block">
+              <label className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider block">
                 Core Skills (comma separated) *
               </label>
               <input
@@ -305,16 +306,16 @@ export default function JoinTrainerPage({
                 placeholder="e.g. Manual Testing, Playwright, React, SQL"
                 value={skillsInput}
                 onChange={(e) => setSkillsInput(e.target.value)}
-                className="w-full bg-[#0F172A] border border-[#334155] focus:border-[#8B5CF6] text-[#F1F5F9] placeholder:text-[#64748B] rounded-[10px] px-3 py-2 text-xs outline-none"
+                className="erp-input w-full px-3 py-2 text-xs"
               />
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-[11px] font-semibold text-[#CBD5E1] uppercase tracking-wider block">
+              <label className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider block">
                 Teaching / Industry Experience (Years) *
               </label>
               <div className="relative">
-                <Briefcase className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
+                <Briefcase className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="number"
                   required
@@ -323,14 +324,14 @@ export default function JoinTrainerPage({
                   step="0.5"
                   value={experienceYears}
                   onChange={(e) => setExperienceYears(e.target.value)}
-                  className="w-full bg-[#0F172A] border border-[#334155] focus:border-[#8B5CF6] text-[#F1F5F9] rounded-[10px] pl-9 pr-3 py-2 text-xs font-mono outline-none"
+                  className="erp-input w-full pl-9 pr-3 py-2 text-xs font-mono tabular-nums"
                 />
               </div>
             </div>
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-[11px] font-semibold text-[#CBD5E1] uppercase tracking-wider block">
+            <label className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider block">
               Experience Summary (Optional)
             </label>
             <textarea
@@ -339,26 +340,26 @@ export default function JoinTrainerPage({
               placeholder="Briefly highlight courses taught, lab mentoring, or industry domain experience..."
               value={experienceSummary}
               onChange={(e) => setExperienceSummary(e.target.value)}
-              className="w-full bg-[#0F172A] border border-[#334155] focus:border-[#8B5CF6] text-[#F1F5F9] placeholder:text-[#64748B] rounded-[10px] px-3 py-2 text-xs outline-none"
+              className="erp-input w-full px-3 py-2 text-xs"
             />
           </div>
 
           {/* Photo & Resume Uploads */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div className="bg-[#0F172A] border border-[#334155] rounded-[10px] p-3 space-y-2">
-              <label className="text-[11px] font-semibold text-[#CBD5E1] uppercase tracking-wider flex items-center justify-between">
+            <div className="erp-subcard p-3 space-y-2">
+              <label className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider flex items-center justify-between">
                 <span>Profile Photo (Max 2 MB)</span>
-                {photoFile && <span className="text-[#34D399] font-normal lowercase">attached</span>}
+                {photoFile && <span className="text-[#2dd4bf] font-normal lowercase">attached</span>}
               </label>
               <div className="flex items-center gap-3">
                 {photoPreviewUrl ? (
                   <img
                     src={photoPreviewUrl}
                     alt="Preview"
-                    className="w-10 h-10 rounded-[10px] object-cover border border-[#334155] shrink-0"
+                    className="w-10 h-10 rounded-[10px] object-cover border border-[var(--erp-border)] shrink-0"
                   />
                 ) : (
-                  <div className="w-10 h-10 rounded-[10px] bg-[#1E293B] border border-[#334155] flex items-center justify-center text-[#64748B] shrink-0">
+                  <div className="w-10 h-10 rounded-[10px] bg-[var(--erp-primary-soft)] border border-[var(--erp-primary-soft-border)] flex items-center justify-center text-[#22d3ee] shrink-0">
                     <Upload className="w-4 h-4" />
                   </div>
                 )}
@@ -366,18 +367,18 @@ export default function JoinTrainerPage({
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
                   onChange={handlePhotoChange}
-                  className="text-[11px] text-[#94A3B8] file:mr-2 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:text-[11px] file:font-semibold file:bg-[#3730A3] file:text-white hover:file:bg-[#4F46E5] cursor-pointer w-full"
+                  className="text-[11px] text-slate-400 file:mr-2 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:text-[11px] file:font-semibold file:bg-[#0ea5e9] file:text-white hover:file:bg-[#22d3ee] cursor-pointer w-full"
                 />
               </div>
             </div>
 
-            <div className="bg-[#0F172A] border border-[#334155] rounded-[10px] p-3 space-y-2">
-              <label className="text-[11px] font-semibold text-[#CBD5E1] uppercase tracking-wider flex items-center justify-between">
+            <div className="erp-subcard p-3 space-y-2">
+              <label className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider flex items-center justify-between">
                 <span>Resume / CV (PDF/DOC, Max 5 MB)</span>
-                {resumeFile && <span className="text-[#34D399] font-normal lowercase">attached</span>}
+                {resumeFile && <span className="text-[#2dd4bf] font-normal lowercase">attached</span>}
               </label>
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-[10px] bg-[#1E293B] border border-[#334155] flex items-center justify-center text-[#22D3EE] shrink-0">
+                <div className="w-10 h-10 rounded-[10px] bg-[var(--erp-primary-soft)] border border-[var(--erp-primary-soft-border)] flex items-center justify-center text-[#22d3ee] shrink-0">
                   <FileText className="w-4 h-4" />
                 </div>
                 <div className="min-w-0 flex-1">
@@ -385,10 +386,10 @@ export default function JoinTrainerPage({
                     type="file"
                     accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                     onChange={handleResumeChange}
-                    className="text-[11px] text-[#94A3B8] file:mr-2 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:text-[11px] file:font-semibold file:bg-[#3730A3] file:text-white hover:file:bg-[#4F46E5] cursor-pointer w-full"
+                    className="text-[11px] text-slate-400 file:mr-2 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:text-[11px] file:font-semibold file:bg-[#0ea5e9] file:text-white hover:file:bg-[#22d3ee] cursor-pointer w-full"
                   />
                   {resumeFile && (
-                    <div className="text-[10px] text-[#94A3B8] truncate mt-1 font-mono">
+                    <div className="text-[10px] text-slate-400 truncate mt-1 font-mono">
                       {resumeFile.name} ({Math.max(1, Math.round(resumeFile.size / 1024))} KB)
                     </div>
                   )}
@@ -399,11 +400,11 @@ export default function JoinTrainerPage({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div className="space-y-1.5">
-              <label className="text-[11px] font-semibold text-[#CBD5E1] uppercase tracking-wider block">
+              <label className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider block">
                 Password *
               </label>
               <div className="relative">
-                <Lock className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
+                <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type={showPassword ? "text" : "password"}
                   required
@@ -412,13 +413,13 @@ export default function JoinTrainerPage({
                   placeholder="Minimum 6 characters"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full bg-[#0F172A] border border-[#334155] focus:border-[#8B5CF6] text-[#F1F5F9] placeholder:text-[#64748B] rounded-[10px] pl-9 pr-9 py-2 text-xs outline-none"
+                  className="erp-input w-full pl-9 pr-9 py-2 text-xs"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((prev) => !prev)}
                   aria-label={showPassword ? "Hide password" : "Show password"}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#CBD5E1] p-1"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1"
                 >
                   {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                 </button>
@@ -426,11 +427,11 @@ export default function JoinTrainerPage({
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-[11px] font-semibold text-[#CBD5E1] uppercase tracking-wider block">
+              <label className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider block">
                 Confirm Password *
               </label>
               <div className="relative">
-                <Lock className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
+                <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type={showPassword ? "text" : "password"}
                   required
@@ -439,7 +440,7 @@ export default function JoinTrainerPage({
                   placeholder="Re-enter password"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
-                  className="w-full bg-[#0F172A] border border-[#334155] focus:border-[#8B5CF6] text-[#F1F5F9] placeholder:text-[#64748B] rounded-[10px] pl-9 pr-3 py-2 text-xs outline-none"
+                  className="erp-input w-full pl-9 pr-3 py-2 text-xs"
                 />
               </div>
             </div>
@@ -448,7 +449,7 @@ export default function JoinTrainerPage({
           <button
             type="submit"
             disabled={submitting}
-            className="w-full bg-gradient-to-r from-[#3730A3] to-[#6366F1] hover:brightness-110 disabled:opacity-50 text-white font-semibold text-xs py-2.5 px-4 rounded-[10px] transition-all duration-200 shadow-lg cursor-pointer flex items-center justify-center gap-2"
+            className="w-full erp-btn-primary disabled:opacity-50 font-semibold text-xs py-2.5 px-4 cursor-pointer flex items-center justify-center gap-2"
           >
             <GraduationCap className="w-4 h-4" />
             <span>{submitting ? "Submitting Trainer Application..." : "Submit Trainer Application"}</span>

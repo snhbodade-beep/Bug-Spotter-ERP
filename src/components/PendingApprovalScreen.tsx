@@ -9,6 +9,8 @@ import {
   XCircle
 } from "lucide-react";
 import { TeacherProfile, User } from "../types";
+import { getRoleMeta, normalizeAccountStatus, REQUESTABLE_ROLES } from "../utils/rbac";
+import BugSpotterLogo from "./BugSpotterLogo";
 
 interface PendingApprovalScreenProps {
   currentUser: User;
@@ -27,8 +29,17 @@ export default function PendingApprovalScreen({
 }: PendingApprovalScreenProps) {
   const [refreshing, setRefreshing] = useState(false);
 
+  const normalizedStatus = normalizeAccountStatus(currentUser.status);
   const isRejected =
-    currentUser.status === "rejected" || teacherProfile?.approvalStatus === "Rejected";
+    normalizedStatus === "rejected" || teacherProfile?.approvalStatus === "Rejected";
+
+  const requestedRoleLabel =
+    REQUESTABLE_ROLES.find((r) => r.value === currentUser.requestedRole)?.label ||
+    currentUser.requestedRole ||
+    "Staff Member";
+  const effectiveRoleLabel = currentUser.role
+    ? getRoleMeta(currentUser.role).label
+    : `Requested: ${requestedRoleLabel}`;
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -40,86 +51,94 @@ export default function PendingApprovalScreen({
   };
 
   return (
-    <div className="min-h-screen bg-[#0F172A] font-sans flex flex-col justify-center items-center p-4 sm:p-6 antialiased relative overflow-hidden">
+    <div className="min-h-screen erp-network-bg font-sans flex flex-col justify-center items-center p-4 sm:p-6 antialiased relative overflow-hidden">
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        <div className="absolute -top-28 -right-24 w-96 h-96 rounded-full bg-[#3730A3]/25 blur-3xl"></div>
-        <div className="absolute -bottom-28 -left-24 w-96 h-96 rounded-full bg-[#22D3EE]/12 blur-3xl"></div>
+        <div className="absolute -top-28 -right-24 w-96 h-96 rounded-full bg-[#22d3ee]/14 blur-3xl"></div>
+        <div className="absolute -bottom-28 -left-24 w-96 h-96 rounded-full bg-[#0ea5e9]/12 blur-3xl"></div>
       </div>
 
-      <div className="w-full max-w-lg bg-[#1E293B] border border-[#334155] shadow-[0_20px_50px_rgba(2,6,23,0.55)] rounded-[16px] p-6 sm:p-8 space-y-5 relative z-10">
+      <div className="w-full max-w-lg erp-card p-6 sm:p-8 space-y-5 relative z-10">
+        <div className="flex items-center justify-center gap-2.5 pb-2 border-b border-[var(--erp-border)]">
+          <BugSpotterLogo size={28} />
+          <span className="text-sm font-semibold text-white tracking-tight">Bug Spotter ERP</span>
+        </div>
+
         <div className="text-center space-y-2.5">
           <div
             className={`mx-auto w-14 h-14 rounded-[16px] flex items-center justify-center border ${
               isRejected
-                ? "bg-rose-500/15 border-rose-500/30 text-[#F43F5E]"
-                : "bg-amber-500/15 border-amber-500/30 text-[#F59E0B]"
+                ? "bg-[var(--erp-danger-soft)] border-[var(--erp-danger-border)] text-[#f87171]"
+                : "bg-[var(--erp-warning-soft)] border-[var(--erp-warning-border)] text-[#fbbf24]"
             }`}
           >
             {isRejected ? <XCircle className="w-7 h-7" /> : <Clock className="w-7 h-7" />}
           </div>
 
-          <h1 className="text-xl font-bold text-[#F1F5F9]">
-            {isRejected ? "Trainer Application Declined" : "Waiting for Admin Approval"}
+          <h1 className="text-xl font-semibold text-white tracking-tight">
+            {isRejected
+              ? "Access Request Declined"
+              : "Your request is pending approval by the Super Admin."}
           </h1>
 
-          <p className="text-xs text-[#94A3B8] leading-relaxed">
+          <p className="text-xs text-slate-400 leading-relaxed">
             Signed in as{" "}
-            <span className="font-mono text-[#22D3EE]">{currentUser.email}</span> (
-            <span className="font-semibold text-[#F1F5F9]">{currentUser.role}</span>)
+            <span className="font-mono text-[#22d3ee]">{currentUser.email}</span> (
+            <span className="font-semibold text-white">{effectiveRoleLabel}</span>)
           </p>
         </div>
 
         {statusNotice && (
-          <div className="bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 text-xs rounded-[10px] p-3 leading-relaxed">
+          <div className="bg-[var(--erp-success-soft)] border border-[var(--erp-success-border)] text-[#5eead4] text-xs rounded-[10px] p-3 leading-relaxed">
             {statusNotice}
           </div>
         )}
 
         {isRejected ? (
-          <div className="bg-rose-500/10 border border-rose-500/30 rounded-[12px] p-4 space-y-2 text-xs text-rose-100">
-            <div className="font-bold flex items-center gap-1.5 text-[#FDA4AF]">
+          <div className="bg-[var(--erp-danger-soft)] border border-[var(--erp-danger-border)] rounded-[12px] p-4 space-y-2 text-xs text-slate-200">
+            <div className="font-semibold flex items-center gap-1.5 text-[#fca5a5]">
               <ShieldAlert className="w-4 h-4 shrink-0" />
-              <span>Application Status: Rejected</span>
+              <span>Account Status: Rejected</span>
             </div>
-            <p className="text-rose-200/90 leading-relaxed">
+            <p className="text-slate-300 leading-relaxed">
               {teacherProfile?.rejectionReason ||
-                "Your trainer onboarding application was not approved by the institute administrator."}
+                "Your access request was declined by the Super Admin. Contact your institute administrator if you believe this is an error."}
             </p>
           </div>
         ) : (
-          <div className="bg-[#0F172A] border border-[#334155] rounded-[12px] p-4 space-y-2 text-xs text-[#CBD5E1] leading-relaxed">
-            <div className="font-semibold text-[#F1F5F9] flex items-center gap-2">
-              <UserCheck className="w-4 h-4 text-[#34D399]" />
-              <span>Account Status: Pending Verification</span>
+          <div className="erp-subcard p-4 space-y-2 text-xs text-slate-300 leading-relaxed">
+            <div className="font-semibold text-white flex items-center gap-2">
+              <UserCheck className="w-4 h-4 text-[#2dd4bf]" />
+              <span>Account Status: Pending Super Admin Approval</span>
             </div>
-            <p className="text-[#94A3B8]">
-              Your trainer registration has been received. Portal access to assigned batches, student rosters, attendance, and assessments unlocks automatically once an administrator approves your request and assigns your cohort(s).
+            <p className="text-slate-400">
+              Requested role:{" "}
+              <strong className="text-white">{requestedRoleLabel}</strong>. ERP data and workspace modules remain locked until the Super Admin reviews and approves your account.
             </p>
           </div>
         )}
 
         {teacherProfile && (
-          <div className="bg-[#0F172A] border border-[#334155] rounded-[12px] p-4 space-y-2.5 text-xs">
-            <div className="flex items-center gap-2 text-[#94A3B8] font-semibold uppercase text-[10px] tracking-wider">
-              <Award className="w-3.5 h-3.5 text-[#8B5CF6]" />
+          <div className="erp-subcard p-4 space-y-2.5 text-xs">
+            <div className="flex items-center gap-2 text-slate-400 font-semibold uppercase text-[10px] tracking-wider">
+              <Award className="w-3.5 h-3.5 text-[#22d3ee]" />
               <span>Submitted Profile Summary</span>
             </div>
             <div className="grid grid-cols-2 gap-2.5 text-[11px]">
               <div>
-                <span className="text-[#64748B] block">Name</span>
-                <span className="font-semibold text-[#F1F5F9]">{teacherProfile.name}</span>
+                <span className="text-slate-400 block">Name</span>
+                <span className="font-semibold text-white">{teacherProfile.name}</span>
               </div>
               <div>
-                <span className="text-[#64748B] block">Phone</span>
-                <span className="font-mono text-[#F1F5F9]">{teacherProfile.phone || "—"}</span>
+                <span className="text-slate-400 block">Phone</span>
+                <span className="font-mono text-white">{teacherProfile.phone || "—"}</span>
               </div>
               <div>
-                <span className="text-[#64748B] block">Qualification</span>
-                <span className="text-[#F1F5F9]">{teacherProfile.qualification || "—"}</span>
+                <span className="text-slate-400 block">Qualification</span>
+                <span className="text-white">{teacherProfile.qualification || "—"}</span>
               </div>
               <div>
-                <span className="text-[#64748B] block">Experience</span>
-                <span className="font-mono text-[#F1F5F9]">
+                <span className="text-slate-400 block">Experience</span>
+                <span className="font-mono text-white">
                   {teacherProfile.experienceYears ?? 0} yr(s)
                 </span>
               </div>
@@ -129,7 +148,7 @@ export default function PendingApprovalScreen({
                 {teacherProfile.skills.map((skill, idx) => (
                   <span
                     key={idx}
-                    className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#1E293B] border border-[#334155] text-[#CBD5E1]"
+                    className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--erp-primary-soft)] border border-[var(--erp-primary-soft-border)] text-slate-200"
                   >
                     {skill}
                   </span>
@@ -144,7 +163,7 @@ export default function PendingApprovalScreen({
             type="button"
             disabled={refreshing}
             onClick={handleRefresh}
-            className="flex-1 bg-gradient-to-r from-[#3730A3] to-[#6366F1] hover:brightness-110 disabled:opacity-50 text-white font-semibold text-xs py-2.5 px-4 rounded-[10px] inline-flex items-center justify-center gap-2 transition-all cursor-pointer"
+            className="flex-1 erp-btn-primary disabled:opacity-50 font-semibold text-xs py-2.5 px-4 inline-flex items-center justify-center gap-2 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
             <span>{refreshing ? "Checking Status..." : "Refresh Approval Status"}</span>
@@ -153,7 +172,7 @@ export default function PendingApprovalScreen({
           <button
             type="button"
             onClick={() => onSignOut()}
-            className="sm:w-auto bg-[#0F172A] hover:bg-[#283548] border border-[#334155] text-[#F1F5F9] font-semibold text-xs py-2.5 px-4 rounded-[10px] inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+            className="sm:w-auto erp-btn-secondary font-semibold text-xs py-2.5 px-4 inline-flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span>Sign Out</span>

@@ -456,7 +456,7 @@ export function ExportBuilderContent({
                 <span
                   className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
                     isChecked
-                      ? "bg-[var(--erp-accent)] border-[var(--erp-accent)] text-slate-950"
+                      ? "bg-[#04111d]/90 border-[#04111d] text-[#22d3ee]"
                       : "border-erp-border bg-[var(--erp-bg-subtle)]"
                   }`}
                 >
@@ -856,9 +856,9 @@ export default function ExportModal({ isOpen, onClose, title, ...rest }: ExportM
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto">
+    <div className="fixed inset-0 bg-[#040b14]/75 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
       <div className="erp-card shadow-2xl max-w-3xl w-full max-h-[92vh] overflow-y-auto">
-        <div className="px-6 py-4 border-b border-erp-border flex items-center justify-between sticky top-0 bg-[var(--erp-bg-card)] z-10">
+        <div className="px-6 py-4 border-b border-erp-border flex items-center justify-between sticky top-0 bg-erp-card z-10">
           <h2 className="text-sm font-bold text-erp-ink">
             {title || "Export Data"}
           </h2>
