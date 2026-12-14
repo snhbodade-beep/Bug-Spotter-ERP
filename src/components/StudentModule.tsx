@@ -2122,7 +2122,7 @@ export default function StudentModule({
 
       {/* MODAL: SINGLE STUDENT DETAILS & PAYMENT SCHEDULES / ATTENDANCE */}
       {selectedStudentForDetails && (
-        <div className="fixed inset-0 bg-[#040b14]/75 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 erp-modal-backdrop flex items-center justify-center p-4 z-50">
           <div className="erp-card w-full max-w-3xl max-h-[90vh] overflow-y-auto">
             <div className="p-5 border-b border-erp-border flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-[var(--erp-bg-subtle)] rounded-t-[16px]">
               <div className="flex items-center gap-2.5">
@@ -2633,7 +2633,7 @@ export default function StudentModule({
       {/* MODAL: EDIT STUDENT PROFILE */}
       {editingStudent && (
         <div
-          className="fixed inset-0 bg-[#040b14]/75 backdrop-blur-sm flex items-center justify-center p-4 z-50"
+          className="fixed inset-0 erp-modal-backdrop flex items-center justify-center p-4 z-50"
           role="dialog"
           aria-modal="true"
           aria-labelledby="edit-student-modal-title"
@@ -2926,7 +2926,7 @@ export default function StudentModule({
       {/* MODAL: SINGLE / BULK SOFT DELETE CONFIRMATION WITH DUES & REASON CHECK */}
       {deleteDialogIds && deleteTargets.length > 0 && (
         <div
-          className="fixed inset-0 bg-[#040b14]/75 backdrop-blur-sm flex items-center justify-center p-4 z-50"
+          className="fixed inset-0 erp-modal-backdrop flex items-center justify-center p-4 z-50"
           role="dialog"
           aria-modal="true"
           aria-labelledby="delete-students-modal-title"

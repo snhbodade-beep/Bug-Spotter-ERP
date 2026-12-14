@@ -2391,7 +2391,7 @@ export default function FacultyManagementPanel({
 
       {/* MODAL: EDIT PAYROLL */}
       {editingPayroll && (
-        <div className="fixed inset-0 bg-[#040b14]/75 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 erp-modal-backdrop flex items-center justify-center p-4 z-50">
           <form onSubmit={handleSavePayrollEdit} className="erp-card w-full max-w-lg p-6 space-y-4">
             <div className="flex justify-between items-center border-b border-erp-border pb-3">
               <div>
@@ -2527,7 +2527,7 @@ export default function FacultyManagementPanel({
 
       {/* MODAL: MARK AS PAID (CREATES LINKED TRAINER SALARIES EXPENSE) */}
       {markingPaidPayroll && (
-        <div className="fixed inset-0 bg-[#040b14]/75 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 erp-modal-backdrop flex items-center justify-center p-4 z-50">
           <form onSubmit={handleConfirmMarkPaid} className="erp-card w-full max-w-md p-6 space-y-4">
             <div className="flex justify-between items-center border-b border-erp-border pb-3">
               <div>
@@ -2629,7 +2629,7 @@ export default function FacultyManagementPanel({
 
       {/* MODAL: SALARY SLIP */}
       {slipPayroll && (
-        <div className="fixed inset-0 bg-[#040b14]/75 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 erp-modal-backdrop flex items-center justify-center p-4 z-50">
           <div className="erp-card w-full max-w-xl p-6 space-y-5">
             {(() => {
               const fac = facultyProfiles.find((f) => f.id === slipPayroll.facultyId);
@@ -2761,7 +2761,7 @@ export default function FacultyManagementPanel({
 
       {/* MODAL: PER-TRAINER SALARY HISTORY */}
       {historyFaculty && (
-        <div className="fixed inset-0 bg-[#040b14]/75 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 erp-modal-backdrop flex items-center justify-center p-4 z-50">
           <div className="erp-card w-full max-w-2xl p-6 space-y-4 max-h-[85vh] overflow-y-auto">
             <div className="flex justify-between items-center border-b border-erp-border pb-3">
               <div>
@@ -2845,7 +2845,7 @@ export default function FacultyManagementPanel({
       )}
       {/* MODAL: APPROVE TEACHER & ASSIGN BATCHES */}
       {approvingTeacher && (
-        <div className="fixed inset-0 bg-[#040b14]/75 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 erp-modal-backdrop flex items-center justify-center p-4 z-50">
           <form
             onSubmit={handleConfirmApprove}
             className="erp-card w-full max-w-lg p-6 space-y-4 max-h-[90vh] overflow-y-auto"
@@ -2999,7 +2999,7 @@ export default function FacultyManagementPanel({
 
       {/* MODAL: REJECT ACCESS REQUEST OR TRAINER APPLICATION */}
       {(rejectingTeacher || rejectingUser) && (
-        <div className="fixed inset-0 bg-[#040b14]/75 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 erp-modal-backdrop flex items-center justify-center p-4 z-50">
           <form onSubmit={handleConfirmReject} className="erp-card w-full max-w-md p-6 space-y-4">
             <div className="flex justify-between items-center border-b border-erp-border pb-3">
               <div>
@@ -3063,7 +3063,7 @@ export default function FacultyManagementPanel({
 
       {/* MODAL: MANAGE BATCH ASSIGNMENTS FOR APPROVED TEACHER */}
       {managingBatchesTeacher && (
-        <div className="fixed inset-0 bg-[#040b14]/75 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 erp-modal-backdrop flex items-center justify-center p-4 z-50">
           <form
             onSubmit={handleSaveManagedBatches}
             className="erp-card w-full max-w-lg p-6 space-y-4 max-h-[90vh] overflow-y-auto"
@@ -3168,7 +3168,7 @@ export default function FacultyManagementPanel({
       {/* MODAL: SOFT DELETE FACULTY / TEACHER / DOCUMENT */}
       {softDeleteModal && (
         <div
-          className="fixed inset-0 bg-[#040b14]/75 backdrop-blur-sm flex items-center justify-center p-4 z-50"
+          className="fixed inset-0 erp-modal-backdrop flex items-center justify-center p-4 z-50"
           role="dialog"
           aria-modal="true"
         >

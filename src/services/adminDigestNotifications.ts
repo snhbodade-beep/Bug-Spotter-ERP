@@ -26,8 +26,6 @@ import {
 } from "../types";
 import {
   AdminDailyDigestData,
-  DEFAULT_NOTIFICATION_RULES,
-  DEFAULT_NOTIFICATION_TEMPLATES,
   SuperAdminAnnualDigestData,
   SuperAdminMonthlyDigestData,
   buildAdminDailyDigestData,
@@ -35,6 +33,8 @@ import {
   buildSuperAdminMonthlyDigestData,
   getDigestTargetUsers,
   mergeNotificationPreferences,
+  mergeNotificationRulesWithDefaults,
+  mergeNotificationTemplatesWithDefaults,
   resolveEffectiveRuleAndTemplate
 } from "../utils/notificationEngine";
 import {
@@ -76,18 +76,14 @@ async function fetchRulesAndTemplatesSafe(
   providedRules?: NotificationRule[],
   providedTemplates?: NotificationTemplate[]
 ): Promise<{ rules: NotificationRule[]; templates: NotificationTemplate[] }> {
-  let rules =
-    providedRules && providedRules.length > 0 ? providedRules : DEFAULT_NOTIFICATION_RULES;
-  let templates =
-    providedTemplates && providedTemplates.length > 0
-      ? providedTemplates
-      : DEFAULT_NOTIFICATION_TEMPLATES;
+  let rawRules = providedRules || [];
+  let rawTemplates = providedTemplates || [];
 
   if (!providedRules || providedRules.length === 0) {
     try {
       const snap = await getDocs(query(collection(db, "notificationRules"), limit(100)));
       if (!snap.empty) {
-        rules = snap.docs.map((d) => d.data() as NotificationRule);
+        rawRules = snap.docs.map((d) => d.data() as NotificationRule);
       }
     } catch {
       // keep defaults
@@ -98,14 +94,34 @@ async function fetchRulesAndTemplatesSafe(
     try {
       const snap = await getDocs(query(collection(db, "notificationTemplates"), limit(100)));
       if (!snap.empty) {
-        templates = snap.docs.map((d) => d.data() as NotificationTemplate);
+        rawTemplates = snap.docs.map((d) => d.data() as NotificationTemplate);
       }
     } catch {
       // keep defaults
     }
   }
 
-  return { rules, templates };
+  return {
+    rules: mergeNotificationRulesWithDefaults(rawRules),
+    templates: mergeNotificationTemplatesWithDefaults(rawTemplates)
+  };
+}
+
+function dedupeDigestRecipients(targets: User[], fallbackActor: User): User[] {
+  const candidates = targets.length > 0 ? targets : [fallbackActor];
+  const seenUids = new Set<string>();
+  const seenEmails = new Set<string>();
+  const unique: User[] = [];
+  for (const r of candidates) {
+    const uid = String(r.uid || r.id || "").trim();
+    const email = String(r.email || "").trim().toLowerCase();
+    if (uid && seenUids.has(uid)) continue;
+    if (email && seenEmails.has(email)) continue;
+    if (uid) seenUids.add(uid);
+    if (email) seenEmails.add(email);
+    unique.push(r);
+  }
+  return unique;
 }
 
 async function fetchUsersSafe(actor: User, providedUsers?: User[]): Promise<User[]> {
@@ -210,7 +226,7 @@ export async function dispatchAdminDailyDigest(
 
   const users = await fetchUsersSafe(actor, ctx?.users);
   const targets = getDigestTargetUsers(users, "rule-admin-daily-digest");
-  const recipients = targets.length > 0 ? targets : [actor];
+  const recipients = dedupeDigestRecipients(targets, actor);
   const existingLogs = await fetchRecentLogsForRuleSafe(resolved.rule.id, ctx?.existingLogs);
 
   let sentCount = 0;
@@ -320,7 +336,7 @@ export async function dispatchSuperAdminMonthlyDigest(
 
   const users = await fetchUsersSafe(actor, ctx?.users);
   const targets = getDigestTargetUsers(users, "rule-superadmin-monthly-digest");
-  const recipients = targets.length > 0 ? targets : [actor];
+  const recipients = dedupeDigestRecipients(targets, actor);
   const existingLogs = await fetchRecentLogsForRuleSafe(resolved.rule.id, ctx?.existingLogs);
 
   let sentCount = 0;
@@ -431,7 +447,7 @@ export async function dispatchSuperAdminAnnualDigest(
 
   const users = await fetchUsersSafe(actor, ctx?.users);
   const targets = getDigestTargetUsers(users, "rule-superadmin-yearly-digest");
-  const recipients = targets.length > 0 ? targets : [actor];
+  const recipients = dedupeDigestRecipients(targets, actor);
   const existingLogs = await fetchRecentLogsForRuleSafe(resolved.rule.id, ctx?.existingLogs);
 
   let sentCount = 0;

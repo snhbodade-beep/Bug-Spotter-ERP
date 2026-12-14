@@ -24,6 +24,21 @@ import {
 } from "../types";
 import { formatINRFromPaise } from "./money";
 import { validatePhone } from "./phone";
+import { normalizeAccountStatus } from "./rbac";
+
+export const BROADCAST_RECIPIENT_SUPER_ADMIN = "__BROADCAST_SUPER_ADMIN__";
+export const BROADCAST_RECIPIENT_ADMIN = "__BROADCAST_ADMIN__";
+export const BROADCAST_RECIPIENT_ALL = "__BROADCAST_ALL__";
+
+export function getAllowedNotificationRecipientIds(uid: string, role: UserRole): string[] {
+  if (role === "SUPER_ADMIN") {
+    return [uid, BROADCAST_RECIPIENT_SUPER_ADMIN, BROADCAST_RECIPIENT_ADMIN, BROADCAST_RECIPIENT_ALL];
+  }
+  if (role === "ADMIN") {
+    return [uid, BROADCAST_RECIPIENT_ADMIN, BROADCAST_RECIPIENT_ALL];
+  }
+  return [uid, BROADCAST_RECIPIENT_ALL];
+}
 
 export const NOTIFICATION_CATEGORIES: NotificationCategory[] = [
   "Payroll",
@@ -133,16 +148,18 @@ export const DEFAULT_NOTIFICATION_TEMPLATES: NotificationTemplate[] = [
   {
     id: "tpl-teacher-decision",
     key: "teacher_application_decision",
-    name: "Trainer Approval Decision",
+    name: "Account & Trainer Approval Decision",
     category: "Approvals",
     priority: "critical",
-    inAppTitle: "Trainer Account Status Updated",
-    inAppBody: "Hello {name}, your BugSpotter trainer account status was updated for {batch}.",
-    emailSubject: "BugSpotter ERP trainer application update",
-    emailBody: "Hello {name}, your trainer onboarding status has been updated. Sign in to view details.",
-    smsBody: "BugSpotter ERP: Hello {name}, your trainer onboarding status is updated. Check portal.",
+    inAppTitle: "{role} Account Status: {status}",
+    inAppBody:
+      "Hello {name}, your {role} account status is now {status}. Assigned batch(es): {batch}.",
+    emailSubject: "BugSpotter ERP {role} account update: {status}",
+    emailBody:
+      "Hello {name}, your {role} account status has been updated to {status}. Assigned batch(es): {batch}. Sign in to view details.",
+    smsBody: "BugSpotter ERP: Hello {name}, your {role} account status is now {status}.",
     dltTemplateId: "DLT-BS-TRAINER-DECISION",
-    variables: ["name", "batch"],
+    variables: ["name", "role", "status", "batch"],
     active: true
   },
   {
@@ -832,8 +849,14 @@ export function resolveChannelsForDispatch(input: ChannelResolutionInput): Chann
     }
 
     if (channel === "email") {
-      if (settings?.emailAlertsEnabled === false) {
-        skipped.push({ channel, reason: "Email alerts disabled in global settings" });
+      if (settings?.emailAlertsEnabled === false || settings?.emailProvider === "disabled") {
+        skipped.push({
+          channel,
+          reason:
+            settings?.emailAlertsEnabled === false
+              ? "skipped (dry-run): email alerts disabled"
+              : "skipped (dry-run): email provider disabled"
+        });
         continue;
       }
       if (preferences && (!preferences.emailEnabled || catPref?.email === false)) {
@@ -849,8 +872,14 @@ export function resolveChannelsForDispatch(input: ChannelResolutionInput): Chann
     }
 
     if (channel === "sms") {
-      if (settings?.smsAlertsEnabled === false) {
-        skipped.push({ channel, reason: "SMS alerts disabled in global settings" });
+      if (settings?.smsAlertsEnabled === false || settings?.smsProvider === "disabled") {
+        skipped.push({
+          channel,
+          reason:
+            settings?.smsAlertsEnabled === false
+              ? "skipped (dry-run): SMS alerts disabled"
+              : "skipped (dry-run): SMS provider disabled"
+        });
         continue;
       }
       if (preferences && (!preferences.smsEnabled || catPref?.sms === false)) {
@@ -898,29 +927,37 @@ export function canUserReadNotification(
   viewerRole: UserRole
 ): boolean {
   if (isRecordSoftDeleted(notif)) return false;
-  if (viewerRole === "SUPER_ADMIN") {
-    return true;
-  }
-  if (
-    notif.role === "SUPER_ADMIN" ||
-    notif.ruleId === "rule-superadmin-monthly-digest" ||
-    notif.ruleId === "rule-superadmin-yearly-digest"
-  ) {
-    return Boolean(notif.recipientId && notif.recipientId === viewerUid);
-  }
-  if (viewerRole === "ADMIN") {
-    return true;
-  }
-  if (notif.recipientId) {
-    return notif.recipientId === viewerUid;
-  }
-  if (notif.category === "Payroll") {
+  if (Array.isArray(notif.dismissedBy) && notif.dismissedBy.includes(viewerUid)) {
     return false;
   }
-  if (viewerRole === "TEACHER") {
-    return false;
+  if (!notif.recipientId) {
+    // Legacy notifications created before broadcast sentinels: only allow broadcast-scoped alerts
+    if (viewerRole === "SUPER_ADMIN") {
+      return (
+        !notif.role ||
+        notif.role === "SUPER_ADMIN" ||
+        notif.role === "ADMIN" ||
+        notif.role === "ALL"
+      );
+    }
+    if (viewerRole === "ADMIN") {
+      return notif.role === "ADMIN" || notif.role === "ALL";
+    }
+    return notif.role === "ALL";
   }
-  return notif.createdByUid === viewerUid;
+  if (notif.recipientId === viewerUid) {
+    return true;
+  }
+  if (notif.recipientId === BROADCAST_RECIPIENT_ALL) {
+    return true;
+  }
+  if (notif.recipientId === BROADCAST_RECIPIENT_ADMIN) {
+    return viewerRole === "ADMIN" || viewerRole === "SUPER_ADMIN";
+  }
+  if (notif.recipientId === BROADCAST_RECIPIENT_SUPER_ADMIN) {
+    return viewerRole === "SUPER_ADMIN";
+  }
+  return false;
 }
 
 function isRecordSoftDeleted(doc: { isDeleted?: boolean }): boolean {
@@ -942,21 +979,57 @@ export function isNotificationTargetEligible(
   return record.isDeleted !== true;
 }
 
+export function mergeNotificationRulesWithDefaults(
+  stored?: NotificationRule[] | null
+): NotificationRule[] {
+  const map = new Map<string, NotificationRule>();
+  for (const def of DEFAULT_NOTIFICATION_RULES) {
+    map.set(def.id, def);
+  }
+  for (const item of stored || []) {
+    if (item?.id) {
+      map.set(item.id, item);
+    }
+  }
+  return Array.from(map.values());
+}
+
+export function mergeNotificationTemplatesWithDefaults(
+  stored?: NotificationTemplate[] | null
+): NotificationTemplate[] {
+  const map = new Map<string, NotificationTemplate>();
+  for (const def of DEFAULT_NOTIFICATION_TEMPLATES) {
+    map.set(def.id, def);
+  }
+  for (const item of stored || []) {
+    if (item?.id) {
+      map.set(item.id, item);
+    }
+  }
+  return Array.from(map.values());
+}
+
+export function formatNotificationLinkLabel(
+  link?: Notification["link"] | null
+): string {
+  const raw = String(link?.label || link?.tab || "Details").trim();
+  const stripped = raw.replace(/^(open\s+)+/i, "").trim();
+  return stripped ? `Open ${stripped}` : "Open Details";
+}
+
 export function resolveEffectiveRuleAndTemplate(
   ruleId: string,
   rules?: NotificationRule[] | null,
   templates?: NotificationTemplate[] | null
 ): { rule: NotificationRule; template: NotificationTemplate } | null {
-  const fallbackRule = DEFAULT_NOTIFICATION_RULES.find((r) => r.id === ruleId);
-  const activeRule =
-    (rules || []).find((r) => r.id === ruleId) || fallbackRule;
+  const mergedRules = mergeNotificationRulesWithDefaults(rules);
+  const mergedTemplates = mergeNotificationTemplatesWithDefaults(templates);
+  const activeRule = mergedRules.find((r) => r.id === ruleId);
   if (!activeRule) return null;
 
-  const fallbackTpl =
-    DEFAULT_NOTIFICATION_TEMPLATES.find((t) => t.id === activeRule.templateId) ||
-    DEFAULT_NOTIFICATION_TEMPLATES[0];
   const activeTpl =
-    (templates || []).find((t) => t.id === activeRule.templateId) || fallbackTpl;
+    mergedTemplates.find((t) => t.id === activeRule.templateId) ||
+    mergedTemplates[0];
   if (!activeTpl) return null;
 
   return { rule: activeRule, template: activeTpl };
@@ -1149,12 +1222,34 @@ export function getDigestTargetUsers(
     | "rule-superadmin-yearly-digest"
 ): User[] {
   const activeUsers = (users || []).filter(
-    (u) => !isRecordSoftDeleted(u) && u.status === "active"
+    (u) => !isRecordSoftDeleted(u) && normalizeAccountStatus(u.status) === "active"
   );
-  if (ruleId === "rule-admin-daily-digest") {
-    return activeUsers.filter((u) => u.role === "ADMIN" || u.role === "SUPER_ADMIN");
+  const roleFiltered =
+    ruleId === "rule-admin-daily-digest"
+      ? activeUsers.filter((u) => u.role === "ADMIN" || u.role === "SUPER_ADMIN")
+      : activeUsers.filter((u) => u.role === "SUPER_ADMIN");
+
+  const sorted = [...roleFiltered].sort((a, b) => {
+    const aCanonical = a.uid && a.id === a.uid ? 0 : 1;
+    const bCanonical = b.uid && b.id === b.uid ? 0 : 1;
+    return aCanonical - bCanonical;
+  });
+
+  const seenUids = new Set<string>();
+  const seenEmails = new Set<string>();
+  const deduped: User[] = [];
+
+  for (const user of sorted) {
+    const uid = String(user.uid || user.id || "").trim();
+    const email = String(user.email || "").trim().toLowerCase();
+    if (uid && seenUids.has(uid)) continue;
+    if (email && seenEmails.has(email)) continue;
+    if (uid) seenUids.add(uid);
+    if (email) seenEmails.add(email);
+    deduped.push(user);
   }
-  return activeUsers.filter((u) => u.role === "SUPER_ADMIN");
+
+  return deduped;
 }
 
 function parseTimestampMs(raw: any): number | null {
@@ -1829,7 +1924,32 @@ function escapeSafeCsvCell(raw: unknown): string {
   return safe;
 }
 
-export function buildDeliveryLogsCsv(logs: NotificationLog[]): string {
+export function formatDeliveryLogProvider(
+  entry: Pick<NotificationLog, "channel" | "provider">,
+  settings?: Partial<InstituteSettings> | null
+): string {
+  const raw = String(entry.provider || "").trim();
+  if (raw && !(entry.channel !== "in_app" && raw === "in_app")) {
+    return raw;
+  }
+  if (entry.channel === "sms") {
+    const cfg = settings?.smsProvider;
+    return cfg && cfg !== "disabled" ? cfg : "sms (disabled)";
+  }
+  if (entry.channel === "email") {
+    const cfg = settings?.emailProvider;
+    return cfg && cfg !== "disabled" ? cfg : "email (disabled)";
+  }
+  if (entry.channel === "whatsapp") {
+    return "whatsapp";
+  }
+  return "in_app";
+}
+
+export function buildDeliveryLogsCsv(
+  logs: NotificationLog[],
+  settings?: Partial<InstituteSettings> | null
+): string {
   const headers = [
     "Log ID",
     "Created At",
@@ -1856,7 +1976,7 @@ export function buildDeliveryLogsCsv(logs: NotificationLog[]): string {
     l.recipientLabel,
     l.subjectOrTitle,
     l.bodyPreview,
-    l.provider || "in_app",
+    formatDeliveryLogProvider(l, settings),
     l.attempts ?? 0,
     l.quietHoursDeferred ? "Yes" : "No",
     l.dedupeKey || "",

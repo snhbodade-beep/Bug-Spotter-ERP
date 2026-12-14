@@ -856,9 +856,9 @@ export default function ExportModal({ isOpen, onClose, title, ...rest }: ExportM
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-[#040b14]/75 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
-      <div className="erp-card shadow-2xl max-w-3xl w-full max-h-[92vh] overflow-y-auto">
-        <div className="px-6 py-4 border-b border-erp-border flex items-center justify-between sticky top-0 bg-erp-card z-10">
+    <div className="fixed inset-0 erp-modal-backdrop z-50 flex items-center justify-center p-4 overflow-y-auto">
+      <div className="bg-[var(--erp-bg-card-solid)] border border-erp-border rounded-[16px] shadow-2xl max-w-3xl w-full max-h-[92vh] overflow-y-auto">
+        <div className="px-6 py-4 border-b border-erp-border flex items-center justify-between sticky top-0 bg-[var(--erp-bg-header)] z-20 isolate">
           <h2 className="text-sm font-bold text-erp-ink">
             {title || "Export Data"}
           </h2>
@@ -866,7 +866,7 @@ export default function ExportModal({ isOpen, onClose, title, ...rest }: ExportM
             type="button"
             onClick={onClose}
             aria-label="Close export modal"
-            className="p-1.5 text-erp-muted hover:text-erp-ink rounded-[8px] hover:bg-[var(--erp-bg-subtle)]"
+            className="p-1.5 text-erp-muted hover:text-erp-ink rounded-[8px] hover:bg-[var(--erp-bg-subtle)] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>

@@ -27,6 +27,7 @@ import {
 } from "../types";
 import { formatINRFromPaise } from "../utils/money";
 import {
+  BROADCAST_RECIPIENT_SUPER_ADMIN,
   DEFAULT_NOTIFICATION_RULES,
   DEFAULT_NOTIFICATION_TEMPLATES,
   buildContributorChangeVariables,
@@ -35,6 +36,8 @@ import {
   findLinkedTeacherForFaculty,
   isNotificationTargetEligible,
   mergeNotificationPreferences,
+  mergeNotificationRulesWithDefaults,
+  mergeNotificationTemplatesWithDefaults,
   renderTemplateString,
   resolveEffectiveRuleAndTemplate
 } from "../utils/notificationEngine";
@@ -75,17 +78,14 @@ async function fetchRulesAndTemplatesSafe(
   providedTemplates?: NotificationTemplate[]
 ): Promise<{ rules: NotificationRule[]; templates: NotificationTemplate[] }> {
   const isAdmin = actor.role === "SUPER_ADMIN" || actor.role === "ADMIN";
-  let rules = providedRules && providedRules.length > 0 ? providedRules : DEFAULT_NOTIFICATION_RULES;
-  let templates =
-    providedTemplates && providedTemplates.length > 0
-      ? providedTemplates
-      : DEFAULT_NOTIFICATION_TEMPLATES;
+  let rawRules = providedRules || [];
+  let rawTemplates = providedTemplates || [];
 
   if (isAdmin && (!providedRules || providedRules.length === 0)) {
     try {
       const snap = await getDocs(query(collection(db, "notificationRules"), limit(100)));
       if (!snap.empty) {
-        rules = snap.docs.map((d) => d.data() as NotificationRule);
+        rawRules = snap.docs.map((d) => d.data() as NotificationRule);
       }
     } catch {
       // keep defaults
@@ -96,14 +96,17 @@ async function fetchRulesAndTemplatesSafe(
     try {
       const snap = await getDocs(query(collection(db, "notificationTemplates"), limit(100)));
       if (!snap.empty) {
-        templates = snap.docs.map((d) => d.data() as NotificationTemplate);
+        rawTemplates = snap.docs.map((d) => d.data() as NotificationTemplate);
       }
     } catch {
       // keep defaults
     }
   }
 
-  return { rules, templates };
+  return {
+    rules: mergeNotificationRulesWithDefaults(rawRules),
+    templates: mergeNotificationTemplatesWithDefaults(rawTemplates)
+  };
 }
 
 async function fetchTeachersSafe(
@@ -459,12 +462,13 @@ export async function notifyAdminsNewTeacherApplication(
       type: "warning",
       category: "Approvals",
       priority: "high",
+      recipientId: BROADCAST_RECIPIENT_SUPER_ADMIN,
       role: "SUPER_ADMIN",
       link: {
         tab: "courses",
         recordId: uid,
         subTab: "faculty",
-        label: "Review in Faculty Management"
+        label: "Faculty Management"
       },
       channels: ["in_app"],
       status: "sent",
@@ -543,12 +547,13 @@ export async function notifySuperAdminNewAccessRequest(
       type: "warning",
       category: "Approvals",
       priority: "high",
+      recipientId: BROADCAST_RECIPIENT_SUPER_ADMIN,
       role: "SUPER_ADMIN",
       link: {
         tab: "courses",
         recordId: uid,
         subTab: "faculty",
-        label: "Review Request in Approvals"
+        label: "Approvals"
       },
       channels: ["in_app"],
       status: "sent",
@@ -602,6 +607,7 @@ export async function notifyTeacherAccountDecision(
     phone?: string;
     decision: "approved" | "rejected" | "activated" | "deactivated" | "role_changed";
     detailText: string;
+    assignedBatchNames?: string[];
     recipientRole?: UserRole;
     targetIsDeleted?: boolean;
     eventUniqueId?: string;
@@ -634,35 +640,55 @@ export async function notifyTeacherAccountDecision(
     );
     const recipientPreferences = await fetchRecipientPrefSafe(params.teacherUid);
 
+    const targetRole = params.recipientRole || "TEACHER";
+    const roleLabel =
+      targetRole === "TEACHER"
+        ? "Trainer"
+        : targetRole === "READ_ONLY_MANAGEMENT"
+        ? "Read-Only Management"
+        : targetRole === "SUPER_ADMIN"
+        ? "Super Admin"
+        : targetRole.charAt(0) + targetRole.slice(1).toLowerCase();
+
     const statusLabel =
       params.decision === "approved"
-        ? `Approved (${params.detailText})`
+        ? "Approved"
         : params.decision === "rejected"
-        ? `Rejected (${params.detailText})`
+        ? "Rejected"
         : params.decision === "activated"
-        ? `Account Activated`
+        ? "Activated"
         : params.decision === "deactivated"
-        ? `Account Deactivated`
+        ? "Deactivated"
         : `Role Changed (${params.detailText})`;
+
+    const cleanBatches = (params.assignedBatchNames || []).map((b) => String(b || "").trim()).filter(Boolean);
+    const batchText =
+      cleanBatches.length > 0
+        ? cleanBatches.join(", ")
+        : params.decision === "approved" && params.detailText && !/^role:/i.test(params.detailText)
+        ? params.detailText
+        : "None assigned";
 
     await dispatchEngineNotificationDoc(actor, {
       rule: resolved.rule,
       template: resolved.template,
       variables: {
         name: params.name,
-        batch: statusLabel
+        role: roleLabel,
+        status: statusLabel,
+        batch: batchText
       },
       recipientId: params.teacherUid,
       recipientEmail,
       recipientPhone,
       recipientLabel: params.name,
-      recipientRole: params.recipientRole || "TEACHER",
+      recipientRole: targetRole,
       eventUniqueId:
         params.eventUniqueId || `${params.teacherUid}_${params.decision}_${Date.now()}`,
       link: {
         tab: "dashboard",
         recordId: params.teacherUid,
-        label: "Open Portal"
+        label: "Portal"
       },
       settings,
       recipientPreferences,
@@ -996,7 +1022,7 @@ export async function notifyContributorOnRecordActivity(
       link: {
         tab: params.linkTab,
         recordId: params.recordId,
-        label: `Open ${params.entityType}`
+        label: params.entityType
       },
       settings,
       recipientPreferences,

@@ -26,9 +26,11 @@ import {
   deleteCloudBackup,
   downloadBackupAsJson,
   fetchBackupRecords,
+  formatBackupError,
   loadCloudBackupPreview,
   parseAndValidateUploadedBackup,
-  restoreWorkspaceFromBackup
+  restoreWorkspaceFromBackup,
+  type RestoreProgressUpdate
 } from "../services/backupService";
 import { canManageBackups, formatTimestampReadable } from "../utils/rbac";
 
@@ -36,6 +38,15 @@ interface BackupRestorePanelProps {
   currentUser: User;
   onWorkspaceRestored?: () => Promise<void> | void;
 }
+
+const PHASE_LABELS: Record<RestoreProgressUpdate["phase"], string> = {
+  validating: "Validating Snapshot",
+  safety_backup: "Creating Safety Backup",
+  clearing: "Clearing Workspace Data",
+  restoring: "Restoring Collections",
+  audit: "Recording Audit Trail",
+  completed: "Completed"
+};
 
 export default function BackupRestorePanel({
   currentUser,
@@ -56,9 +67,25 @@ export default function BackupRestorePanel({
   } | null>(null);
   const [restoreMode, setRestoreMode] = useState<BackupRestoreMode>("merge");
   const [replaceConfirmText, setReplaceConfirmText] = useState("");
+  const [restoreProgress, setRestoreProgress] = useState<RestoreProgressUpdate | null>(null);
+  const [restoreError, setRestoreError] = useState("");
+  const [restoreResult, setRestoreResult] = useState<{
+    mode: BackupRestoreMode;
+    restoredCount: number;
+    collectionsRestored: number;
+  } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const canManage = canManageBackups(currentUser?.role);
+
+  const closeRestoreModal = () => {
+    if (busyAction === "execute-restore") return;
+    setRestoreTarget(null);
+    setRestoreProgress(null);
+    setRestoreError("");
+    setRestoreResult(null);
+    setReplaceConfirmText("");
+  };
 
   const loadBackups = useCallback(async () => {
     if (!canManage) return;
@@ -68,7 +95,7 @@ export default function BackupRestorePanel({
       const list = await fetchBackupRecords(currentUser);
       setBackups(list);
     } catch (err: any) {
-      setErrorMsg(err?.message || "Failed to load cloud backup history.");
+      setErrorMsg(formatBackupError(err, "Failed to load cloud backup history."));
     } finally {
       setLoading(false);
     }
@@ -101,7 +128,7 @@ export default function BackupRestorePanel({
       }
       await loadBackups();
     } catch (err: any) {
-      setErrorMsg(err?.message || "Failed to create workspace backup.");
+      setErrorMsg(formatBackupError(err, "Failed to create workspace backup."));
     } finally {
       setBusyAction(null);
     }
@@ -115,7 +142,7 @@ export default function BackupRestorePanel({
       await downloadBackupAsJson(currentUser, backupId);
       setNotice(`Downloaded JSON archive for backup ${backupId}.`);
     } catch (err: any) {
-      setErrorMsg(err?.message || "Failed to download cloud backup.");
+      setErrorMsg(formatBackupError(err, "Failed to download cloud backup."));
     } finally {
       setBusyAction(null);
     }
@@ -129,13 +156,16 @@ export default function BackupRestorePanel({
       const { snapshot, preview } = await loadCloudBackupPreview(currentUser, backupId);
       setRestoreMode("merge");
       setReplaceConfirmText("");
+      setRestoreProgress(null);
+      setRestoreError("");
+      setRestoreResult(null);
       setRestoreTarget({
         sourceLabel: `Cloud Snapshot (${backupId})`,
         snapshot,
         preview
       });
     } catch (err: any) {
-      setErrorMsg(err?.message || "Failed to load backup preview.");
+      setErrorMsg(formatBackupError(err, "Failed to load backup preview."));
     } finally {
       setBusyAction(null);
     }
@@ -152,13 +182,16 @@ export default function BackupRestorePanel({
       const { snapshot, preview } = parseAndValidateUploadedBackup(text);
       setRestoreMode("merge");
       setReplaceConfirmText("");
+      setRestoreProgress(null);
+      setRestoreError("");
+      setRestoreResult(null);
       setRestoreTarget({
         sourceLabel: `Uploaded File (${file.name})`,
         snapshot,
         preview
       });
     } catch (err: any) {
-      setErrorMsg(err?.message || "Failed to validate uploaded backup JSON.");
+      setErrorMsg(formatBackupError(err, "Failed to validate uploaded backup JSON."));
     } finally {
       setBusyAction(null);
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -168,27 +201,62 @@ export default function BackupRestorePanel({
   const handleExecuteRestore = async () => {
     if (!restoreTarget || !canManage) return;
     if (!restoreTarget.preview.checksumValid) {
-      setErrorMsg("Restore blocked: backup checksum validation failed.");
+      setRestoreError("Restore blocked: backup checksum validation failed.");
       return;
     }
     if (restoreMode === "replace" && replaceConfirmText.trim().toUpperCase() !== "RESTORE") {
-      setErrorMsg('Type "RESTORE" to confirm full workspace replacement.');
+      setRestoreError('Type "RESTORE" to confirm full workspace replacement.');
       return;
     }
 
     setBusyAction("execute-restore");
+    setRestoreError("");
+    setRestoreResult(null);
+    setRestoreProgress({
+      phase: "validating",
+      message: `Preparing ${restoreMode === "replace" ? "Full Workspace Replace" : "Merge / Upsert"} restore...`,
+      current: 0,
+      total: 1,
+      percent: 0
+    });
     setErrorMsg("");
     setNotice("");
+
     try {
-      const result = await restoreWorkspaceFromBackup(currentUser, restoreTarget.snapshot, restoreMode);
-      setRestoreTarget(null);
-      setNotice(
-        `Restore (${restoreMode}) completed: ${result.restoredCount} records restored across ${result.collectionsRestored} collections.`
+      const result = await restoreWorkspaceFromBackup(
+        currentUser,
+        restoreTarget.snapshot,
+        restoreMode,
+        {
+          onProgress: (progress) => setRestoreProgress(progress)
+        }
       );
-      await loadBackups();
-      await onWorkspaceRestored?.();
+      setRestoreResult({
+        mode: restoreMode,
+        restoredCount: result.restoredCount,
+        collectionsRestored: result.collectionsRestored
+      });
+      setNotice(
+        `Restore (${restoreMode === "replace" ? "Full Workspace Replace" : "Merge / Upsert"}) completed: ${result.restoredCount} records restored across ${result.collectionsRestored} collections.`
+      );
+      try {
+        await loadBackups();
+        await onWorkspaceRestored?.();
+      } catch (refreshErr: any) {
+        setRestoreError(
+          `Restore succeeded, but refreshing workspace state failed: ${formatBackupError(
+            refreshErr,
+            "Please reload the page."
+          )}`
+        );
+      }
     } catch (err: any) {
-      setErrorMsg(err?.message || "Workspace restore failed.");
+      const friendly = formatBackupError(
+        err,
+        `Workspace ${restoreMode === "replace" ? "replace" : "merge"} restore failed.`
+      );
+      setRestoreError(friendly);
+      setErrorMsg(friendly);
     } finally {
       setBusyAction(null);
     }
@@ -204,7 +272,7 @@ export default function BackupRestorePanel({
       setNotice(`Deleted cloud backup ${backupId}.`);
       await loadBackups();
     } catch (err: any) {
-      setErrorMsg(err?.message || "Failed to delete cloud backup.");
+      setErrorMsg(formatBackupError(err, "Failed to delete cloud backup."));
     } finally {
       setBusyAction(null);
     }
@@ -494,7 +562,7 @@ export default function BackupRestorePanel({
 
       {/* Restore Preview & Mode Confirmation Modal */}
       {restoreTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#040b14]/75 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 erp-modal-backdrop">
           <div className="erp-card w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
             <div className="px-5 py-4 border-b border-erp-border flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
@@ -509,8 +577,9 @@ export default function BackupRestorePanel({
               <button
                 type="button"
                 disabled={busyAction === "execute-restore"}
-                onClick={() => setRestoreTarget(null)}
-                className="p-1.5 text-erp-muted hover:text-erp-ink rounded-[8px] cursor-pointer"
+                onClick={closeRestoreModal}
+                className="p-1.5 text-erp-muted hover:text-erp-ink rounded-[8px] disabled:opacity-40 cursor-pointer"
+                title={busyAction === "execute-restore" ? "Restore in progress..." : "Close preview"}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -575,7 +644,9 @@ export default function BackupRestorePanel({
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <label
-                    className={`p-3 rounded-[10px] border cursor-pointer space-y-1 ${
+                    className={`p-3 rounded-[10px] border space-y-1 ${
+                      busyAction === "execute-restore" ? "opacity-60 cursor-not-allowed" : "cursor-pointer"
+                    } ${
                       restoreMode === "merge"
                         ? "border-[var(--erp-primary)] bg-[var(--erp-primary-soft)]"
                         : "border-erp-border bg-[var(--erp-bg-subtle)]"
@@ -586,8 +657,14 @@ export default function BackupRestorePanel({
                         type="radio"
                         name="restoreMode"
                         value="merge"
+                        disabled={busyAction === "execute-restore"}
                         checked={restoreMode === "merge"}
-                        onChange={() => setRestoreMode("merge")}
+                        onChange={() => {
+                          setRestoreMode("merge");
+                          setRestoreError("");
+                          setRestoreResult(null);
+                          setRestoreProgress(null);
+                        }}
                         className="accent-[var(--erp-primary)]"
                       />
                       <span>Merge / Upsert</span>
@@ -598,7 +675,9 @@ export default function BackupRestorePanel({
                   </label>
 
                   <label
-                    className={`p-3 rounded-[10px] border cursor-pointer space-y-1 ${
+                    className={`p-3 rounded-[10px] border space-y-1 ${
+                      busyAction === "execute-restore" ? "opacity-60 cursor-not-allowed" : "cursor-pointer"
+                    } ${
                       restoreMode === "replace"
                         ? "border-[var(--erp-danger)] bg-[var(--erp-danger-soft)]"
                         : "border-erp-border bg-[var(--erp-bg-subtle)]"
@@ -609,8 +688,14 @@ export default function BackupRestorePanel({
                         type="radio"
                         name="restoreMode"
                         value="replace"
+                        disabled={busyAction === "execute-restore"}
                         checked={restoreMode === "replace"}
-                        onChange={() => setRestoreMode("replace")}
+                        onChange={() => {
+                          setRestoreMode("replace");
+                          setRestoreError("");
+                          setRestoreResult(null);
+                          setRestoreProgress(null);
+                        }}
                         className="accent-[var(--erp-danger)]"
                       />
                       <span>Full Workspace Replace</span>
@@ -630,47 +715,135 @@ export default function BackupRestorePanel({
                   </div>
                   <input
                     type="text"
+                    disabled={busyAction === "execute-restore"}
                     value={replaceConfirmText}
                     onChange={(e) => setReplaceConfirmText(e.target.value)}
                     placeholder="RESTORE"
-                    className="erp-input w-full px-3 py-1.5 text-xs font-mono uppercase"
+                    className="erp-input w-full px-3 py-1.5 text-xs font-mono uppercase disabled:opacity-60"
                   />
+                </div>
+              )}
+
+              {/* Live Execution Progress (identical for Merge & Full Replace) */}
+              {(busyAction === "execute-restore" || restoreProgress) && !restoreError && (
+                <div className="p-3.5 rounded-[10px] bg-[var(--erp-bg-subtle)] border border-erp-border space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-bold text-erp-ink">
+                      {busyAction === "execute-restore" ? (
+                        <RefreshCw className="w-3.5 h-3.5 text-erp-primary animate-spin shrink-0" />
+                      ) : (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-[var(--erp-success)] shrink-0" />
+                      )}
+                      <span>
+                        {restoreProgress ? PHASE_LABELS[restoreProgress.phase] : "Restoring Workspace"}
+                      </span>
+                    </div>
+                    <span className="font-mono font-bold text-erp-primary tabular-nums">
+                      {restoreProgress?.percent ?? 0}%
+                    </span>
+                  </div>
+                  <div className="w-full h-2 rounded-md bg-[var(--erp-border)] overflow-hidden">
+                    <div
+                      className="h-full bg-[var(--erp-primary)] transition-all duration-200"
+                      style={{ width: `${restoreProgress?.percent ?? 0}%` }}
+                    />
+                  </div>
+                  <div className="text-[11px] text-erp-muted flex items-center justify-between gap-2">
+                    <span className="truncate">{restoreProgress?.message || "Starting restore..."}</span>
+                    {restoreProgress && restoreProgress.total > 1 && (
+                      <span className="font-mono tabular-nums shrink-0">
+                        Step {restoreProgress.current}/{restoreProgress.total}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* In-Modal Success Banner */}
+              {restoreResult && !restoreError && (
+                <div className="p-3.5 rounded-[10px] bg-[var(--erp-success-soft)] border border-[var(--erp-success-border)] text-[var(--erp-success-ink)] flex items-start gap-2.5">
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <div className="font-bold">
+                      {restoreResult.mode === "replace" ? "Full Workspace Replace" : "Merge / Upsert"} Completed
+                    </div>
+                    <div className="text-[11px]">
+                      Successfully restored <span className="font-mono font-bold">{restoreResult.restoredCount}</span>{" "}
+                      record{restoreResult.restoredCount === 1 ? "" : "s"} across{" "}
+                      <span className="font-mono font-bold">{restoreResult.collectionsRestored}</span> collection
+                      {restoreResult.collectionsRestored === 1 ? "" : "s"}.
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* In-Modal Error Banner (never auto-closes) */}
+              {restoreError && (
+                <div className="p-3.5 rounded-[10px] bg-[var(--erp-danger-soft)] border border-[var(--erp-danger-border)] text-[var(--erp-danger-ink)] flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <div className="font-bold">
+                      {restoreMode === "replace" ? "Full Workspace Replace" : "Merge / Upsert"} Failed
+                    </div>
+                    <div className="text-[11px] leading-relaxed">{restoreError}</div>
+                  </div>
                 </div>
               )}
             </div>
 
             <div className="px-5 py-3.5 border-t border-erp-border flex justify-end gap-2">
-              <button
-                type="button"
-                disabled={busyAction === "execute-restore"}
-                onClick={() => setRestoreTarget(null)}
-                className="erp-btn-secondary px-4 py-2 text-xs font-semibold cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={
-                  busyAction === "execute-restore" ||
-                  !restoreTarget.preview.checksumValid ||
-                  (restoreMode === "replace" && replaceConfirmText.trim().toUpperCase() !== "RESTORE")
-                }
-                onClick={handleExecuteRestore}
-                className={`px-4 py-2 rounded-[10px] text-xs font-bold text-white inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer ${
-                  restoreMode === "replace"
-                    ? "bg-[var(--erp-danger)] hover:opacity-90"
-                    : "erp-btn-primary"
-                }`}
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>
-                  {busyAction === "execute-restore"
-                    ? "Restoring Workspace..."
-                    : restoreMode === "replace"
-                    ? "Replace & Restore Snapshot"
-                    : "Merge & Restore Snapshot"}
-                </span>
-              </button>
+              {restoreResult && !restoreError ? (
+                <button
+                  type="button"
+                  onClick={closeRestoreModal}
+                  className="erp-btn-primary px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Done</span>
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={busyAction === "execute-restore"}
+                    onClick={closeRestoreModal}
+                    className="erp-btn-secondary px-4 py-2 text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                  >
+                    {restoreError ? "Close" : "Cancel"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      busyAction === "execute-restore" ||
+                      !restoreTarget.preview.checksumValid ||
+                      (restoreMode === "replace" && replaceConfirmText.trim().toUpperCase() !== "RESTORE")
+                    }
+                    onClick={handleExecuteRestore}
+                    className={`px-4 py-2 rounded-[10px] text-xs font-bold text-white inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer ${
+                      restoreMode === "replace"
+                        ? "bg-[var(--erp-danger)] hover:opacity-90"
+                        : "erp-btn-primary"
+                    }`}
+                  >
+                    {busyAction === "execute-restore" ? (
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <RotateCcw className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {busyAction === "execute-restore"
+                        ? "Restoring Workspace..."
+                        : restoreError
+                        ? restoreMode === "replace"
+                          ? "Retry Replace & Restore"
+                          : "Retry Merge & Restore"
+                        : restoreMode === "replace"
+                        ? "Replace & Restore Snapshot"
+                        : "Merge & Restore Snapshot"}
+                    </span>
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>

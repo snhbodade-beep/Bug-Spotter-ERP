@@ -2,11 +2,100 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* ==========================================================================
-   Bug Spotter ERP — Unified Dark Glass Design Tokens
+   Bug Spotter ERP — Dual Light & Dark Design Tokens
+   Light theme in :root; exact preserved dark theme in .dark
    ========================================================================== */
-:root,
-.dark {
+:root {
   /* Core Brand & Accent */
+  --erp-primary: #0284c7;
+  --erp-primary-hover: #0369a1;
+  --erp-primary-end: #0ea5e9;
+  --erp-primary-soft: rgba(14, 165, 233, 0.10);
+  --erp-primary-soft-border: rgba(14, 165, 233, 0.28);
+
+  --erp-accent: #0891b2;
+  --erp-accent-ink: #0e7490;
+  --erp-accent-soft: rgba(6, 182, 212, 0.10);
+  --erp-accent-border: rgba(6, 182, 212, 0.28);
+
+  /* Surfaces (Soft White / Slate) */
+  --erp-bg-page: #f1f5f9;
+  --erp-bg-page-end: #e2e8f0;
+  --erp-bg-card: #ffffff;
+  --erp-bg-card-solid: #ffffff;
+  --erp-bg-header: #ffffff;
+  --erp-bg-sidebar: #ffffff;
+  --erp-bg-dropdown: #ffffff;
+  --erp-bg-modal-backdrop: rgba(15, 23, 42, 0.48);
+  --erp-bg-subtle: #f8fafc;
+  --erp-bg-hover: rgba(14, 165, 233, 0.06);
+  --erp-bg-input: #f8fafc;
+  --erp-bg-btn-secondary: #ffffff;
+  --erp-bg-btn-secondary-hover: #f1f5f9;
+
+  /* Borders & Shadows */
+  --erp-border: #e2e8f0;
+  --erp-border-strong: #cbd5e1;
+  --erp-table-divider: #e2e8f0;
+  --erp-table-hover: #f8fafc;
+  --erp-shadow-card: 0 4px 18px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.04);
+  --erp-shadow-card-hover: 0 12px 26px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.05);
+  --erp-shadow-header: 0 2px 10px rgba(15, 23, 42, 0.05);
+
+  /* Typography */
+  --erp-text-primary: #0f172a;
+  --erp-text-secondary: #334155;
+  --erp-text-muted: #64748b;
+
+  /* Semantic Status Colors */
+  --erp-success: #0d9488;
+  --erp-success-soft: rgba(13, 148, 136, 0.10);
+  --erp-success-border: rgba(13, 148, 136, 0.28);
+  --erp-success-ink: #0f766e;
+
+  --erp-warning: #d97706;
+  --erp-warning-soft: rgba(245, 158, 11, 0.12);
+  --erp-warning-border: rgba(217, 119, 6, 0.28);
+  --erp-warning-ink: #b45309;
+
+  --erp-danger: #e11d48;
+  --erp-danger-soft: rgba(225, 29, 72, 0.09);
+  --erp-danger-border: rgba(225, 29, 72, 0.26);
+  --erp-danger-ink: #be123c;
+
+  /* Chart Palette */
+  --erp-chart-primary: #0ea5e9;
+  --erp-chart-indigo: #0284c7;
+  --erp-chart-accent: #0d9488;
+  --erp-chart-success: #0d9488;
+  --erp-chart-warning: #d97706;
+  --erp-chart-danger: #e11d48;
+  --erp-chart-grid: rgba(100, 116, 139, 0.16);
+  --erp-chart-axis: #475569;
+  --erp-chart-tooltip-bg: #ffffff;
+  --erp-chart-tooltip-border: #cbd5e1;
+  --erp-chart-tooltip-text: #0f172a;
+  --erp-chart-ring-track: rgba(148, 163, 184, 0.28);
+
+  /* Buttons & Active Pill Gradient */
+  --erp-gradient-cta: linear-gradient(135deg, #06b6d4 0%, #0284c7 100%);
+  --erp-cta-border: rgba(14, 165, 233, 0.35);
+  --erp-cta-shadow: 0 6px 16px rgba(2, 132, 199, 0.22);
+  --erp-cta-shadow-hover: 0 8px 20px rgba(2, 132, 199, 0.30);
+
+  /* Scrollbar */
+  --erp-scrollbar-track: #f1f5f9;
+  --erp-scrollbar-thumb: #cbd5e1;
+  --erp-scrollbar-thumb-hover: #94a3b8;
+
+  /* Radii */
+  --erp-radius-card: 16px;
+  --erp-radius-btn: 10px;
+  --erp-radius-input: 10px;
+}
+
+.dark {
+  /* Core Brand & Accent (EXACT PRESERVED DARK THEME) */
   --erp-primary: #22d3ee;
   --erp-primary-hover: #06b6d4;
   --erp-primary-end: #0ea5e9;
@@ -18,20 +107,29 @@
   --erp-accent-soft: rgba(34, 211, 238, 0.12);
   --erp-accent-border: rgba(34, 211, 238, 0.28);
 
-  /* Surfaces (Deep Navy-to-Teal Glass) */
+  /* Surfaces (Deep Navy-to-Teal Glass + Solid Header/Dropdowns) */
   --erp-bg-page: #07121f;
   --erp-bg-page-end: #0b2233;
   --erp-bg-card: rgba(15, 32, 50, 0.70);
   --erp-bg-card-solid: #0f2032;
+  --erp-bg-header: #081626;
+  --erp-bg-sidebar: rgba(8, 22, 38, 0.86);
+  --erp-bg-dropdown: #0f2032;
+  --erp-bg-modal-backdrop: rgba(4, 11, 20, 0.75);
   --erp-bg-subtle: rgba(10, 24, 39, 0.68);
   --erp-bg-hover: rgba(34, 211, 238, 0.08);
   --erp-bg-input: rgba(7, 18, 31, 0.72);
+  --erp-bg-btn-secondary: rgba(15, 32, 50, 0.72);
+  --erp-bg-btn-secondary-hover: rgba(34, 211, 238, 0.12);
 
   /* Borders & Shadows */
   --erp-border: rgba(34, 211, 238, 0.15);
   --erp-border-strong: rgba(34, 211, 238, 0.32);
+  --erp-table-divider: rgba(34, 211, 238, 0.10);
+  --erp-table-hover: rgba(34, 211, 238, 0.06);
   --erp-shadow-card: 0 12px 32px rgba(2, 8, 18, 0.42);
   --erp-shadow-card-hover: 0 16px 38px rgba(2, 12, 26, 0.55);
+  --erp-shadow-header: 0 4px 16px rgba(2, 8, 18, 0.35);
 
   /* Typography */
   --erp-text-primary: #ffffff;
@@ -63,11 +161,21 @@
   --erp-chart-danger: #f87171;
   --erp-chart-grid: rgba(148, 163, 184, 0.14);
   --erp-chart-axis: #94a3b8;
+  --erp-chart-tooltip-bg: #07121f;
+  --erp-chart-tooltip-border: rgba(34, 211, 238, 0.26);
+  --erp-chart-tooltip-text: #ffffff;
+  --erp-chart-ring-track: rgba(148, 163, 184, 0.22);
 
-  /* Radii */
-  --erp-radius-card: 16px;
-  --erp-radius-btn: 10px;
-  --erp-radius-input: 10px;
+  /* Buttons & Active Pill Gradient */
+  --erp-gradient-cta: linear-gradient(135deg, #22d3ee 0%, #0ea5e9 100%);
+  --erp-cta-border: rgba(103, 232, 249, 0.35);
+  --erp-cta-shadow: 0 6px 18px rgba(14, 165, 233, 0.28);
+  --erp-cta-shadow-hover: 0 8px 22px rgba(34, 211, 238, 0.35);
+
+  /* Scrollbar */
+  --erp-scrollbar-track: rgba(7, 18, 31, 0.45);
+  --erp-scrollbar-thumb: rgba(34, 211, 238, 0.22);
+  --erp-scrollbar-thumb-hover: rgba(34, 211, 238, 0.40);
 }
 
 @theme inline {
@@ -96,6 +204,10 @@
     font-family: var(--font-sans);
     background-color: var(--erp-bg-page);
     color: var(--erp-text-primary);
+    color-scheme: light;
+  }
+
+  html.dark {
     color-scheme: dark;
   }
 
@@ -103,16 +215,25 @@
     min-height: 100vh;
     background-color: var(--erp-bg-page);
     background-image:
-      radial-gradient(circle at 18% 15%, rgba(34, 211, 238, 0.10) 0%, transparent 42%),
-      radial-gradient(circle at 82% 85%, rgba(14, 165, 233, 0.10) 0%, transparent 45%),
-      linear-gradient(to right, rgba(34, 211, 238, 0.03) 1px, transparent 1px),
-      linear-gradient(to bottom, rgba(34, 211, 238, 0.03) 1px, transparent 1px),
-      linear-gradient(145deg, #07121f 0%, #091a2c 48%, #0b2233 100%);
+      radial-gradient(circle at 18% 15%, rgba(14, 165, 233, 0.07) 0%, transparent 42%),
+      radial-gradient(circle at 82% 85%, rgba(34, 211, 238, 0.06) 0%, transparent 45%),
+      linear-gradient(to right, rgba(14, 165, 233, 0.035) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(14, 165, 233, 0.035) 1px, transparent 1px),
+      linear-gradient(145deg, #f8fafc 0%, #f1f5f9 52%, #e8f1f8 100%);
     background-size: 100% 100%, 100% 100%, 48px 48px, 48px 48px, 100% 100%;
     background-attachment: fixed;
     color: var(--erp-text-secondary);
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-font-smoothing: antialiased;
+  }
+
+  html.dark body {
+    background-image:
+      radial-gradient(circle at 18% 15%, rgba(34, 211, 238, 0.10) 0%, transparent 42%),
+      radial-gradient(circle at 82% 85%, rgba(14, 165, 233, 0.10) 0%, transparent 45%),
+      linear-gradient(to right, rgba(34, 211, 238, 0.03) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(34, 211, 238, 0.03) 1px, transparent 1px),
+      linear-gradient(145deg, #07121f 0%, #091a2c 48%, #0b2233 100%);
   }
 
   h1,
@@ -125,8 +246,18 @@
   }
 
   select option {
-    background-color: #0b2233;
-    color: #f8fafc;
+    background-color: var(--erp-bg-dropdown);
+    color: var(--erp-text-primary);
+  }
+
+  /* Hide native browser search cancel icon to prevent duplicate clear buttons */
+  input[type="search"]::-webkit-search-decoration,
+  input[type="search"]::-webkit-search-cancel-button,
+  input[type="search"]::-webkit-search-results-button,
+  input[type="search"]::-webkit-search-results-decoration {
+    -webkit-appearance: none;
+    appearance: none;
+    display: none;
   }
 
   button,
@@ -141,6 +272,18 @@
 
 @layer components {
   .erp-network-bg {
+    background-color: var(--erp-bg-page);
+    background-image:
+      radial-gradient(circle at 22% 20%, rgba(14, 165, 233, 0.09) 0%, transparent 44%),
+      radial-gradient(circle at 78% 78%, rgba(34, 211, 238, 0.08) 0%, transparent 46%),
+      linear-gradient(to right, rgba(14, 165, 233, 0.04) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(14, 165, 233, 0.04) 1px, transparent 1px),
+      linear-gradient(155deg, #f8fafc 0%, #f1f5f9 50%, #e7f0f8 100%);
+    background-size: 100% 100%, 100% 100%, 44px 44px, 44px 44px, 100% 100%;
+  }
+
+  .dark .erp-network-bg,
+  .erp-login-brand-panel {
     background-color: #07121f;
     background-image:
       radial-gradient(circle at 22% 20%, rgba(34, 211, 238, 0.14) 0%, transparent 44%),
@@ -151,18 +294,36 @@
     background-size: 100% 100%, 100% 100%, 44px 44px, 44px 44px, 100% 100%;
   }
 
+  /* Solid theme-based sticky header (no transparency) */
   .erp-glass-header {
-    background-color: rgba(8, 22, 38, 0.80);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
+    background-color: var(--erp-bg-header);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    opacity: 1;
+    isolation: isolate;
     border-bottom: 1px solid var(--erp-border);
+    box-shadow: var(--erp-shadow-header);
   }
 
   .erp-glass-sidebar {
-    background-color: rgba(8, 22, 38, 0.86);
+    background-color: var(--erp-bg-sidebar);
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
     border-right: 1px solid var(--erp-border);
+  }
+
+  /* Solid theme-based popover / dropdown panel (no transparency) */
+  .erp-dropdown {
+    background-color: var(--erp-bg-dropdown);
+    border: 1px solid var(--erp-border-strong);
+    border-radius: var(--erp-radius-card);
+    box-shadow: var(--erp-shadow-card-hover);
+  }
+
+  .erp-modal-backdrop {
+    background-color: var(--erp-bg-modal-backdrop);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
   }
 
   .erp-card {
@@ -204,19 +365,19 @@
   }
 
   .erp-btn-primary {
-    background: linear-gradient(135deg, #22d3ee 0%, #0ea5e9 100%);
+    background: var(--erp-gradient-cta);
     color: #ffffff;
-    text-shadow: 0 1px 2px rgba(7, 18, 31, 0.35);
-    border: 1px solid rgba(103, 232, 249, 0.35);
+    text-shadow: 0 1px 2px rgba(7, 18, 31, 0.25);
+    border: 1px solid var(--erp-cta-border);
     border-radius: var(--erp-radius-btn);
-    box-shadow: 0 6px 18px rgba(14, 165, 233, 0.28);
+    box-shadow: var(--erp-cta-shadow);
     transition: all 200ms cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   .erp-btn-primary:hover:not(:disabled) {
     filter: brightness(1.07);
     transform: translateY(-1px);
-    box-shadow: 0 8px 22px rgba(34, 211, 238, 0.35);
+    box-shadow: var(--erp-cta-shadow-hover);
   }
 
   .erp-btn-primary:active:not(:disabled) {
@@ -224,25 +385,25 @@
   }
 
   .erp-btn-secondary {
-    background-color: rgba(15, 32, 50, 0.72);
-    color: #e2e8f0;
+    background-color: var(--erp-bg-btn-secondary);
+    color: var(--erp-text-secondary);
     border: 1px solid var(--erp-border);
     border-radius: var(--erp-radius-btn);
     transition: all 200ms cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   .erp-btn-secondary:hover:not(:disabled) {
-    background-color: rgba(34, 211, 238, 0.12);
+    background-color: var(--erp-bg-btn-secondary-hover);
     border-color: var(--erp-border-strong);
-    color: #ffffff;
+    color: var(--erp-text-primary);
   }
 
   .erp-sidebar-active {
-    background: linear-gradient(135deg, #22d3ee 0%, #0ea5e9 100%);
+    background: var(--erp-gradient-cta);
     color: #ffffff;
-    text-shadow: 0 1px 2px rgba(7, 18, 31, 0.32);
+    text-shadow: 0 1px 2px rgba(7, 18, 31, 0.25);
     border-radius: 12px;
-    box-shadow: 0 8px 20px rgba(34, 211, 238, 0.25);
+    box-shadow: var(--erp-cta-shadow);
   }
 
   .erp-input {
@@ -259,8 +420,8 @@
 
   .erp-input:focus {
     outline: none;
-    border-color: #22d3ee;
-    box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.18);
+    border-color: var(--erp-primary);
+    box-shadow: 0 0 0 3px var(--erp-primary-soft);
   }
 
   .erp-table-wrap {
@@ -274,12 +435,12 @@
 
   .erp-table-head {
     background-color: transparent;
-    border-bottom: 1px solid rgba(34, 211, 238, 0.14);
+    border-bottom: 1px solid var(--erp-table-divider);
     color: var(--erp-text-muted);
   }
 
   .erp-table-row {
-    border-bottom: 1px solid rgba(34, 211, 238, 0.10);
+    border-bottom: 1px solid var(--erp-table-divider);
     transition: background-color 150ms ease;
   }
 
@@ -288,27 +449,27 @@
   }
 
   .erp-table-row:hover {
-    background-color: rgba(34, 211, 238, 0.06);
+    background-color: var(--erp-table-hover);
   }
 }
 
-/* Custom sleek dark scrollbar */
+/* Custom sleek theme-aware scrollbar */
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(7, 18, 31, 0.45);
+  background: var(--erp-scrollbar-track);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(34, 211, 238, 0.22);
+  background: var(--erp-scrollbar-thumb);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(34, 211, 238, 0.40);
+  background: var(--erp-scrollbar-thumb-hover);
 }
 
 /* Keep printed receipts, tax invoices, and reports white and print-friendly */

@@ -25,11 +25,15 @@ import {
   buildBackupSnapshotObject,
   computeRestorePreview,
   deserializeBackupValue,
+  formatBackupError,
   reassembleBackupChunks,
   serializeBackupValue,
   splitBackupIntoChunks,
-  validateBackupSnapshot
+  validateBackupSnapshot,
+  type RestoreProgressUpdate
 } from "../utils/backupUtils";
+
+export { formatBackupError, type RestoreProgressUpdate };
 
 function makeBackupId(): string {
   const rand = Math.floor(Math.random() * 100000);
@@ -304,26 +308,86 @@ export function parseAndValidateUploadedBackup(jsonText: string): {
 export async function restoreWorkspaceFromBackup(
   actor: User,
   snapshot: BackupSnapshotPayload,
-  mode: BackupRestoreMode
+  mode: BackupRestoreMode,
+  options?: {
+    onProgress?: (progress: RestoreProgressUpdate) => void;
+  }
 ): Promise<{ restoredCount: number; collectionsRestored: number }> {
   assertSuperAdmin(actor, "restore workspace backups");
+
+  const emit = (
+    phase: RestoreProgressUpdate["phase"],
+    message: string,
+    current: number,
+    total: number,
+    collection?: string
+  ) => {
+    const safeTotal = Math.max(1, total);
+    const percent = Math.min(100, Math.max(0, Math.round((current / safeTotal) * 100)));
+    options?.onProgress?.({
+      phase,
+      message,
+      current,
+      total: safeTotal,
+      collection,
+      percent
+    });
+  };
+
+  emit("validating", "Validating backup snapshot and checksum...", 0, 1);
 
   const validation = validateBackupSnapshot(snapshot);
   if (!validation.valid || !validation.snapshot) {
     throw new Error(validation.error || "Snapshot validation failed before restore.");
   }
 
+  const orderedCollections: string[] = [
+    ...BACKUP_COLLECTIONS.filter((c) => c !== "auditLogs"),
+    ...Object.keys(snapshot.collections).filter(
+      (c) => !(BACKUP_COLLECTIONS as readonly string[]).includes(c)
+    )
+  ];
+
+  const nonEmptyWriteCollections = orderedCollections.filter((colName) => {
+    const items = snapshot.collections[colName];
+    return Array.isArray(items) && items.length > 0;
+  });
+  const auditItems = snapshot.collections.auditLogs;
+  const hasAuditItems = Array.isArray(auditItems) && auditItems.length > 0;
+  const colsToClear =
+    mode === "replace"
+      ? BACKUP_COLLECTIONS.filter((c) => c !== "auditLogs" && c !== "users")
+      : [];
+
+  const totalSteps =
+    (mode === "replace" ? 1 + colsToClear.length : 0) +
+    nonEmptyWriteCollections.length +
+    (hasAuditItems ? 1 : 0) +
+    1;
+  let completedSteps = 0;
+
   if (mode === "replace") {
+    emit(
+      "safety_backup",
+      "Creating automatic pre-reset safety snapshot before replacing data...",
+      completedSteps,
+      totalSteps
+    );
     // Always create an automatic safety snapshot before destructive replace restore
     await createWorkspaceBackup(actor, {
       trigger: "pre_reset",
       notes: "Automatic safety snapshot prior to Replace Restore"
     });
+    completedSteps += 1;
 
-    const colsToClear = BACKUP_COLLECTIONS.filter(
-      (c) => c !== "auditLogs" && c !== "users"
-    );
     for (const colName of colsToClear) {
+      emit(
+        "clearing",
+        `Clearing existing "${colName}" records...`,
+        completedSteps,
+        totalSteps,
+        colName
+      );
       try {
         const snap = await getDocs(collection(db, colName));
         if (!snap.empty) {
@@ -337,24 +401,29 @@ export async function restoreWorkspaceFromBackup(
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, colName);
       }
+      completedSteps += 1;
     }
   }
-
-  const orderedCollections: string[] = [
-    ...BACKUP_COLLECTIONS.filter((c) => c !== "auditLogs"),
-    ...Object.keys(snapshot.collections).filter(
-      (c) => !(BACKUP_COLLECTIONS as readonly string[]).includes(c)
-    )
-  ];
 
   let restoredCount = 0;
   let collectionsRestored = 0;
   const MAX_WRITES = 400;
+  const actorUid = actor.uid || actor.id;
 
-  for (const colName of orderedCollections) {
+  for (const colName of nonEmptyWriteCollections) {
     const items = snapshot.collections[colName];
     if (!Array.isArray(items) || items.length === 0) continue;
     collectionsRestored += 1;
+
+    emit(
+      "restoring",
+      `${mode === "replace" ? "Restoring" : "Merging"} "${colName}" (${items.length} record${
+        items.length === 1 ? "" : "s"
+      })...`,
+      completedSteps,
+      totalSteps,
+      colName
+    );
 
     for (let i = 0; i < items.length; i += MAX_WRITES) {
       const slice = items.slice(i, i + MAX_WRITES);
@@ -364,6 +433,11 @@ export async function restoreWorkspaceFromBackup(
           entry.data,
           (d) => Timestamp.fromDate(d)
         );
+        // Never downgrade or lock out the currently signed-in Super Admin mid-restore
+        if (colName === "users" && entry.id === actorUid && rehydrated && typeof rehydrated === "object") {
+          rehydrated.role = "SUPER_ADMIN";
+          rehydrated.status = "Active";
+        }
         wb.set(doc(db, colName, entry.id), rehydrated);
         restoredCount += 1;
       }
@@ -373,11 +447,18 @@ export async function restoreWorkspaceFromBackup(
         handleFirestoreError(err, OperationType.WRITE, colName);
       }
     }
+    completedSteps += 1;
   }
 
   // Merge missing auditLogs if any exist in snapshot without overwriting existing ones
-  const auditItems = snapshot.collections.auditLogs;
-  if (Array.isArray(auditItems) && auditItems.length > 0) {
+  if (hasAuditItems && auditItems) {
+    emit(
+      "restoring",
+      `Merging missing "auditLogs" entries...`,
+      completedSteps,
+      totalSteps,
+      "auditLogs"
+    );
     try {
       const existingAuditSnap = await getDocs(collection(db, "auditLogs"));
       const existingAuditIds = new Set(existingAuditSnap.docs.map((d) => d.id));
@@ -400,12 +481,22 @@ export async function restoreWorkspaceFromBackup(
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, "auditLogs");
     }
+    completedSteps += 1;
   }
+
+  emit("audit", "Recording restore event to Audit Logs...", completedSteps, totalSteps, "auditLogs");
 
   await writeBackupAuditLog(
     actor,
     "Restore",
     `Restored ${restoredCount} records across ${collectionsRestored} collections from backup (${snapshot.exportedAt}) using ${mode.toUpperCase()} mode.`
+  );
+
+  emit(
+    "completed",
+    `Restore completed: ${restoredCount} records restored across ${collectionsRestored} collections.`,
+    totalSteps,
+    totalSteps
   );
 
   return { restoredCount, collectionsRestored };

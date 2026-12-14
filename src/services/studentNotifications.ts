@@ -23,12 +23,12 @@ import {
 } from "../types";
 import { formatINRFromPaise } from "../utils/money";
 import {
-  DEFAULT_NOTIFICATION_RULES,
-  DEFAULT_NOTIFICATION_TEMPLATES,
   classifyStudentInstallmentsForReminders,
   getIstDateString,
   getLowAttendanceAlertThreshold,
   isStudentEligibleForNotification,
+  mergeNotificationRulesWithDefaults,
+  mergeNotificationTemplatesWithDefaults,
   resolveEffectiveRuleAndTemplate
 } from "../utils/notificationEngine";
 import { isRecordDeleted } from "../utils/softDelete";
@@ -63,18 +63,14 @@ async function fetchRulesAndTemplatesSafe(
   providedTemplates?: NotificationTemplate[]
 ): Promise<{ rules: NotificationRule[]; templates: NotificationTemplate[] }> {
   const isAdmin = actor.role === "SUPER_ADMIN" || actor.role === "ADMIN";
-  let rules =
-    providedRules && providedRules.length > 0 ? providedRules : DEFAULT_NOTIFICATION_RULES;
-  let templates =
-    providedTemplates && providedTemplates.length > 0
-      ? providedTemplates
-      : DEFAULT_NOTIFICATION_TEMPLATES;
+  let rawRules = providedRules || [];
+  let rawTemplates = providedTemplates || [];
 
   if (isAdmin && (!providedRules || providedRules.length === 0)) {
     try {
       const snap = await getDocs(query(collection(db, "notificationRules"), limit(100)));
       if (!snap.empty) {
-        rules = snap.docs.map((d) => d.data() as NotificationRule);
+        rawRules = snap.docs.map((d) => d.data() as NotificationRule);
       }
     } catch {
       // keep defaults
@@ -85,14 +81,17 @@ async function fetchRulesAndTemplatesSafe(
     try {
       const snap = await getDocs(query(collection(db, "notificationTemplates"), limit(100)));
       if (!snap.empty) {
-        templates = snap.docs.map((d) => d.data() as NotificationTemplate);
+        rawTemplates = snap.docs.map((d) => d.data() as NotificationTemplate);
       }
     } catch {
       // keep defaults
     }
   }
 
-  return { rules, templates };
+  return {
+    rules: mergeNotificationRulesWithDefaults(rawRules),
+    templates: mergeNotificationTemplatesWithDefaults(rawTemplates)
+  };
 }
 
 async function fetchRecentLogsForRulesSafe(

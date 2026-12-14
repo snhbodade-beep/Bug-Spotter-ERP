@@ -473,6 +473,10 @@ export async function approveTeacherApplicationAction(
     teacher.uid
   );
 
+  const assignedBatchNames = cleanBatchIds
+    .map((id) => options.batches.find((b) => b.id === id)?.name || id)
+    .filter(Boolean);
+
   await notifyTeacherAccountDecision(
     actor,
     {
@@ -481,7 +485,8 @@ export async function approveTeacherApplicationAction(
       email: teacher.email,
       phone: teacher.phone,
       decision: "approved",
-      detailText: `${cleanBatchIds.length} batch(es) assigned`,
+      detailText: assignedBatchNames.join(", ") || "No batches assigned",
+      assignedBatchNames,
       recipientRole: "TEACHER",
       targetIsDeleted: teacher.isDeleted,
       eventUniqueId: `${teacher.uid}_approved_${new Date().toISOString().slice(0, 10)}`

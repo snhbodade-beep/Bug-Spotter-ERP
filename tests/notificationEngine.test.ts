@@ -1,6 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  BROADCAST_RECIPIENT_ADMIN,
+  BROADCAST_RECIPIENT_ALL,
+  BROADCAST_RECIPIENT_SUPER_ADMIN,
   DEFAULT_NOTIFICATION_RULES,
   DEFAULT_NOTIFICATION_TEMPLATES,
   buildAdminDailyDigestData,
@@ -18,6 +21,9 @@ import {
   filterDeliveryLogs,
   findLinkedTeacherForFaculty,
   formatActorAttribution,
+  formatDeliveryLogProvider,
+  formatNotificationLinkLabel,
+  getAllowedNotificationRecipientIds,
   getDigestTargetUsers,
   getIstDateString,
   getLowAttendanceAlertThreshold,
@@ -29,6 +35,8 @@ import {
   isStudentEligibleForNotification,
   isWithinQuietHours,
   mergeNotificationPreferences,
+  mergeNotificationRulesWithDefaults,
+  mergeNotificationTemplatesWithDefaults,
   renderTemplateString,
   resolveBroadcastTargets,
   resolveChannelsForDispatch,
@@ -231,11 +239,12 @@ describe("Notification Engine Core (notificationEngine.ts)", () => {
     assert.equal(canUserReadNotification(payrollNotif, "teacher-1", "TEACHER"), true);
     assert.equal(canUserReadNotification(payrollNotif, "teacher-2", "TEACHER"), false);
     assert.equal(canUserReadNotification(payrollNotif, "contrib-1", "CONTRIBUTOR"), false);
-    assert.equal(canUserReadNotification(payrollNotif, "admin-1", "ADMIN"), true);
-    assert.equal(canUserReadNotification(payrollNotif, "super-1", "SUPER_ADMIN"), true);
+    // Strict recipient isolation: neither ADMIN nor SUPER_ADMIN sees another user's private recipientId inbox alert
+    assert.equal(canUserReadNotification(payrollNotif, "admin-1", "ADMIN"), false);
+    assert.equal(canUserReadNotification(payrollNotif, "super-1", "SUPER_ADMIN"), false);
 
     assert.equal(
-      canUserReadNotification({ ...payrollNotif, isDeleted: true }, "super-1", "SUPER_ADMIN"),
+      canUserReadNotification({ ...payrollNotif, isDeleted: true }, "teacher-1", "TEACHER"),
       false
     );
   });
@@ -452,12 +461,12 @@ describe("Notification Engine Core (notificationEngine.ts)", () => {
       read: false
     };
 
-    // ADMIN, TEACHER, CONTRIBUTOR must never read another Super Admin's digest
+    // ADMIN, TEACHER, CONTRIBUTOR, and other Super Admins must never read another recipientId's digest
     assert.equal(canUserReadNotification(monthlyDigest, "admin-1", "ADMIN"), false);
     assert.equal(canUserReadNotification(yearlyDigest, "admin-1", "ADMIN"), false);
     assert.equal(canUserReadNotification(monthlyDigest, "teacher-1", "TEACHER"), false);
     assert.equal(canUserReadNotification(monthlyDigest, "contrib-1", "CONTRIBUTOR"), false);
-    assert.equal(canUserReadNotification(monthlyDigest, "sa-2", "SUPER_ADMIN"), true);
+    assert.equal(canUserReadNotification(monthlyDigest, "sa-2", "SUPER_ADMIN"), false);
     assert.equal(canUserReadNotification(yearlyDigest, "sa-1", "SUPER_ADMIN"), true);
 
     const sampleUsers: User[] = [
@@ -1103,6 +1112,164 @@ describe("Notification Engine Core (notificationEngine.ts)", () => {
     assert.ok(csv.startsWith("\uFEFF"));
     assert.ok(csv.includes("'=FORMULA_TEST Holiday"));
     assert.ok(csv.includes("Invalid mobile number"));
+    // Failed SMS log without provider field must never fall back to "in_app"
+    assert.ok(!csv.includes(",in_app,"));
+    assert.ok(csv.includes("sms (disabled)"));
+  });
+
+  it("enforces broadcast sentinels, dismissal filtering, digest deduplication, dry-run skips, rule merge, trainer template, link & provider formatters", () => {
+    // 1. Broadcast sentinels & dismissedBy exclusion
+    assert.deepEqual(getAllowedNotificationRecipientIds("sa-1", "SUPER_ADMIN"), [
+      "sa-1",
+      BROADCAST_RECIPIENT_SUPER_ADMIN,
+      BROADCAST_RECIPIENT_ADMIN,
+      BROADCAST_RECIPIENT_ALL
+    ]);
+    assert.deepEqual(getAllowedNotificationRecipientIds("adm-1", "ADMIN"), [
+      "adm-1",
+      BROADCAST_RECIPIENT_ADMIN,
+      BROADCAST_RECIPIENT_ALL
+    ]);
+    assert.deepEqual(getAllowedNotificationRecipientIds("t-1", "TEACHER"), [
+      "t-1",
+      BROADCAST_RECIPIENT_ALL
+    ]);
+
+    const saBroadcast: Notification = {
+      id: "n-sa-b",
+      title: "Approval Request",
+      message: "Pending user",
+      type: "warning",
+      recipientId: BROADCAST_RECIPIENT_SUPER_ADMIN,
+      role: "SUPER_ADMIN",
+      timestamp: new Date().toISOString(),
+      read: false
+    };
+    assert.equal(canUserReadNotification(saBroadcast, "sa-1", "SUPER_ADMIN"), true);
+    assert.equal(canUserReadNotification(saBroadcast, "adm-1", "ADMIN"), false);
+    assert.equal(
+      canUserReadNotification({ ...saBroadcast, dismissedBy: ["sa-1"] }, "sa-1", "SUPER_ADMIN"),
+      false
+    );
+
+    const allBroadcast: Notification = {
+      id: "n-all",
+      title: "Workspace Ready",
+      message: "Hello",
+      type: "info",
+      recipientId: BROADCAST_RECIPIENT_ALL,
+      role: "ALL",
+      timestamp: new Date().toISOString(),
+      read: false
+    };
+    assert.equal(canUserReadNotification(allBroadcast, "t-1", "TEACHER"), true);
+    assert.equal(
+      canUserReadNotification({ ...allBroadcast, dismissedBy: ["t-1"] }, "t-1", "TEACHER"),
+      false
+    );
+
+    // 2. Daily digest deduplication (UID, email case-insensitive, and "Active" vs "active")
+    const dupUsers: User[] = [
+      {
+        id: "legacy-email-doc",
+        uid: "adm-1",
+        name: "Admin Legacy",
+        email: "Admin@BugSpotter.in",
+        role: "ADMIN",
+        status: "Active" as any,
+        authProvider: "password"
+      },
+      {
+        id: "adm-1",
+        uid: "adm-1",
+        name: "Admin Canonical",
+        email: "admin@bugspotter.in",
+        role: "ADMIN",
+        status: "active",
+        authProvider: "password"
+      },
+      {
+        id: "sa-dup-email",
+        uid: "sa-dup-email",
+        name: "Super Admin Duplicate",
+        email: "SA@bugspotter.in",
+        role: "SUPER_ADMIN",
+        status: "Active" as any,
+        authProvider: "password"
+      },
+      {
+        id: "sa-1",
+        uid: "sa-1",
+        name: "Super Admin Canonical",
+        email: "sa@bugspotter.in",
+        role: "SUPER_ADMIN",
+        status: "active",
+        authProvider: "password"
+      }
+    ];
+    const digestTargets = getDigestTargetUsers(dupUsers, "rule-admin-daily-digest");
+    assert.equal(digestTargets.length, 2);
+    assert.deepEqual(
+      digestTargets.map((u) => u.id),
+      ["adm-1", "sa-dup-email"]
+    );
+
+    // 3. Trainer approval decision template uses {role} and {status} instead of {batch} for status
+    const tplDecision = DEFAULT_NOTIFICATION_TEMPLATES.find((t) => t.id === "tpl-teacher-decision")!;
+    assert.equal(tplDecision.variables.includes("status"), true);
+    assert.equal(tplDecision.variables.includes("role"), true);
+    const renderedBody = renderTemplateString(tplDecision.inAppBody, {
+      name: "Neha",
+      role: "Trainer",
+      status: "Approved",
+      batch: "SDET Batch A, Java Batch B"
+    });
+    assert.ok(renderedBody.includes("Trainer account status is now Approved"));
+    assert.ok(renderedBody.includes("SDET Batch A, Java Batch B"));
+
+    // 4. Merging rules preserves all defaults even when Firestore has only 1 persisted rule
+    const mergedRules = mergeNotificationRulesWithDefaults([
+      { ...DEFAULT_NOTIFICATION_RULES[0], enabled: false }
+    ]);
+    assert.equal(mergedRules.length, DEFAULT_NOTIFICATION_RULES.length);
+    assert.equal(mergedRules[0].enabled, false);
+    const mergedTemplates = mergeNotificationTemplatesWithDefaults([DEFAULT_NOTIFICATION_TEMPLATES[0]]);
+    assert.equal(mergedTemplates.length, DEFAULT_NOTIFICATION_TEMPLATES.length);
+
+    // 5. Test Dispatch marks disabled emailProvider / smsProvider as skipped (dry-run)
+    const dryRunRes = resolveChannelsForDispatch({
+      rule: DEFAULT_NOTIFICATION_RULES[0],
+      priority: "high",
+      recipientEmail: "trainer@bugspotter.in",
+      recipientPhone: "9820411223",
+      settings: {
+        emailAlertsEnabled: true,
+        emailProvider: "disabled",
+        smsAlertsEnabled: true,
+        smsProvider: "disabled"
+      },
+      now: new Date("2026-04-10T05:00:00.000Z")
+    });
+    assert.deepEqual(dryRunRes.dispatchNow, ["in_app"]);
+    assert.equal(
+      dryRunRes.skipped.some((s) => s.channel === "email" && s.reason.includes("skipped (dry-run)")),
+      true
+    );
+    assert.equal(
+      dryRunRes.skipped.some((s) => s.channel === "sms" && s.reason.includes("skipped (dry-run)")),
+      true
+    );
+
+    // 6. Action link formatting prevents "Open Open"
+    assert.equal(formatNotificationLinkLabel({ tab: "dashboard", label: "Open Portal" }), "Open Portal");
+    assert.equal(formatNotificationLinkLabel({ tab: "students", label: "Students" }), "Open Students");
+
+    // 7. Provider formatting never falls back failed SMS to "in_app"
+    assert.equal(formatDeliveryLogProvider({ channel: "sms", provider: "" }, null), "sms (disabled)");
+    assert.equal(
+      formatDeliveryLogProvider({ channel: "sms", provider: "in_app" }, { smsProvider: "msg91" }),
+      "msg91"
+    );
   });
 });
 

@@ -1,5 +1,7 @@
 import {
+  arrayUnion,
   collection,
+  deleteDoc,
   deleteField,
   doc,
   getDoc,
@@ -89,6 +91,9 @@ import {
   REQUESTABLE_ROLES
 } from "../utils/rbac";
 import {
+  BROADCAST_RECIPIENT_ADMIN,
+  BROADCAST_RECIPIENT_ALL,
+  BROADCAST_RECIPIENT_SUPER_ADMIN,
   DEFAULT_DAILY_SMS_CAP,
   DEFAULT_NOTIFICATION_RULES,
   DEFAULT_NOTIFICATION_SEND_HOUR_IST,
@@ -97,9 +102,12 @@ import {
   DEFAULT_QUIET_HOURS_START,
   buildDedupeKey,
   canUserReadNotification,
+  getAllowedNotificationRecipientIds,
   getPeriodKeyForDedupe,
   getSmsAllowanceStatus,
   mergeNotificationPreferences,
+  mergeNotificationRulesWithDefaults,
+  mergeNotificationTemplatesWithDefaults,
   renderTemplateString,
   resolveChannelsForDispatch,
   sanitizePayrollChannelText
@@ -252,16 +260,34 @@ function mapUserSnapshot(uid: string, data: any): User {
 }
 
 function mapExportDocToRecord(docData: any): ExportHistoryRecord {
+  const filters =
+    docData.filters && typeof docData.filters === "object" && !Array.isArray(docData.filters)
+      ? docData.filters
+      : {};
+  const selectedColumnsByModule =
+    docData.selectedColumnsByModule &&
+    typeof docData.selectedColumnsByModule === "object" &&
+    !Array.isArray(docData.selectedColumnsByModule)
+      ? docData.selectedColumnsByModule
+      : {};
+  const selectedIdsByModule =
+    docData.selectedIdsByModule &&
+    typeof docData.selectedIdsByModule === "object" &&
+    !Array.isArray(docData.selectedIdsByModule)
+      ? docData.selectedIdsByModule
+      : undefined;
+
   return {
     id: String(docData.id),
     requestedByEmail: String(docData.requestedBy || ""),
-    requestedByName: String(docData.requestedBy || ""),
+    requestedByName: String(docData.requestedByName || docData.requestedBy || ""),
     requestedByRole: String(docData.requestedByRole || ""),
     modules: Array.isArray(docData.modules) ? docData.modules : [],
     format: docData.format || "xlsx",
     scope: docData.scope || "all",
-    filters: {},
-    selectedColumnsByModule: {},
+    filters,
+    ...(selectedIdsByModule ? { selectedIdsByModule } : {}),
+    selectedColumnsByModule,
     includeSensitive: Boolean(docData.includeSensitive),
     rowCount: Number(docData.rowCount || 0),
     status: docData.status === "expired" ? "failed" : docData.status || "completed",
@@ -897,6 +923,7 @@ export async function seedWorkspaceData(uid: string, userEmail: string, force = 
         title: sanitizeStr(title, 180),
         message: sanitizeStr(msg, 600),
         type: notif.type,
+        recipientId: BROADCAST_RECIPIENT_ALL,
         role: "ALL",
         timestamp: sanitizeStr(notif.timestamp, 64),
         read: Boolean(notif.read),
@@ -1332,9 +1359,11 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
     ),
     safeListActive<Notification>(
       "notifications",
-      user.role === "SUPER_ADMIN"
-        ? query(collection(db, "notifications"), orderBy("createdAt", "desc"), limit(200))
-        : query(collection(db, "notifications"), where("recipientId", "==", uid), limit(200))
+      query(
+        collection(db, "notifications"),
+        where("recipientId", "in", getAllowedNotificationRecipientIds(uid, activeRole)),
+        limit(250)
+      )
     ),
     safeListActive<RolePermissions>("rolePermissions", query(collection(db, "rolePermissions"), limit(20))),
     getDoc(doc(db, "settings", "default")).catch((err) =>
@@ -1343,28 +1372,7 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
     getDoc(doc(db, "notificationPreferences", uid)).catch(() => null)
   ]);
 
-  let mergedRawNotifications = rawNotifications;
-  if (user.role === "ADMIN") {
-    try {
-      const adminRoleNotifs = await safeListActive<Notification>(
-        "notifications",
-        query(
-          collection(db, "notifications"),
-          where("role", "in", ["ADMIN", "ALL", "TEACHER", "CONTRIBUTOR", "STUDENT"]),
-          limit(200)
-        )
-      );
-      const byId = new Map<string, Notification>();
-      for (const n of [...rawNotifications, ...adminRoleNotifs]) {
-        if (n?.id) byId.set(n.id, n);
-      }
-      mergedRawNotifications = Array.from(byId.values());
-    } catch {
-      mergedRawNotifications = rawNotifications;
-    }
-  }
-
-  const notifications = mergedRawNotifications
+  const notifications = rawNotifications
     .filter((n) => canUserReadNotification(n, uid, activeRole))
     .sort((a, b) =>
       String(b.timestamp || toIsoTimestamp(b.createdAt)).localeCompare(
@@ -1613,8 +1621,8 @@ export async function loadErpWorkspace(user: User): Promise<ErpWorkspaceState> {
       ).catch(() => [])
     ]);
 
-    notificationRules = rawRules.length > 0 ? rawRules : DEFAULT_NOTIFICATION_RULES;
-    notificationTemplates = rawTemplates.length > 0 ? rawTemplates : DEFAULT_NOTIFICATION_TEMPLATES;
+    notificationRules = mergeNotificationRulesWithDefaults(rawRules);
+    notificationTemplates = mergeNotificationTemplatesWithDefaults(rawTemplates);
     notificationLogs = rawNotifLogs
       .filter(
         (l) =>
@@ -1713,6 +1721,15 @@ export async function createNotificationDoc(
 ): Promise<string> {
   const id = makeDocId("notif");
   const uid = user.uid || user.id;
+  const fallbackBroadcastRecipient =
+    extras?.role === "SUPER_ADMIN"
+      ? BROADCAST_RECIPIENT_SUPER_ADMIN
+      : extras?.role === "ADMIN"
+      ? BROADCAST_RECIPIENT_ADMIN
+      : extras?.role === "ALL"
+      ? BROADCAST_RECIPIENT_ALL
+      : undefined;
+  const resolvedRecipientId = extras?.recipientId || fallbackBroadcastRecipient;
   try {
     await setDoc(
       doc(db, "notifications", id),
@@ -1723,7 +1740,7 @@ export async function createNotificationDoc(
         type,
         category: extras?.category || "System",
         priority: extras?.priority || (type === "warning" ? "high" : "normal"),
-        recipientId: extras?.recipientId,
+        recipientId: resolvedRecipientId,
         recipientEmail: extras?.recipientEmail ? sanitizeStr(extras.recipientEmail, 160) : undefined,
         role: extras?.role,
         link: extras?.link,
@@ -1753,11 +1770,13 @@ export async function markNotificationReadDoc(
 ): Promise<void> {
   if (notification.read) return;
   const uid = user.uid || user.id;
-  const isOwnerRecipient = notification.recipientId === uid;
-  const isAdmin = user.role === "SUPER_ADMIN" || user.role === "ADMIN";
-  const isLegacyCreator =
-    notification.createdByUid === uid && notification.category !== "Payroll";
-  if (!isOwnerRecipient && !isAdmin && !isLegacyCreator) return;
+  const activeRole = normalizeNullableRole(user.role) || "CONTRIBUTOR";
+  const allowedIds = new Set(getAllowedNotificationRecipientIds(uid, activeRole));
+  const isAllowedTarget =
+    notification.recipientId === uid ||
+    Boolean(notification.recipientId && allowedIds.has(notification.recipientId));
+  const isAdmin = activeRole === "SUPER_ADMIN" || activeRole === "ADMIN";
+  if (!isAllowedTarget && !(isAdmin && !notification.recipientId)) return;
 
   try {
     await updateDoc(doc(db, "notifications", notification.id), {
@@ -1790,18 +1809,40 @@ export async function markNotificationReadDoc(
   }
 }
 
+export async function markNotificationUnreadDoc(
+  user: User,
+  notification: Notification
+): Promise<void> {
+  if (!notification.read) return;
+  const uid = user.uid || user.id;
+  const activeRole = normalizeNullableRole(user.role) || "CONTRIBUTOR";
+  const allowedIds = new Set(getAllowedNotificationRecipientIds(uid, activeRole));
+  const isAllowedTarget =
+    notification.recipientId === uid ||
+    Boolean(notification.recipientId && allowedIds.has(notification.recipientId));
+  const isAdmin = activeRole === "SUPER_ADMIN" || activeRole === "ADMIN";
+  if (!isAllowedTarget && !(isAdmin && !notification.recipientId)) return;
+
+  try {
+    await updateDoc(doc(db, "notifications", notification.id), {
+      read: false,
+      readAt: null,
+      status: "sent",
+      updatedAt: serverTimestamp()
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `notifications/${notification.id}`);
+  }
+}
+
 export async function markAllNotificationsReadDocs(
   user: User,
   notifications: Notification[]
 ): Promise<void> {
   const uid = user.uid || user.id;
-  const isAdmin = user.role === "SUPER_ADMIN" || user.role === "ADMIN";
+  const activeRole = normalizeNullableRole(user.role) || "CONTRIBUTOR";
   const unread = notifications.filter(
-    (n) =>
-      !n.read &&
-      (n.recipientId === uid ||
-        isAdmin ||
-        (user.role === "CONTRIBUTOR" && n.createdByUid === uid && n.category !== "Payroll"))
+    (n) => !n.read && canUserReadNotification(n, uid, activeRole)
   );
   if (unread.length === 0) return;
   const readAt = new Date().toISOString();
@@ -1819,6 +1860,42 @@ export async function markAllNotificationsReadDocs(
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, "notifications");
   }
+}
+
+export async function deleteOrDismissNotificationsDoc(
+  user: User,
+  notifications: Notification[]
+): Promise<{ deletedCount: number; dismissedCount: number }> {
+  const uid = user.uid || user.id;
+  const activeRole = normalizeNullableRole(user.role) || "CONTRIBUTOR";
+  const isSuperAdmin = activeRole === "SUPER_ADMIN";
+  let deletedCount = 0;
+  let dismissedCount = 0;
+
+  for (const notif of notifications) {
+    if (!notif?.id || !canUserReadNotification(notif, uid, activeRole)) continue;
+    const isPersonalOwner = notif.recipientId === uid;
+    try {
+      if (isPersonalOwner || isSuperAdmin) {
+        await deleteDoc(doc(db, "notifications", notif.id));
+        deletedCount++;
+      } else {
+        await updateDoc(doc(db, "notifications", notif.id), {
+          dismissedBy: arrayUnion(uid),
+          updatedAt: serverTimestamp()
+        });
+        dismissedCount++;
+      }
+    } catch (err) {
+      handleFirestoreError(
+        err,
+        isPersonalOwner || isSuperAdmin ? OperationType.DELETE : OperationType.UPDATE,
+        `notifications/${notif.id}`
+      );
+    }
+  }
+
+  return { deletedCount, dismissedCount };
 }
 
 export async function saveNotificationPreferencesDoc(
@@ -2119,6 +2196,16 @@ export async function dispatchEngineNotificationDoc(
     // Log validation failures (e.g. bad phone number) cleanly so Admin sees why SMS/Email didn't go out
     if (skip.reason.toLowerCase().includes("invalid") || skip.reason.toLowerCase().includes("cap reached")) {
       const logId = makeDocId("nlog");
+      const failedProvider =
+        skip.channel === "sms"
+          ? params.settings?.smsProvider && params.settings.smsProvider !== "disabled"
+            ? params.settings.smsProvider
+            : "sms (disabled)"
+          : skip.channel === "email"
+          ? params.settings?.emailProvider && params.settings.emailProvider !== "disabled"
+            ? params.settings.emailProvider
+            : "email (disabled)"
+          : skip.channel;
       await setDoc(
         doc(db, "notificationLogs", logId),
         cleanOptionalFields({
@@ -2132,6 +2219,7 @@ export async function dispatchEngineNotificationDoc(
           channel: skip.channel,
           status: "failed",
           attempts: 1,
+          provider: failedProvider,
           errorMessage: sanitizeStr(skip.reason, 500),
           subjectOrTitle: sanitizeStr(title, 180),
           bodyPreview: sanitizeStr(skip.channel === "sms" ? smsBody : body, 600),
@@ -3743,7 +3831,7 @@ export async function approveAccessRequestAction(
       email: targetUser.email,
       phone: targetUser.mobile,
       decision: "approved",
-      detailText: `Role: ${grantedRole}`,
+      detailText: "No batches assigned yet",
       recipientRole: grantedRole,
       targetIsDeleted: targetUser.isDeleted,
       eventUniqueId: `${targetUid}_access_approved_${Date.now()}`
@@ -3827,6 +3915,45 @@ export async function triggerInstallmentRemindersDocs(
   return res.remindersCount;
 }
 
+function sanitizeExportFiltersForFirestore(raw: ExportHistoryRecord["filters"] | undefined): Record<string, string> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const allowedKeys: Array<keyof NonNullable<ExportHistoryRecord["filters"]>> = [
+    "dateFrom",
+    "dateTo",
+    "status",
+    "batchId",
+    "courseId",
+    "paymentStatus",
+    "studentQuery"
+  ];
+  const out: Record<string, string> = {};
+  for (const key of allowedKeys) {
+    const val = raw[key];
+    if (typeof val === "string" && val.trim()) {
+      out[key] = sanitizeStr(val.trim(), 100);
+    }
+  }
+  return out;
+}
+
+function sanitizeExportModuleStringMap(
+  raw: Partial<Record<string, string[]>> | undefined,
+  maxItemsPerModule: number
+): Record<string, string[]> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, string[]> = {};
+  for (const [modKey, arr] of Object.entries(raw).slice(0, 10)) {
+    if (!Array.isArray(arr) || arr.length === 0) continue;
+    const cleanMod = sanitizeStr(modKey, 40);
+    if (!cleanMod) continue;
+    out[cleanMod] = arr
+      .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+      .slice(0, maxItemsPerModule)
+      .map((v) => sanitizeStr(v.trim(), 128));
+  }
+  return out;
+}
+
 export async function recordExportHistoryDoc(
   user: User,
   job: ExportHistoryRecord,
@@ -3834,16 +3961,25 @@ export async function recordExportHistoryDoc(
 ): Promise<void> {
   const uid = user.uid || user.id;
   const exportId = sanitizeStr(job.id.replace(/[^a-zA-Z0-9_-]/g, "-"), 128);
+  const cleanFilters = sanitizeExportFiltersForFirestore(job.filters);
+  const cleanCols = sanitizeExportModuleStringMap(job.selectedColumnsByModule, 30);
+  const cleanSelectedIds =
+    job.scope === "selected" ? sanitizeExportModuleStringMap(job.selectedIdsByModule, 500) : {};
+
   try {
     await setDoc(doc(db, "exportHistory", exportId), {
       id: exportId,
       createdAt: sanitizeStr(job.createdAt || new Date().toISOString(), 64),
       requestedBy: sanitizeStr(job.requestedByEmail || user.email, 160),
+      requestedByName: sanitizeStr(job.requestedByName || user.name || user.email, 120),
       requestedByRole: sanitizeStr(job.requestedByRole || user.role || "PENDING", 60),
       requestedByUid: uid,
       modules: job.modules.slice(0, 10),
       format: job.format,
       scope: job.scope,
+      filters: cleanFilters,
+      selectedColumnsByModule: cleanCols,
+      ...(Object.keys(cleanSelectedIds).length > 0 ? { selectedIdsByModule: cleanSelectedIds } : {}),
       rowCount: Number(job.rowCount || 0),
       status: "completed",
       fileName: sanitizeStr(job.fileName, 240),
@@ -5197,6 +5333,24 @@ export async function loadRecycleBinItems(user: User): Promise<RecycleBinEntry[]
 
   for (const colName of collectionsToScan) {
     try {
+      if (colName === "notifications" && user.role !== "SUPER_ADMIN") {
+        const uid = user.uid || user.id;
+        const activeRole = normalizeNullableRole(user.role) || "ADMIN";
+        const snap = await getDocs(
+          query(
+            collection(db, colName),
+            where("recipientId", "in", getAllowedNotificationRecipientIds(uid, activeRole)),
+            limit(250)
+          )
+        );
+        for (const d of snap.docs) {
+          const data = d.data() as Record<string, any>;
+          if (data.isDeleted === true) {
+            entries.push(buildRecycleEntryMeta(colName, d.id, data));
+          }
+        }
+        continue;
+      }
       const snap = await getDocs(
         query(collection(db, colName), where("isDeleted", "==", true), limit(250))
       );

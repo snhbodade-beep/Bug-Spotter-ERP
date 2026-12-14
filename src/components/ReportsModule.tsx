@@ -22,6 +22,7 @@ import {
   subPaise,
   toPaise
 } from "../utils/money";
+import { useIsDarkMode } from "../utils/useIsDarkMode";
 
 interface ReportsModuleProps {
   courses: Course[];
@@ -44,27 +45,42 @@ export default function ReportsModule({
   payments,
   onOpenExport
 }: ReportsModuleProps) {
+  const isDark = useIsDarkMode();
   const [selectedReportView, setSelectedReportView] = useState<"finance" | "admission" | "expense">("finance");
   const [selectedCourseFilter, setSelectedCourseFilter] = useState("all");
 
-  const COLORS = ["#22d3ee", "#2dd4bf", "#fbbf24", "#0ea5e9", "#f87171", "#38bdf8"];
+  const COLORS = isDark
+    ? ["#22d3ee", "#2dd4bf", "#fbbf24", "#0ea5e9", "#f87171", "#38bdf8"]
+    : ["#0ea5e9", "#0d9488", "#d97706", "#0284c7", "#e11d48", "#06b6d4"];
 
-  const chartPalette = {
-    primary: "#22d3ee",
-    accent: "#2dd4bf",
-    grid: "rgba(148, 163, 184, 0.14)",
-    axis: "#94a3b8",
-    tooltipBg: "rgba(7, 18, 31, 0.94)",
-    tooltipBorder: "rgba(34, 211, 238, 0.26)",
-    tooltipText: "#f8fafc"
-  };
+  const chartPalette = isDark
+    ? {
+        primary: "#22d3ee",
+        accent: "#2dd4bf",
+        grid: "rgba(148, 163, 184, 0.14)",
+        axis: "#94a3b8",
+        tooltipBg: "#07121f",
+        tooltipBorder: "rgba(34, 211, 238, 0.26)",
+        tooltipText: "#ffffff"
+      }
+    : {
+        primary: "#0ea5e9",
+        accent: "#0d9488",
+        grid: "rgba(100, 116, 139, 0.16)",
+        axis: "#475569",
+        tooltipBg: "#ffffff",
+        tooltipBorder: "#cbd5e1",
+        tooltipText: "#0f172a"
+      };
 
   const tooltipStyle: React.CSSProperties = {
     backgroundColor: chartPalette.tooltipBg,
     borderColor: chartPalette.tooltipBorder,
     borderRadius: "12px",
     color: chartPalette.tooltipText,
-    boxShadow: "0 12px 30px rgba(2, 6, 23, 0.55)",
+    boxShadow: isDark
+      ? "0 12px 30px rgba(2, 6, 23, 0.55)"
+      : "0 10px 25px rgba(15, 23, 42, 0.12)",
     fontSize: "12px"
   };
 
@@ -92,10 +108,10 @@ export default function ReportsModule({
     return { grossRevenue, netCollected, totalDiscountGranted, totalLiabilities };
   }, [students, selectedCourseFilter]);
 
-  // 2. Monthly Collection graph data
+  // 2. Monthly Collection graph data (chronologically sorted YYYY-MM)
   const monthlyRevenueData = useMemo(() => {
     const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    const map: Record<string, number> = {};
+    const ymMap: Record<string, number> = {};
 
     payments.forEach((p) => {
       if (selectedCourseFilter !== "all") {
@@ -103,22 +119,35 @@ export default function ReportsModule({
         if (!checkStudent || checkStudent.courseId !== selectedCourseFilter) return;
       }
 
-      const parts = p.paymentDate.split("-");
-      if (parts.length >= 2) {
-        const mIdx = parseInt(parts[1], 10) - 1;
-        const key = `${months[mIdx]} ${parts[0]}`;
-        map[key] = addPaise(map[key] || 0, safePaise(p.amountPaid));
+      const match = /^(\d{4})-(\d{2})/.exec(p.paymentDate || "");
+      if (match) {
+        const mIdx = parseInt(match[2], 10) - 1;
+        if (mIdx >= 0 && mIdx < 12) {
+          const ymKey = `${match[1]}-${match[2]}`;
+          ymMap[ymKey] = addPaise(ymMap[ymKey] || 0, safePaise(p.amountPaid));
+        }
       }
     });
 
-    ["Apr 2026", "May 2026", "Jun 2026"].forEach((k) => {
-      if (map[k] === undefined) map[k] = 0;
-    });
+    if (Object.keys(ymMap).length === 0) {
+      const now = new Date();
+      for (let offset = 2; offset >= 0; offset--) {
+        const d = new Date(now.getFullYear(), now.getMonth() - offset, 1);
+        const ymKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+        ymMap[ymKey] = 0;
+      }
+    }
 
-    return Object.entries(map).map(([month, paiseVal]) => ({
-      month,
-      CollectedAmount: paiseToChartRupees(paiseVal)
-    }));
+    return Object.keys(ymMap)
+      .sort((a, b) => a.localeCompare(b))
+      .map((ymKey) => {
+        const [yrStr, moStr] = ymKey.split("-");
+        const mIdx = parseInt(moStr, 10) - 1;
+        return {
+          month: `${months[mIdx] || moStr} ${yrStr}`,
+          CollectedAmount: paiseToChartRupees(ymMap[ymKey])
+        };
+      });
   }, [payments, selectedCourseFilter, students]);
 
   // 3. Category Expenses

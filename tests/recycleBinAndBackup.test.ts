@@ -14,6 +14,7 @@ import {
   computeRestorePreview,
   computeSnapshotChecksum,
   deserializeBackupValue,
+  formatBackupError,
   reassembleBackupChunks,
   serializeBackupValue,
   splitBackupIntoChunks,
@@ -219,5 +220,37 @@ describe("Unrestricted SUPER_ADMIN Access vs Strict Role Isolation", () => {
     assert.equal(canManageBackups(contributor.role), false);
     assert.equal(canEditRecord(contributor, { createdByUid: "someone-else" }), false);
     assert.equal(canEditRecord(contributor, { createdByUid: contributor.uid }), true);
+  });
+
+  it("formats Firestore permission errors into friendly actionable messages", () => {
+    const jsonErr = new Error(
+      JSON.stringify({
+        error: "Missing or insufficient permissions.",
+        operationType: "write",
+        path: "rolePermissions",
+        authInfo: { email: "ashwa052@gmail.com" }
+      })
+    );
+    const friendly = formatBackupError(jsonErr);
+    assert.match(friendly, /Permission denied while trying to write "rolePermissions" for account ashwa052@gmail\.com/i);
+    assert.match(friendly, /SUPER_ADMIN/);
+    assert.doesNotMatch(friendly, /"operationType"/);
+
+    const codeErr = Object.assign(new Error("Missing or insufficient permissions."), {
+      code: "permission-denied"
+    });
+    assert.match(formatBackupError(codeErr), /Permission denied/i);
+
+    const nonPermJson = new Error(
+      JSON.stringify({
+        error: "Quota exceeded",
+        operationType: "write",
+        path: "backups/bkp-1"
+      })
+    );
+    assert.equal(formatBackupError(nonPermJson), "Quota exceeded (backups/bkp-1)");
+
+    assert.equal(formatBackupError(new Error("Checksum verification failed.")), "Checksum verification failed.");
+    assert.equal(formatBackupError(null, "Fallback message"), "Fallback message");
   });
 });

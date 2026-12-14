@@ -21,6 +21,12 @@ import {
   generateSingleModulePdfToFile
 } from "../server/exportService.ts";
 import {
+  clearClientExportArtifactCache,
+  executeOfflineExport,
+  hasCachedExportArtifact,
+  redownloadClientExport
+} from "../src/utils/clientExport.ts";
+import {
   defaultBatches,
   defaultCourses,
   defaultExpenses,
@@ -330,5 +336,62 @@ describe("Export Service Unit Tests", () => {
     assert.ok(zipArtifact.fileName.endsWith(".zip"));
     const zipHeader = fs.readFileSync(zipArtifact.filePath).subarray(0, 2).toString("utf8");
     assert.equal(zipHeader, "PK");
+  });
+
+  it("caches client exports and regenerates from saved settings when cache is empty", () => {
+    clearClientExportArtifactCache();
+    const db = makeMockDb();
+    const adminUser = db.users.find((u: any) => u.role === "ADMIN") || db.users[0];
+    const contribUser = db.users.find((u: any) => u.role === "CONTRIBUTOR");
+
+    const { job } = executeOfflineExport(db, adminUser, {
+      modules: ["students"],
+      format: "csv",
+      scope: "filtered",
+      filters: { status: "Active" },
+      selectedColumnsByModule: { students: ["studentCode", "name", "status"] },
+      includeSensitive: false
+    });
+
+    assert.equal(job.status, "completed");
+    assert.equal(hasCachedExportArtifact(job.id), true);
+
+    const cachedRes = redownloadClientExport(db, adminUser, job);
+    assert.equal(cachedRes.source, "cache");
+    assert.equal(cachedRes.filesCount, 1);
+
+    // Clear cache to simulate page reload; re-download regenerates from saved settings
+    clearClientExportArtifactCache();
+    assert.equal(hasCachedExportArtifact(job.id), false);
+
+    const regenRes = redownloadClientExport(db, adminUser, job);
+    assert.equal(regenRes.source, "regenerated");
+    assert.equal(regenRes.fileName, job.fileName);
+    assert.equal(hasCachedExportArtifact(job.id), true);
+
+    // Selected-row exports preserve selectedIdsByModule and regenerate cleanly
+    clearClientExportArtifactCache();
+    const selectedRes = executeOfflineExport(db, adminUser, {
+      modules: ["students"],
+      format: "xlsx",
+      scope: "selected",
+      selectedIdsByModule: { students: [db.students[0].id] }
+    });
+    assert.deepEqual(selectedRes.job.selectedIdsByModule, { students: [db.students[0].id] });
+    clearClientExportArtifactCache();
+    const regenSelected = redownloadClientExport(db, adminUser, selectedRes.job);
+    assert.equal(regenSelected.source, "regenerated");
+
+    // RBAC: Contributor cannot re-download admin-only modules like users
+    if (contribUser) {
+      assert.throws(
+        () =>
+          redownloadClientExport(db, contribUser, {
+            ...job,
+            modules: ["users"]
+          }),
+        /cannot export/
+      );
+    }
   });
 });

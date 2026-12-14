@@ -361,3 +361,82 @@ export function computeRestorePreview(
     collectionCounts
   };
 }
+
+export interface RestoreProgressUpdate {
+  phase: "validating" | "safety_backup" | "clearing" | "restoring" | "audit" | "completed";
+  message: string;
+  current: number;
+  total: number;
+  collection?: string;
+  percent: number;
+}
+
+export function formatBackupError(
+  err: unknown,
+  fallbackMessage = "Backup or restore operation failed."
+): string {
+  const rawStr =
+    err instanceof Error
+      ? err.message
+      : typeof err === "string"
+      ? err
+      : (err as any)?.message
+      ? String((err as any).message)
+      : "";
+  const code = String((err as any)?.code || "");
+
+  let parsed: {
+    error?: string;
+    operationType?: string;
+    path?: string | null;
+    authInfo?: { email?: string | null; userId?: string | null };
+  } | null = null;
+
+  const trimmed = rawStr.trim();
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    try {
+      const candidate = JSON.parse(trimmed);
+      if (candidate && typeof candidate === "object") {
+        parsed = candidate;
+      }
+    } catch {
+      parsed = null;
+    }
+  }
+
+  const innerError = parsed?.error ? String(parsed.error) : rawStr;
+  const pathLabel = parsed?.path ? String(parsed.path) : "";
+  const opType = parsed?.operationType ? String(parsed.operationType) : "";
+  const authEmail = parsed?.authInfo?.email ? String(parsed.authInfo.email) : "";
+
+  const isPermissionError =
+    code === "permission-denied" ||
+    /missing or insufficient permissions|permission[- ]denied|insufficient permissions/i.test(
+      innerError
+    );
+
+  if (isPermissionError) {
+    const opVerb =
+      opType === "list" || opType === "get"
+        ? "read"
+        : opType === "delete"
+        ? "clear/delete"
+        : opType === "create" || opType === "update" || opType === "write"
+        ? "write"
+        : "access";
+    const targetPhrase = pathLabel
+      ? ` while trying to ${opVerb} "${pathLabel}"`
+      : opType
+      ? ` during a ${opVerb} operation`
+      : "";
+    const accountPhrase = authEmail ? ` for account ${authEmail}` : "";
+    return `Permission denied${targetPhrase}${accountPhrase}. Confirm your profile has role SUPER_ADMIN and status Active, refresh your sign-in session, and ensure the latest Firestore security rules are deployed.`;
+  }
+
+  if (parsed && innerError) {
+    return pathLabel ? `${innerError} (${pathLabel})` : innerError;
+  }
+
+  return innerError || fallbackMessage;
+}
+

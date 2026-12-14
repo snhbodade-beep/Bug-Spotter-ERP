@@ -32,7 +32,9 @@ import {
   BookOpen,
   CalendarCheck,
   ClipboardList,
-  FileCheck
+  FileCheck,
+  Sun,
+  Moon
 } from "lucide-react";
 import { doc, getDoc } from "firebase/firestore";
 import {
@@ -118,6 +120,7 @@ import {
   createExpenseDoc,
   createStudentDoc,
   deleteExpenseDoc,
+  deleteOrDismissNotificationsDoc,
   deleteStudentDoc,
   isAuthSignupActive,
   loadErpWorkspace,
@@ -125,6 +128,7 @@ import {
   mapTeacherDocSnapshot,
   markAllNotificationsReadDocs,
   markNotificationReadDoc,
+  markNotificationUnreadDoc,
   migrateStudentPhonesDoc,
   recordExportHistoryDoc,
   registerPendingAccount,
@@ -207,7 +211,10 @@ import {
   DEFAULT_NOTIFICATION_RULES,
   DEFAULT_NOTIFICATION_TEMPLATES,
   NOTIFICATION_CATEGORIES,
-  formatActorAttribution
+  formatActorAttribution,
+  formatNotificationLinkLabel,
+  mergeNotificationRulesWithDefaults,
+  mergeNotificationTemplatesWithDefaults
 } from "./utils/notificationEngine";
 
 const SESSION_DURATION_SECONDS = 1800; // 30 minutes
@@ -350,12 +357,27 @@ export default function App() {
   const [bellModalTab, setBellModalTab] = useState<"inbox" | "preferences">("inbox");
   const [bellCategoryFilter, setBellCategoryFilter] = useState<string>("All");
   const [reminderAlert, setReminderAlert] = useState<string>("");
+  const [scanningOverdues, setScanningOverdues] = useState<boolean>(false);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(false);
-  const [isDarkMode] = useState<boolean>(true);
+  const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem("bugspotter_theme");
+      if (saved === "dark") return true;
+      if (saved === "light") return false;
+      return typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-color-scheme: dark)").matches);
+    } catch {
+      return true;
+    }
+  });
   const [restoredDraftBanner, setRestoredDraftBanner] = useState<string>("");
   const [globalSearchQuery, setGlobalSearchQuery] = useState<string>("");
   const headerSearchInputRef = useRef<HTMLInputElement | null>(null);
-  const [exportToast, setExportToast] = useState<{ message: string; job?: ExportHistoryRecord } | null>(null);
+  const bellDropdownRef = useRef<HTMLDivElement | null>(null);
+  const [exportToast, setExportToast] = useState<{
+    message: string;
+    job?: ExportHistoryRecord;
+    variant?: "success" | "error";
+  } | null>(null);
   const [exportModalConfig, setExportModalConfig] = useState<{
     isOpen: boolean;
     modules: ExportModuleId[];
@@ -379,6 +401,35 @@ export default function App() {
       document.documentElement.classList.remove("dark");
     }
   }, [isDarkMode]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const handleSystemThemeChange = (e: MediaQueryListEvent) => {
+      try {
+        const saved = localStorage.getItem("bugspotter_theme");
+        if (saved !== "dark" && saved !== "light") {
+          setIsDarkMode(e.matches);
+        }
+      } catch {
+        setIsDarkMode(e.matches);
+      }
+    };
+    media.addEventListener("change", handleSystemThemeChange);
+    return () => media.removeEventListener("change", handleSystemThemeChange);
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setIsDarkMode((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("bugspotter_theme", next ? "dark" : "light");
+      } catch {
+        // ignore storage restrictions
+      }
+      return next;
+    });
+  }, []);
 
   const navigateToTab = useCallback(
     (tabId: string) => {
@@ -414,10 +465,8 @@ export default function App() {
     setSettings(ws.settings);
     setLogs(ws.logs);
     setNotifications(ws.notifications);
-    setNotificationRules(ws.notificationRules?.length ? ws.notificationRules : DEFAULT_NOTIFICATION_RULES);
-    setNotificationTemplates(
-      ws.notificationTemplates?.length ? ws.notificationTemplates : DEFAULT_NOTIFICATION_TEMPLATES
-    );
+    setNotificationRules(mergeNotificationRulesWithDefaults(ws.notificationRules));
+    setNotificationTemplates(mergeNotificationTemplatesWithDefaults(ws.notificationTemplates));
     setNotificationPreferences(ws.notificationPreferences || null);
     setNotificationLogs(ws.notificationLogs || []);
     setUsers(ws.users);
@@ -1504,7 +1553,8 @@ export default function App() {
   };
 
   const handleTriggerReminders = async () => {
-    if (!currentUser || !canCreate) return;
+    if (!currentUser || !canCreate || scanningOverdues) return;
+    setScanningOverdues(true);
     try {
       const remindersCount = await triggerInstallmentRemindersDocs(
         currentUser,
@@ -1513,16 +1563,18 @@ export default function App() {
         staffNotificationContext
       );
       await reloadData();
-      if (remindersCount > 0) {
-        setReminderAlert(
-          `Scanned active student schedules. Dispatched ${remindersCount} upcoming (T-3 days) / overdue fee reminder alert(s).`
-        );
-      } else {
-        setReminderAlert("Scanned active student schedules: All upcoming and overdue reminders are already up to date.");
-      }
+      const message =
+        remindersCount > 0
+          ? `Scanned active student schedules. Dispatched ${remindersCount} upcoming (T-3 days) / overdue fee reminder alert(s).`
+          : "Scanned active student schedules: All upcoming and overdue reminders are already up to date.";
+      setReminderAlert(message);
+      showToast(message, undefined, "success");
       setTimeout(() => setReminderAlert(""), 4500);
-    } catch (err) {
-      setAsyncError(err instanceof Error ? err : new Error(String(err)));
+    } catch (err: any) {
+      const msg = err?.message || "Failed to scan overdue installments.";
+      showToast(msg, undefined, "error");
+    } finally {
+      setScanningOverdues(false);
     }
   };
 
@@ -1532,8 +1584,8 @@ export default function App() {
       await markAllNotificationsReadDocs(currentUser, notifications);
       await reloadData();
       setBellDropdownOpen(false);
-    } catch (err) {
-      setAsyncError(err instanceof Error ? err : new Error(String(err)));
+    } catch (err: any) {
+      showToast(err?.message || "Failed to mark notifications as read.", undefined, "error");
     }
   };
 
@@ -1547,8 +1599,49 @@ export default function App() {
           item.id === notif.id ? { ...item, read: true, readAt: nowIso, status: "read" } : item
         )
       );
-    } catch (err) {
-      setAsyncError(err instanceof Error ? err : new Error(String(err)));
+    } catch (err: any) {
+      showToast(err?.message || "Failed to mark notification as read.", undefined, "error");
+    }
+  };
+
+  const handleMarkSingleNotificationUnread = async (notif: Notification) => {
+    if (!currentUser) return;
+    try {
+      await markNotificationUnreadDoc(currentUser, notif);
+      setNotifications((prev) =>
+        prev.map((item) =>
+          item.id === notif.id ? { ...item, read: false, readAt: undefined, status: "sent" } : item
+        )
+      );
+    } catch (err: any) {
+      showToast(err?.message || "Failed to mark notification as unread.", undefined, "error");
+    }
+  };
+
+  const handleDeleteNotifications = async (items: Notification[]) => {
+    if (!currentUser || items.length === 0) return;
+    try {
+      const { deletedCount, dismissedCount } = await deleteOrDismissNotificationsDoc(
+        currentUser,
+        items
+      );
+      const removedIds = new Set(items.map((n) => n.id));
+      setNotifications((prev) => prev.filter((item) => !removedIds.has(item.id)));
+      const totalRemoved = deletedCount + dismissedCount;
+      if (totalRemoved > 0) {
+        showToast(
+          totalRemoved === 1
+            ? deletedCount === 1
+              ? "Notification deleted."
+              : "Notification dismissed."
+            : `Removed ${totalRemoved} notifications.`,
+          undefined,
+          "success"
+        );
+      }
+    } catch (err: any) {
+      showToast(err?.message || "Failed to delete notifications.", undefined, "error");
+      throw err;
     }
   };
 
@@ -1571,8 +1664,14 @@ export default function App() {
 
   const handleSaveNotificationPreferences = async (prefs: NotificationPreference) => {
     if (!currentUser) return;
-    const saved = await saveNotificationPreferencesDoc(currentUser, prefs);
-    setNotificationPreferences(saved);
+    try {
+      const saved = await saveNotificationPreferencesDoc(currentUser, prefs);
+      setNotificationPreferences(saved);
+      showToast("Notification channel preferences saved.", undefined, "success");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to save notification preferences.", undefined, "error");
+      throw err;
+    }
   };
 
   const handleSaveNotificationRule = async (rule: NotificationRule) => {
@@ -1616,6 +1715,8 @@ export default function App() {
       template,
       variables: {
         name: payload.recipientName,
+        role: "Trainer",
+        status: "Approved",
         amount: payload.amountText,
         due_date: new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10),
         batch: payload.batchText,
@@ -1629,7 +1730,14 @@ export default function App() {
       recipientRole: currentUser.role,
       eventUniqueId: `diag-${Date.now()}`,
       link: { tab: "notifications", label: "Notifications" },
-      settings,
+      settings:
+        settings ||
+        ({
+          emailAlertsEnabled: false,
+          emailProvider: "disabled",
+          smsAlertsEnabled: false,
+          smsProvider: "disabled"
+        } as InstituteSettings),
       recipientPreferences: notificationPreferences,
       existingLogs: notificationLogs,
       targetIsDeleted: false
@@ -1774,9 +1882,33 @@ export default function App() {
     };
   };
 
-  const showToast = useCallback((message: string, job?: ExportHistoryRecord) => {
-    setExportToast({ message, job });
-  }, []);
+  const showToast = useCallback(
+    (
+      message: string,
+      job?: ExportHistoryRecord,
+      variant: "success" | "error" = "success"
+    ) => {
+      setExportToast({ message, job, variant });
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!exportToast) return;
+    const timer = setTimeout(() => setExportToast(null), 5000);
+    return () => clearTimeout(timer);
+  }, [exportToast]);
+
+  useEffect(() => {
+    if (!bellDropdownOpen) return;
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (bellDropdownRef.current && !bellDropdownRef.current.contains(e.target as Node)) {
+        setBellDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, [bellDropdownOpen]);
 
   const handleExportCompleted = useCallback(
     async (job: ExportHistoryRecord, message: string) => {
@@ -1951,27 +2083,27 @@ export default function App() {
   // --- 1. INITIALIZING AUTH & WORKSPACE ---
   if (!authReady || loading) {
     return (
-      <div className="min-h-screen erp-network-bg font-sans flex flex-col justify-center items-center p-6 text-slate-300">
+      <div className="min-h-screen erp-network-bg font-sans flex flex-col justify-center items-center p-6 text-[var(--erp-text-secondary)]">
         <div className="w-full max-w-4xl erp-card p-6 sm:p-8 space-y-6">
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <BugSpotterLogo size={36} />
               <div>
-                <h2 className="text-base font-semibold text-white tracking-tight">Initializing Bug Spotter ERP</h2>
-                <p className="text-xs text-slate-400">Verifying session &amp; role clearances...</p>
+                <h2 className="text-base font-semibold text-erp-ink tracking-tight">Initializing Bug Spotter ERP</h2>
+                <p className="text-xs text-erp-muted">Verifying session &amp; role clearances...</p>
               </div>
             </div>
-            <div className="w-7 h-7 rounded-full border-2 border-[#22d3ee] border-t-transparent animate-spin shrink-0" />
+            <div className="w-7 h-7 rounded-full border-2 border-[var(--erp-primary)] border-t-transparent animate-spin shrink-0" />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 animate-pulse">
-            <div className="h-20 rounded-[14px] bg-cyan-400/10 border border-cyan-400/15" />
-            <div className="h-20 rounded-[14px] bg-cyan-400/10 border border-cyan-400/15" />
-            <div className="h-20 rounded-[14px] bg-cyan-400/10 border border-cyan-400/15" />
-            <div className="h-20 rounded-[14px] bg-cyan-400/10 border border-cyan-400/15" />
+            <div className="h-20 rounded-[14px] bg-[var(--erp-primary-soft)] border border-[var(--erp-primary-soft-border)]" />
+            <div className="h-20 rounded-[14px] bg-[var(--erp-primary-soft)] border border-[var(--erp-primary-soft-border)]" />
+            <div className="h-20 rounded-[14px] bg-[var(--erp-primary-soft)] border border-[var(--erp-primary-soft-border)]" />
+            <div className="h-20 rounded-[14px] bg-[var(--erp-primary-soft)] border border-[var(--erp-primary-soft-border)]" />
           </div>
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 animate-pulse">
-            <div className="lg:col-span-8 h-40 rounded-[14px] bg-cyan-400/8 border border-cyan-400/12" />
-            <div className="lg:col-span-4 h-40 rounded-[14px] bg-cyan-400/8 border border-cyan-400/12" />
+            <div className="lg:col-span-8 h-40 rounded-[14px] bg-[var(--erp-bg-subtle)] border border-[var(--erp-border)]" />
+            <div className="lg:col-span-4 h-40 rounded-[14px] bg-[var(--erp-bg-subtle)] border border-[var(--erp-border)]" />
           </div>
         </div>
       </div>
@@ -2001,7 +2133,7 @@ export default function App() {
     return (
       <div className="min-h-screen lg:grid lg:grid-cols-2 font-sans antialiased selection:bg-[#22d3ee] selection:text-[#07121f]">
         {/* LEFT PANEL: Navy-to-teal brand & governance showcase (hidden below 1024px) */}
-        <div className="hidden lg:flex flex-col justify-between erp-network-bg p-10 xl:p-14 relative overflow-hidden border-r border-[rgba(34,211,238,0.16)]">
+        <div className="hidden lg:flex flex-col justify-between erp-login-brand-panel p-10 xl:p-14 relative overflow-hidden border-r border-[rgba(34,211,238,0.16)]">
           {/* Decorative network nodes SVG */}
           <svg
             className="pointer-events-none absolute inset-0 w-full h-full opacity-35"
@@ -2577,19 +2709,19 @@ export default function App() {
         <div className="w-full max-w-md erp-card p-6 sm:p-8 space-y-5 text-center">
           <div className="flex items-center justify-center gap-2 pb-2 border-b border-[var(--erp-border)]">
             <BugSpotterLogo size={26} />
-            <span className="text-sm font-semibold text-white">Bug Spotter ERP</span>
+            <span className="text-sm font-semibold text-erp-ink">Bug Spotter ERP</span>
           </div>
-          <div className="mx-auto w-12 h-12 rounded-[14px] bg-[var(--erp-danger-soft)] border border-[var(--erp-danger-border)] text-[#f87171] flex items-center justify-center">
+          <div className="mx-auto w-12 h-12 rounded-[14px] bg-[var(--erp-danger-soft)] border border-[var(--erp-danger-border)] text-[var(--erp-danger)] flex items-center justify-center">
             <ShieldAlert className="w-6 h-6" />
           </div>
           <div className="space-y-1.5">
-            <h2 className="text-lg font-semibold text-white">Account Disabled</h2>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Signed in as <span className="font-mono text-[#22d3ee]">{currentUser.email}</span>.
+            <h2 className="text-lg font-semibold text-erp-ink">Account Disabled</h2>
+            <p className="text-xs text-erp-muted leading-relaxed">
+              Signed in as <span className="font-mono text-erp-primary">{currentUser.email}</span>.
             </p>
-            <p className="text-xs text-slate-400 leading-relaxed pt-1">
+            <p className="text-xs text-erp-muted leading-relaxed pt-1">
               Your BugSpotter account has been disabled by an administrator. Contact your Super Admin (
-              <span className="text-white">{BOOTSTRAPPED_ADMIN_EMAIL}</span>) to restore access.
+              <span className="text-erp-ink font-medium">{BOOTSTRAPPED_ADMIN_EMAIL}</span>) to restore access.
             </p>
           </div>
 
@@ -2627,24 +2759,24 @@ export default function App() {
 
   // --- 4. AUTHENTICATED ERP DASHBOARD ---
   return (
-    <div className="min-h-screen text-slate-300 font-sans flex antialiased">
+    <div className="min-h-screen text-[var(--erp-text-secondary)] font-sans flex antialiased">
       {/* 2-MINUTE SESSION EXPIRY WARNING MODAL */}
       {showExpiryWarning && (
-        <div className="fixed inset-0 bg-[#040b14]/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 erp-modal-backdrop z-50 flex items-center justify-center p-4">
           <div className="erp-card border-[var(--erp-warning-border)] max-w-md w-full p-6 space-y-4">
             <div className="flex items-center gap-3">
-              <div className="p-2.5 bg-[var(--erp-warning-soft)] text-[#fbbf24] rounded-[12px]">
+              <div className="p-2.5 bg-[var(--erp-warning-soft)] text-[var(--erp-warning)] rounded-[12px]">
                 <AlertTriangle className="w-6 h-6" />
               </div>
               <div>
-                <h3 className="text-base font-semibold text-white">Session Expiring Soon</h3>
-                <p className="text-xs text-slate-400">Inactivity timeout policy</p>
+                <h3 className="text-base font-semibold text-erp-ink">Session Expiring Soon</h3>
+                <p className="text-xs text-erp-muted">Inactivity timeout policy</p>
               </div>
             </div>
 
-            <p className="text-xs text-slate-300 leading-relaxed">
+            <p className="text-xs text-[var(--erp-text-secondary)] leading-relaxed">
               Your session will expire in{" "}
-              <span className="font-mono font-bold text-[#f87171] tabular-nums">
+              <span className="font-mono font-bold text-[var(--erp-danger)] tabular-nums">
                 {Math.floor(sessionTimeLeft / 60)}:{(sessionTimeLeft % 60).toString().padStart(2, "0")}
               </span>
               . Any unsaved form drafts are auto-saved and will be restored if you sign back in.
@@ -2676,10 +2808,10 @@ export default function App() {
         <div className="h-16 px-5 flex items-center gap-3 border-b border-[var(--erp-border)] shrink-0">
           <BugSpotterLogo size={34} />
           <div className="min-w-0">
-            <h1 className="text-base font-semibold text-white tracking-tight truncate">
+            <h1 className="text-base font-semibold text-erp-ink tracking-tight truncate">
               {settings?.instituteName || "Bug Spotter ERP"}
             </h1>
-            <p className="text-[11px] text-slate-400 truncate">
+            <p className="text-[11px] text-erp-muted truncate">
               {isTeacherUser ? "Teacher & Cohort Portal" : "Institute ERP Suite"}
             </p>
           </div>
@@ -2697,10 +2829,10 @@ export default function App() {
                   className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-[12px] text-[13px] font-medium transition-all duration-200 cursor-pointer whitespace-nowrap ${
                     isSelected
                       ? "erp-sidebar-active font-semibold"
-                      : "text-slate-300 hover:text-white hover:bg-cyan-400/10"
+                      : "text-[var(--erp-text-secondary)] hover:text-erp-ink hover:bg-[var(--erp-bg-hover)]"
                   }`}
                 >
-                  <item.icon className={`w-4 h-4 shrink-0 ${isSelected ? "text-white" : "text-slate-400"}`} />
+                  <item.icon className={`w-4 h-4 shrink-0 ${isSelected ? "text-white" : "text-erp-muted"}`} />
                   <span className="truncate">{item.label}</span>
                 </button>
               );
@@ -2725,18 +2857,18 @@ export default function App() {
       {/* MOBILE SIDEBAR MODAL OVERLAY (< 1024px) */}
       {sidebarOpen && (
         <div className="lg:hidden fixed inset-0 z-40 flex">
-          <div className="fixed inset-0 bg-[#040b14]/75 backdrop-blur-sm" onClick={() => setSidebarOpen(false)}></div>
+          <div className="fixed inset-0 erp-modal-backdrop" onClick={() => setSidebarOpen(false)}></div>
           <aside className="relative flex flex-col w-64 erp-glass-sidebar p-4 h-full space-y-5 overflow-y-auto z-10">
             <div className="flex justify-between items-center pb-3 border-b border-[var(--erp-border)]">
               <div className="flex items-center gap-2.5 min-w-0">
                 <BugSpotterLogo size={30} />
-                <span className="text-sm font-semibold text-white truncate">
+                <span className="text-sm font-semibold text-erp-ink truncate">
                   {settings?.instituteName || "Bug Spotter ERP"}
                 </span>
               </div>
               <button
                 onClick={() => setSidebarOpen(false)}
-                className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-cyan-400/10"
+                className="p-1.5 text-erp-muted hover:text-erp-ink rounded-lg hover:bg-[var(--erp-bg-hover)]"
                 aria-label="Close navigation menu"
               >
                 <X className="w-4 h-4" />
@@ -2744,8 +2876,8 @@ export default function App() {
             </div>
 
             <div className="space-y-1 erp-subcard p-3">
-              <span className="text-[11px] block text-slate-400 font-medium">Session expires in</span>
-              <div className="text-xs font-mono font-semibold text-[#22d3ee] tabular-nums">
+              <span className="text-[11px] block text-erp-muted font-medium">Session expires in</span>
+              <div className="text-xs font-mono font-semibold text-erp-primary tabular-nums">
                 {Math.floor(sessionTimeLeft / 60)}:{(sessionTimeLeft % 60).toString().padStart(2, "0")} left
               </div>
             </div>
@@ -2763,10 +2895,10 @@ export default function App() {
                     className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-[12px] text-xs font-medium transition-all duration-200 whitespace-nowrap ${
                       isSelected
                         ? "erp-sidebar-active font-semibold"
-                        : "text-slate-300 hover:text-white hover:bg-cyan-400/10"
+                        : "text-[var(--erp-text-secondary)] hover:text-erp-ink hover:bg-[var(--erp-bg-hover)]"
                     }`}
                   >
-                    <item.icon className={`w-4 h-4 shrink-0 ${isSelected ? "text-white" : "text-slate-400"}`} />
+                    <item.icon className={`w-4 h-4 shrink-0 ${isSelected ? "text-white" : "text-erp-muted"}`} />
                     <span className="truncate">{item.label}</span>
                   </button>
                 );
@@ -2776,7 +2908,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => handleLogout(false)}
-              className="w-full flex items-center justify-center gap-2 px-3 py-2.5 text-xs font-semibold text-slate-200 hover:text-white bg-cyan-400/10 border border-[rgba(34,211,238,0.25)] rounded-[10px] transition-all duration-200"
+              className="w-full flex items-center justify-center gap-2 px-3 py-2.5 text-xs font-semibold erp-btn-secondary"
             >
               <LogOut className="w-4 h-4" />
               <span>Logout</span>
@@ -2788,9 +2920,9 @@ export default function App() {
       {/* RIGHT WORKSPACE COLUMN */}
       <div className="flex-1 flex flex-col min-w-0">
         {restoredDraftBanner && (
-          <div className="bg-[var(--erp-success-soft)] border-b border-[var(--erp-success-border)] text-[#5eead4] px-4 py-2 text-xs flex justify-between items-center font-medium">
+          <div className="bg-[var(--erp-success-soft)] border-b border-[var(--erp-success-border)] text-[var(--erp-success-ink)] px-4 py-2 text-xs flex justify-between items-center font-medium">
             <div className="flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-[#2dd4bf] shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-[var(--erp-success)] shrink-0" />
               <span>{restoredDraftBanner}</span>
             </div>
             <button onClick={() => setRestoredDraftBanner("")} className="font-bold text-xs px-2">
@@ -2799,12 +2931,12 @@ export default function App() {
           </div>
         )}
 
-        {/* TOP BAR: Search left; Notification Bell + User Avatar/Name/Role + Outlined Logout right */}
-        <header className="erp-glass-header sticky top-0 z-30 px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-3">
+        {/* TOP BAR: Search left; Session Timer + Theme Toggle + Notification Bell + User Avatar/Name/Role + Outlined Logout right */}
+        <header className="erp-glass-header bg-[var(--erp-bg-header)] backdrop-blur-none isolate sticky top-0 z-30 px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 flex-1 min-w-0">
             <button
               onClick={() => setSidebarOpen(!sidebarOpen)}
-              className="lg:hidden p-2 text-slate-300 hover:text-white hover:bg-cyan-400/10 rounded-[10px] border border-[var(--erp-border)] transition-colors shrink-0"
+              className="lg:hidden p-2 text-[var(--erp-text-secondary)] hover:text-erp-ink hover:bg-[var(--erp-bg-hover)] rounded-[10px] border border-[var(--erp-border)] transition-colors shrink-0"
               aria-label="Toggle navigation menu"
             >
               {sidebarOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
@@ -2812,7 +2944,7 @@ export default function App() {
 
             <div className="flex lg:hidden items-center gap-2 shrink-0">
               <BugSpotterLogo size={26} />
-              <span className="text-sm font-semibold text-white hidden sm:inline whitespace-nowrap">
+              <span className="text-sm font-semibold text-erp-ink hidden sm:inline whitespace-nowrap">
                 {settings?.instituteName || "Bug Spotter ERP"}
               </span>
             </div>
@@ -2821,7 +2953,7 @@ export default function App() {
             {!isTeacherUser ? (
               <div className="w-full max-w-md">
                 <div className="relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Search className="w-4 h-4 text-erp-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     ref={headerSearchInputRef}
                     type="search"
@@ -2845,7 +2977,7 @@ export default function App() {
                       }}
                       aria-label="Clear search"
                       title="Clear search"
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-white rounded"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-erp-muted hover:text-erp-ink rounded cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -2853,7 +2985,7 @@ export default function App() {
                 </div>
               </div>
             ) : (
-              <div className="hidden lg:block text-xs text-slate-400 font-medium">
+              <div className="hidden lg:block text-xs text-erp-muted font-medium">
                 Teacher &amp; Cohort Portal
               </div>
             )}
@@ -2861,17 +2993,17 @@ export default function App() {
 
           <div className="flex items-center gap-2.5 sm:gap-3.5 shrink-0">
             {/* Session Timer Pill */}
-            <div className="hidden xl:flex items-center gap-2 border border-[var(--erp-border)] bg-[var(--erp-bg-subtle)] rounded-[10px] px-3 py-1.5 text-xs text-slate-300">
+            <div className="hidden xl:flex items-center gap-2 border border-[var(--erp-border)] bg-[var(--erp-bg-subtle)] rounded-[10px] px-3 py-1.5 text-xs text-[var(--erp-text-secondary)]">
               <Clock
                 className={`w-3.5 h-3.5 ${
-                  sessionTimeLeft <= SESSION_WARNING_SECONDS ? "text-[#f87171] animate-pulse" : "text-[#22d3ee]"
+                  sessionTimeLeft <= SESSION_WARNING_SECONDS ? "text-[var(--erp-danger)] animate-pulse" : "text-erp-primary"
                 }`}
               />
               <span className="whitespace-nowrap">
                 Session:{" "}
                 <span
                   className={`font-mono text-xs tabular-nums ${
-                    sessionTimeLeft <= SESSION_WARNING_SECONDS ? "text-[#f87171] font-bold" : "text-[#22d3ee] font-semibold"
+                    sessionTimeLeft <= SESSION_WARNING_SECONDS ? "text-[var(--erp-danger)] font-bold" : "text-erp-primary font-semibold"
                   }`}
                 >
                   {Math.floor(sessionTimeLeft / 60)}:{(sessionTimeLeft % 60).toString().padStart(2, "0")}
@@ -2879,30 +3011,45 @@ export default function App() {
               </span>
             </div>
 
+            {/* Dark / Light Theme Toggle */}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={isDarkMode ? "Switch to light theme" : "Switch to dark theme"}
+              title={isDarkMode ? "Switch to light theme" : "Switch to dark theme"}
+              className="p-2 text-[var(--erp-text-secondary)] hover:text-erp-ink hover:bg-[var(--erp-bg-hover)] rounded-[10px] border border-[var(--erp-border)] transition-all duration-200 shrink-0 cursor-pointer"
+            >
+              {isDarkMode ? (
+                <Sun className="w-4 h-4 text-[#fbbf24]" />
+              ) : (
+                <Moon className="w-4 h-4 text-[var(--erp-primary)]" />
+              )}
+            </button>
+
             {/* Notification Bell */}
-            <div className="relative">
+            <div className="relative" ref={bellDropdownRef}>
               <button
                 type="button"
                 onClick={() => setBellDropdownOpen(!bellDropdownOpen)}
                 aria-label="Notifications"
-                className="p-2 text-slate-300 hover:text-white hover:bg-cyan-400/10 rounded-[10px] border border-[var(--erp-border)] transition-all duration-200 relative shrink-0 cursor-pointer"
+                className="p-2 text-[var(--erp-text-secondary)] hover:text-erp-ink hover:bg-[var(--erp-bg-hover)] rounded-[10px] border border-[var(--erp-border)] transition-all duration-200 relative shrink-0 cursor-pointer"
               >
                 <Bell className="w-4 h-4" />
                 {unreadCount > 0 && (
-                  <span className="absolute -top-1 -right-1 bg-[#f87171] text-[#07121f] font-mono text-[10px] font-bold min-w-4 h-4 px-1 rounded-full flex items-center justify-center">
+                  <span className="absolute -top-1 -right-1 bg-[var(--erp-danger)] text-white font-mono text-[10px] font-bold min-w-4 h-4 px-1 rounded-full flex items-center justify-center">
                     {unreadCount}
                   </span>
                 )}
               </button>
 
               {bellDropdownOpen && (
-                <div className="absolute right-0 mt-3 w-80 sm:w-96 erp-card p-4 overflow-hidden z-40 shadow-2xl">
-                  <div className="flex justify-between items-center mb-3 pb-2 border-b border-[var(--erp-border)]">
+                <div className="absolute right-0 mt-3 w-80 sm:w-96 erp-dropdown bg-[var(--erp-bg-dropdown)] overflow-hidden z-40">
+                  <div className="flex justify-between items-center px-4 pt-3.5 pb-2.5 border-b border-[var(--erp-border)] bg-[var(--erp-bg-dropdown)]">
                     <div>
-                      <span className="text-xs font-semibold text-white block">
+                      <span className="text-xs font-semibold text-erp-ink block">
                         Alerts &amp; Notifications
                       </span>
-                      <span className="text-[10px] text-slate-400">
+                      <span className="text-[10px] text-erp-muted">
                         {unreadCount > 0 ? `${unreadCount} unread` : "All caught up"}
                       </span>
                     </div>
@@ -2910,64 +3057,75 @@ export default function App() {
                       <button
                         type="button"
                         onClick={handleMarkNotificationsRead}
-                        className="text-[11px] text-[#22d3ee] hover:underline font-semibold cursor-pointer"
+                        className="text-[11px] text-erp-primary hover:underline font-semibold cursor-pointer"
                       >
                         Mark all read
                       </button>
                     )}
                   </div>
 
-                  <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+                  <div className="space-y-2 max-h-64 overflow-y-auto px-3 py-2.5 bg-[var(--erp-bg-dropdown)]">
                     {notifications.length > 0 ? (
                       notifications.slice(0, 12).map((notif) => {
                         const actorStr = formatActorAttribution(notif.actorName, notif.actorRole);
+                        const showLink = Boolean(notif.link?.tab && notif.link.tab !== activeTab);
                         return (
                           <div
                             key={notif.id}
-                            className={`text-xs leading-relaxed border-b border-[var(--erp-border)] pb-2.5 last:border-0 flex gap-2 items-start ${
-                              !notif.read ? "bg-[var(--erp-primary-soft)] -mx-1.5 px-1.5 py-1.5 rounded-[8px]" : ""
+                            className={`text-xs leading-relaxed p-2.5 rounded-[10px] border flex gap-2 items-start ${
+                              !notif.read
+                                ? "bg-[var(--erp-primary-soft)] border-[var(--erp-primary-soft-border)]"
+                                : "bg-[var(--erp-bg-subtle)] border-[var(--erp-border)]"
                             }`}
                           >
                             <span
                               className={`w-2 h-2 rounded-full inline-block mt-1.5 shrink-0 ${
                                 !notif.read
                                   ? notif.priority === "critical" || notif.type === "warning"
-                                    ? "bg-[#f87171]"
-                                    : "bg-[#22d3ee]"
-                                  : "bg-slate-600"
+                                    ? "bg-[var(--erp-danger)]"
+                                    : "bg-[var(--erp-primary)]"
+                                  : "bg-[var(--erp-border-strong)]"
                               }`}
                             ></span>
                             <div className="min-w-0 flex-1 space-y-0.5">
                               <div className="flex items-center justify-between gap-2">
-                                <span className="font-semibold text-white truncate">{notif.title}</span>
+                                <span className="font-semibold text-erp-ink truncate">{notif.title}</span>
                                 {notif.category && (
-                                  <span className="text-[9px] px-1.5 py-0.5 rounded-full border border-[var(--erp-border)] bg-[var(--erp-bg-subtle)] text-slate-300 font-semibold shrink-0">
+                                  <span className="text-[9px] px-1.5 py-0.5 rounded-full border border-[var(--erp-border)] bg-[var(--erp-bg-card)] text-[var(--erp-text-secondary)] font-semibold shrink-0">
                                     {notif.category}
                                   </span>
                                 )}
                               </div>
-                              <div className="text-slate-300 text-[11px] font-sans line-clamp-2">
+                              <div className="text-[var(--erp-text-secondary)] text-[11px] font-sans line-clamp-2">
                                 {notif.message}
                               </div>
-                              <div className="flex items-center justify-between gap-2 pt-0.5 text-[10px] text-slate-400">
-                                <span>{actorStr || formatTimestampReadable(notif.timestamp)}</span>
-                                <div className="flex items-center gap-2">
-                                  {notif.link?.tab && (
+                              <div className="flex items-center justify-between gap-2 pt-1 text-[10px] text-erp-muted">
+                                <span className="truncate">{actorStr || formatTimestampReadable(notif.timestamp)}</span>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  {showLink && (
                                     <button
                                       type="button"
                                       onClick={() => handleNavigateNotificationLink(notif.link!)}
-                                      className="text-[#22d3ee] font-semibold hover:underline cursor-pointer"
+                                      className="text-erp-primary font-semibold hover:underline cursor-pointer"
                                     >
-                                      Open
+                                      {formatNotificationLinkLabel(notif.link)}
                                     </button>
                                   )}
-                                  {!notif.read && (
+                                  {!notif.read ? (
                                     <button
                                       type="button"
                                       onClick={() => handleMarkSingleNotificationRead(notif)}
-                                      className="text-white font-semibold hover:underline cursor-pointer"
+                                      className="text-erp-ink font-semibold hover:underline cursor-pointer"
                                     >
                                       Mark read
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleMarkSingleNotificationUnread(notif)}
+                                      className="text-erp-muted font-semibold hover:text-erp-ink hover:underline cursor-pointer"
+                                    >
+                                      Mark unread
                                     </button>
                                   )}
                                 </div>
@@ -2977,11 +3135,11 @@ export default function App() {
                         );
                       })
                     ) : (
-                      <p className="text-xs text-slate-400 py-4 text-center">No notifications right now.</p>
+                      <p className="text-xs text-erp-muted py-4 text-center">No notifications right now.</p>
                     )}
                   </div>
 
-                  <div className="mt-3 pt-2.5 border-t border-[var(--erp-border)] flex items-center justify-between gap-2">
+                  <div className="px-4 py-2.5 border-t border-[var(--erp-border)] bg-[var(--erp-bg-dropdown)] flex items-center justify-between gap-2">
                     {canAccessTab(currentUser.role, "notifications") ? (
                       <button
                         type="button"
@@ -3017,10 +3175,10 @@ export default function App() {
                 {(currentUser.name || "U").charAt(0).toUpperCase()}
               </div>
               <div className="hidden md:block text-left leading-tight">
-                <div className="text-xs font-semibold text-white truncate max-w-[140px]">
+                <div className="text-xs font-semibold text-erp-ink truncate max-w-[140px]">
                   {currentUser.name}
                 </div>
-                <div className="text-[11px] text-slate-400 truncate max-w-[140px]">
+                <div className="text-[11px] text-erp-muted truncate max-w-[140px]">
                   {activeRoleMeta.shortLabel}
                 </div>
               </div>
@@ -3032,7 +3190,7 @@ export default function App() {
               onClick={() => handleLogout(false)}
               title="Log Out Now"
               aria-label="Log Out"
-              className="px-3.5 py-1.5 text-slate-200 hover:text-white hover:bg-cyan-400/10 hover:border-[#22d3ee]/50 rounded-[10px] transition-all duration-200 shrink-0 flex items-center gap-1.5 border border-[var(--erp-border-strong)] text-xs font-semibold cursor-pointer"
+              className="px-3.5 py-1.5 text-[var(--erp-text-secondary)] hover:text-erp-ink hover:bg-[var(--erp-bg-hover)] hover:border-[var(--erp-border-strong)] rounded-[10px] transition-all duration-200 shrink-0 flex items-center gap-1.5 border border-[var(--erp-border-strong)] text-xs font-semibold cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Logout</span>
@@ -3122,6 +3280,7 @@ export default function App() {
                   expenses={expenses}
                   payments={payments}
                   onTriggerReminders={handleTriggerReminders}
+                  isScanningOverdues={scanningOverdues}
                   reminderStatus={reminderAlert}
                 />
               )}
@@ -3331,6 +3490,7 @@ export default function App() {
                   onRefreshHistory={reloadData}
                   onExportCompleted={handleExportCompleted}
                   onExportBackgroundStarted={handleExportBackgroundStarted}
+                  onExportRedownloaded={(job, msg) => showToast(msg, job)}
                 />
               )}
 
@@ -3344,9 +3504,13 @@ export default function App() {
                   notificationLogs={notificationLogs}
                   settings={settings}
                   onTriggerReminders={handleTriggerReminders}
+                  isScanningOverdues={scanningOverdues}
                   reminderStatus={reminderAlert}
+                  currentTab={activeTab}
                   onMarkRead={handleMarkSingleNotificationRead}
+                  onMarkUnread={handleMarkSingleNotificationUnread}
                   onMarkAllRead={handleMarkNotificationsRead}
+                  onDeleteNotifications={handleDeleteNotifications}
                   onNavigateLink={handleNavigateNotificationLink}
                   onSavePreferences={handleSaveNotificationPreferences}
                   onSaveRule={handleSaveNotificationRule}
@@ -3477,7 +3641,7 @@ export default function App() {
 
       {/* Role-Scoped Notification Inbox & Preferences Modal (for Teacher / Read-Only roles without sidebar item) */}
       {bellInboxModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#040b14]/75 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 erp-modal-backdrop">
           <div className="erp-card w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden">
             <div className="px-5 py-4 border-b border-erp-border flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
@@ -3585,15 +3749,44 @@ export default function App() {
                               {notif.category || "System"}
                               {notif.actorName ? ` · Changed by ${notif.actorName}` : ""}
                             </span>
-                            {!notif.read && (
+                            <div className="flex items-center gap-2.5">
+                              {notif.link?.tab && notif.link.tab !== activeTab && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleNavigateNotificationLink(notif.link!)}
+                                  className="text-erp-primary font-semibold hover:underline cursor-pointer"
+                                >
+                                  {formatNotificationLinkLabel(notif.link)}
+                                </button>
+                              )}
+                              {!notif.read ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleMarkSingleNotificationRead(notif)}
+                                  className="text-erp-primary font-semibold hover:underline cursor-pointer"
+                                >
+                                  Mark read
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => handleMarkSingleNotificationUnread(notif)}
+                                  className="text-erp-muted font-semibold hover:text-erp-ink hover:underline cursor-pointer"
+                                >
+                                  Mark unread
+                                </button>
+                              )}
                               <button
                                 type="button"
-                                onClick={() => handleMarkSingleNotificationRead(notif)}
-                                className="text-erp-primary font-semibold hover:underline cursor-pointer"
+                                onClick={() => handleDeleteNotifications([notif])}
+                                className="text-[var(--erp-danger-ink)] font-semibold hover:underline cursor-pointer"
                               >
-                                Mark read
+                                {notif.recipientId?.startsWith("__BROADCAST_") &&
+                                !isSuperAdminRole(effectiveUser?.role)
+                                  ? "Dismiss"
+                                  : "Delete"}
                               </button>
-                            )}
+                            </div>
                           </div>
                         </div>
                       ))}
@@ -3640,17 +3833,30 @@ export default function App() {
         />
       )}
 
-      {/* Export Toast Notification */}
+      {/* Toast Notification */}
       {exportToast && (
-        <div className="fixed bottom-5 right-5 z-50 max-w-sm erp-card p-4 flex items-start gap-3">
-          <CheckCircle2 className="w-4 h-4 text-[var(--erp-success)] shrink-0 mt-0.5" />
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-5 right-5 z-50 max-w-sm erp-dropdown p-4 flex items-start gap-3 ${
+            exportToast.variant === "error"
+              ? "border-[var(--erp-danger-border)]"
+              : "border-[var(--erp-success-border)]"
+          }`}
+        >
+          {exportToast.variant === "error" ? (
+            <AlertTriangle className="w-4 h-4 text-[var(--erp-danger)] shrink-0 mt-0.5" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 text-[var(--erp-success)] shrink-0 mt-0.5" />
+          )}
           <div className="text-xs flex-1 space-y-1.5">
             <div className="font-semibold text-erp-ink">{exportToast.message}</div>
           </div>
           <button
             type="button"
             onClick={() => setExportToast(null)}
-            className="text-erp-muted hover:text-erp-ink text-xs font-bold"
+            aria-label="Dismiss notification"
+            className="text-erp-muted hover:text-erp-ink text-xs font-bold cursor-pointer"
           >
             &times;
           </button>

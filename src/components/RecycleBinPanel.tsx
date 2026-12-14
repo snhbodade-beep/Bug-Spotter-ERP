@@ -545,7 +545,7 @@ export default function RecycleBinPanel({
 
       {/* Permanent Purge Confirmation Modal */}
       {purgeConfirm && canPurge && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#040b14]/75 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 erp-modal-backdrop">
           <div className="erp-card w-full max-w-md p-6 space-y-4">
             <div className="flex items-start gap-3">
               <div className="p-2.5 rounded-[10px] bg-[var(--erp-danger-soft)] text-[var(--erp-danger)] shrink-0">

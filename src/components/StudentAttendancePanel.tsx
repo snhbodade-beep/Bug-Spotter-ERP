@@ -24,6 +24,7 @@ import {
 import ExcelJS from "exceljs";
 import { Batch, Course, InstituteSettings, Student, StudentAttendanceSummary } from "../types";
 import SafeChartContainer from "./SafeChartContainer";
+import { useIsDarkMode } from "../utils/useIsDarkMode";
 
 export function getAttendanceThresholds(settings?: InstituteSettings | null): {
   green: number;
@@ -171,6 +172,7 @@ export function StudentAttendanceTab({
   canEdit,
   onSaveMonthlySummary
 }: StudentAttendanceTabProps) {
+  const isDark = useIsDarkMode();
   const defaultMonth = useMemo(() => {
     const existing = summaries
       .filter((s) => s.studentId === student.id)
@@ -349,27 +351,33 @@ export function StudentAttendanceTab({
         {chartData.length > 0 ? (
           <SafeChartContainer minHeight={190} className="h-48">
             <BarChart data={chartData} margin={{ top: 10, right: 14, left: -12, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--erp-border)" vertical={false} />
+              <CartesianGrid
+                strokeDasharray="3 3"
+                stroke={isDark ? "rgba(148, 163, 184, 0.14)" : "rgba(100, 116, 139, 0.16)"}
+                vertical={false}
+              />
               <XAxis
                 dataKey="month"
-                tick={{ fontSize: 11, fill: "var(--erp-muted)" }}
+                tick={{ fontSize: 11, fill: isDark ? "#94a3b8" : "#475569" }}
                 axisLine={false}
                 tickLine={false}
               />
               <YAxis
                 domain={[0, 100]}
-                tick={{ fontSize: 11, fill: "var(--erp-muted)" }}
+                tick={{ fontSize: 11, fill: isDark ? "#94a3b8" : "#475569" }}
                 axisLine={false}
                 tickLine={false}
                 unit="%"
               />
               <Tooltip
                 contentStyle={{
-                  backgroundColor: "rgba(7, 18, 31, 0.94)",
-                  borderColor: "rgba(34, 211, 238, 0.26)",
+                  backgroundColor: isDark ? "#07121f" : "#ffffff",
+                  borderColor: isDark ? "rgba(34, 211, 238, 0.26)" : "#cbd5e1",
                   borderRadius: "12px",
-                  color: "#f8fafc",
-                  boxShadow: "0 12px 30px rgba(2, 6, 23, 0.55)",
+                  color: isDark ? "#ffffff" : "#0f172a",
+                  boxShadow: isDark
+                    ? "0 12px 30px rgba(2, 6, 23, 0.55)"
+                    : "0 10px 25px rgba(15, 23, 42, 0.12)",
                   fontSize: "12px"
                 }}
                 formatter={(value: any, _name: any, item: any) => [
@@ -379,13 +387,13 @@ export function StudentAttendanceTab({
               />
               <ReferenceLine
                 y={thresholds.green}
-                stroke="#2dd4bf"
+                stroke={isDark ? "#2dd4bf" : "#0d9488"}
                 strokeDasharray="4 4"
                 strokeWidth={1.5}
               />
               <ReferenceLine
                 y={thresholds.amber}
-                stroke="#fbbf24"
+                stroke={isDark ? "#fbbf24" : "#d97706"}
                 strokeDasharray="4 4"
                 strokeWidth={1.5}
               />

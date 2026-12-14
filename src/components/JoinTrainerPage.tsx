@@ -182,8 +182,8 @@ export default function JoinTrainerPage({
               <BugSpotterLogo size={28} />
             </div>
             <div>
-              <h1 className="text-lg font-semibold text-white tracking-tight">Join as Trainer / Faculty</h1>
-              <p className="text-xs text-slate-400">
+              <h1 className="text-lg font-semibold text-erp-ink tracking-tight">Join as Trainer / Faculty</h1>
+              <p className="text-xs text-erp-muted">
                 Bug Spotter ERP &middot; Submit your teaching profile for administrator approval
               </p>
             </div>
@@ -192,33 +192,33 @@ export default function JoinTrainerPage({
           <button
             type="button"
             onClick={onBackToSignIn}
-            className="text-xs text-slate-300 hover:text-white font-semibold inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] erp-btn-secondary shrink-0 cursor-pointer"
+            className="text-xs font-semibold inline-flex items-center gap-1.5 px-3 py-1.5 erp-btn-secondary shrink-0 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" /> Sign In
           </button>
         </div>
 
         {hasInvite ? (
-          <div className="bg-[var(--erp-success-soft)] border border-[var(--erp-success-border)] rounded-[10px] p-3 text-xs text-slate-200 flex items-start gap-2.5">
-            <CheckCircle2 className="w-4 h-4 text-[#2dd4bf] shrink-0 mt-0.5" />
+          <div className="bg-[var(--erp-success-soft)] border border-[var(--erp-success-border)] rounded-[10px] p-3 text-xs text-[var(--erp-text-secondary)] flex items-start gap-2.5">
+            <CheckCircle2 className="w-4 h-4 text-[var(--erp-success)] shrink-0 mt-0.5" />
             <div>
-              <span className="font-semibold text-white">Admin Invitation Detected:</span> Complete your profile below to link your application to invitation{" "}
-              <code className="font-mono text-[#5eead4]">{inviteContext?.inviteId}</code>. Your account remains in{" "}
-              <strong className="text-white">Pending</strong> status until an admin reviews and assigns batches.
+              <span className="font-semibold text-erp-ink">Admin Invitation Detected:</span> Complete your profile below to link your application to invitation{" "}
+              <code className="font-mono text-[var(--erp-success-ink)]">{inviteContext?.inviteId}</code>. Your account remains in{" "}
+              <strong className="text-erp-ink">Pending</strong> status until an admin reviews and assigns batches.
             </div>
           </div>
         ) : (
-          <div className="erp-subcard p-3 text-[11px] text-slate-300 flex items-start gap-2.5">
-            <ShieldCheck className="w-4 h-4 text-[#2dd4bf] shrink-0 mt-0.5" />
+          <div className="erp-subcard p-3 text-[11px] text-[var(--erp-text-secondary)] flex items-start gap-2.5">
+            <ShieldCheck className="w-4 h-4 text-[var(--erp-success)] shrink-0 mt-0.5" />
             <span>
-              New trainer accounts always enter <strong className="text-white">Pending</strong> verification. An administrator must approve your application and assign cohorts before portal access is enabled.
+              New trainer accounts always enter <strong className="text-erp-ink">Pending</strong> verification. An administrator must approve your application and assign cohorts before portal access is enabled.
             </span>
           </div>
         )}
 
         {error && (
-          <div className="bg-[var(--erp-danger-soft)] border border-[var(--erp-danger-border)] text-[#fca5a5] text-xs rounded-[10px] p-3 flex gap-2 items-start font-semibold">
-            <ShieldAlert className="w-4 h-4 text-[#f87171] shrink-0 mt-0.5" />
+          <div className="bg-[var(--erp-danger-soft)] border border-[var(--erp-danger-border)] text-[var(--erp-danger-ink)] text-xs rounded-[10px] p-3 flex gap-2 items-start font-semibold">
+            <ShieldAlert className="w-4 h-4 text-[var(--erp-danger)] shrink-0 mt-0.5" />
             <span>{error}</span>
           </div>
         )}
@@ -226,11 +226,11 @@ export default function JoinTrainerPage({
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div className="space-y-1.5">
-              <label className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider block">
+              <label className="text-[11px] font-semibold text-[var(--erp-text-secondary)] uppercase tracking-wider block">
                 Full Name *
               </label>
               <div className="relative">
-                <UserIcon className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <UserIcon className="w-4 h-4 text-erp-muted absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   required
@@ -243,11 +243,11 @@ export default function JoinTrainerPage({
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider block">
+              <label className="text-[11px] font-semibold text-[var(--erp-text-secondary)] uppercase tracking-wider block">
                 Email Address *
               </label>
               <div className="relative">
-                <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Mail className="w-4 h-4 text-erp-muted absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="email"
                   required
@@ -263,11 +263,11 @@ export default function JoinTrainerPage({
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider block">
+              <label className="text-[11px] font-semibold text-[var(--erp-text-secondary)] uppercase tracking-wider block">
                 Phone Number *
               </label>
               <div className="relative">
-                <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Phone className="w-4 h-4 text-erp-muted absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="tel"
                   required
@@ -280,11 +280,11 @@ export default function JoinTrainerPage({
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider block">
+              <label className="text-[11px] font-semibold text-[var(--erp-text-secondary)] uppercase tracking-wider block">
                 Highest Qualification *
               </label>
               <div className="relative">
-                <Award className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Award className="w-4 h-4 text-erp-muted absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   required
@@ -297,7 +297,7 @@ export default function JoinTrainerPage({
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider block">
+              <label className="text-[11px] font-semibold text-[var(--erp-text-secondary)] uppercase tracking-wider block">
                 Core Skills (comma separated) *
               </label>
               <input
@@ -311,11 +311,11 @@ export default function JoinTrainerPage({
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider block">
+              <label className="text-[11px] font-semibold text-[var(--erp-text-secondary)] uppercase tracking-wider block">
                 Teaching / Industry Experience (Years) *
               </label>
               <div className="relative">
-                <Briefcase className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Briefcase className="w-4 h-4 text-erp-muted absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="number"
                   required
@@ -331,7 +331,7 @@ export default function JoinTrainerPage({
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider block">
+            <label className="text-[11px] font-semibold text-[var(--erp-text-secondary)] uppercase tracking-wider block">
               Experience Summary (Optional)
             </label>
             <textarea
@@ -347,9 +347,9 @@ export default function JoinTrainerPage({
           {/* Photo & Resume Uploads */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div className="erp-subcard p-3 space-y-2">
-              <label className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider flex items-center justify-between">
+              <label className="text-[11px] font-semibold text-[var(--erp-text-secondary)] uppercase tracking-wider flex items-center justify-between">
                 <span>Profile Photo (Max 2 MB)</span>
-                {photoFile && <span className="text-[#2dd4bf] font-normal lowercase">attached</span>}
+                {photoFile && <span className="text-[var(--erp-success-ink)] font-normal lowercase">attached</span>}
               </label>
               <div className="flex items-center gap-3">
                 {photoPreviewUrl ? (
@@ -359,7 +359,7 @@ export default function JoinTrainerPage({
                     className="w-10 h-10 rounded-[10px] object-cover border border-[var(--erp-border)] shrink-0"
                   />
                 ) : (
-                  <div className="w-10 h-10 rounded-[10px] bg-[var(--erp-primary-soft)] border border-[var(--erp-primary-soft-border)] flex items-center justify-center text-[#22d3ee] shrink-0">
+                  <div className="w-10 h-10 rounded-[10px] bg-[var(--erp-primary-soft)] border border-[var(--erp-primary-soft-border)] flex items-center justify-center text-erp-primary shrink-0">
                     <Upload className="w-4 h-4" />
                   </div>
                 )}
@@ -367,18 +367,18 @@ export default function JoinTrainerPage({
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
                   onChange={handlePhotoChange}
-                  className="text-[11px] text-slate-400 file:mr-2 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:text-[11px] file:font-semibold file:bg-[#0ea5e9] file:text-white hover:file:bg-[#22d3ee] cursor-pointer w-full"
+                  className="text-[11px] text-erp-muted file:mr-2 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:text-[11px] file:font-semibold file:bg-[var(--erp-primary)] file:text-white hover:file:bg-[var(--erp-primary-hover)] cursor-pointer w-full"
                 />
               </div>
             </div>
 
             <div className="erp-subcard p-3 space-y-2">
-              <label className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider flex items-center justify-between">
+              <label className="text-[11px] font-semibold text-[var(--erp-text-secondary)] uppercase tracking-wider flex items-center justify-between">
                 <span>Resume / CV (PDF/DOC, Max 5 MB)</span>
-                {resumeFile && <span className="text-[#2dd4bf] font-normal lowercase">attached</span>}
+                {resumeFile && <span className="text-[var(--erp-success-ink)] font-normal lowercase">attached</span>}
               </label>
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-[10px] bg-[var(--erp-primary-soft)] border border-[var(--erp-primary-soft-border)] flex items-center justify-center text-[#22d3ee] shrink-0">
+                <div className="w-10 h-10 rounded-[10px] bg-[var(--erp-primary-soft)] border border-[var(--erp-primary-soft-border)] flex items-center justify-center text-erp-primary shrink-0">
                   <FileText className="w-4 h-4" />
                 </div>
                 <div className="min-w-0 flex-1">
@@ -386,10 +386,10 @@ export default function JoinTrainerPage({
                     type="file"
                     accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                     onChange={handleResumeChange}
-                    className="text-[11px] text-slate-400 file:mr-2 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:text-[11px] file:font-semibold file:bg-[#0ea5e9] file:text-white hover:file:bg-[#22d3ee] cursor-pointer w-full"
+                    className="text-[11px] text-erp-muted file:mr-2 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:text-[11px] file:font-semibold file:bg-[var(--erp-primary)] file:text-white hover:file:bg-[var(--erp-primary-hover)] cursor-pointer w-full"
                   />
                   {resumeFile && (
-                    <div className="text-[10px] text-slate-400 truncate mt-1 font-mono">
+                    <div className="text-[10px] text-erp-muted truncate mt-1 font-mono">
                       {resumeFile.name} ({Math.max(1, Math.round(resumeFile.size / 1024))} KB)
                     </div>
                   )}
@@ -400,11 +400,11 @@ export default function JoinTrainerPage({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div className="space-y-1.5">
-              <label className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider block">
+              <label className="text-[11px] font-semibold text-[var(--erp-text-secondary)] uppercase tracking-wider block">
                 Password *
               </label>
               <div className="relative">
-                <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Lock className="w-4 h-4 text-erp-muted absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type={showPassword ? "text" : "password"}
                   required
@@ -419,7 +419,7 @@ export default function JoinTrainerPage({
                   type="button"
                   onClick={() => setShowPassword((prev) => !prev)}
                   aria-label={showPassword ? "Hide password" : "Show password"}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-erp-muted hover:text-erp-ink p-1"
                 >
                   {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                 </button>
@@ -427,11 +427,11 @@ export default function JoinTrainerPage({
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider block">
+              <label className="text-[11px] font-semibold text-[var(--erp-text-secondary)] uppercase tracking-wider block">
                 Confirm Password *
               </label>
               <div className="relative">
-                <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Lock className="w-4 h-4 text-erp-muted absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type={showPassword ? "text" : "password"}
                   required

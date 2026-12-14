@@ -263,6 +263,7 @@ export interface Notification extends SoftDeleteFields {
   updatedAt?: any;
   read: boolean;
   readAt?: string;
+  dismissedBy?: string[];
   dedupeKey?: string;
   ruleId?: string;
   actorUid?: string;
@@ -695,6 +696,7 @@ export interface ExportHistoryRecord {
   format: ExportFormat;
   scope: ExportScope;
   filters: ExportFilters;
+  selectedIdsByModule?: Partial<Record<ExportModuleId, string[]>>;
   selectedColumnsByModule: Partial<Record<ExportModuleId, string[]>>;
   includeSensitive: boolean;
   rowCount: number;

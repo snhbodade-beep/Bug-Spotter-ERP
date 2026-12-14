@@ -1020,7 +1020,7 @@ export default function CourseBatchModule({
       {/* MODAL: SOFT DELETE COURSE OR BATCH */}
       {softDeleteTarget && (
         <div
-          className="fixed inset-0 bg-[#040b14]/75 backdrop-blur-sm flex items-center justify-center p-4 z-50"
+          className="fixed inset-0 erp-modal-backdrop flex items-center justify-center p-4 z-50"
           role="dialog"
           aria-modal="true"
         >

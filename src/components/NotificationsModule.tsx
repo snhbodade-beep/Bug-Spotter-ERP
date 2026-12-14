@@ -23,7 +23,8 @@ import {
   Megaphone,
   RotateCcw,
   Play,
-  Users
+  Users,
+  Trash2
 } from "lucide-react";
 import {
   Batch,
@@ -47,8 +48,6 @@ import {
   BroadcastAudienceType,
   CRITICAL_NOTIFICATION_CATEGORIES,
   DEFAULT_DAILY_SMS_CAP,
-  DEFAULT_NOTIFICATION_RULES,
-  DEFAULT_NOTIFICATION_TEMPLATES,
   DEFAULT_QUIET_HOURS_END,
   DEFAULT_QUIET_HOURS_START,
   NOTIFICATION_CATEGORIES,
@@ -56,9 +55,13 @@ import {
   buildDeliveryLogsCsv,
   filterDeliveryLogs,
   formatActorAttribution,
+  formatDeliveryLogProvider,
+  formatNotificationLinkLabel,
   getSmsAllowanceStatus,
   isWithinQuietHours,
   mergeNotificationPreferences,
+  mergeNotificationRulesWithDefaults,
+  mergeNotificationTemplatesWithDefaults,
   renderTemplateString,
   resolveBroadcastTargets,
   summarizeDeliveryLogs
@@ -69,7 +72,16 @@ import type {
 } from "../services/broadcastNotifications";
 import { formatTimestampReadable, isAdminOrSuperRole, isSuperAdminRole } from "../utils/rbac";
 
-const TEMPLATE_VARIABLES = ["name", "amount", "due_date", "batch", "course", "month"] as const;
+const TEMPLATE_VARIABLES = [
+  "name",
+  "role",
+  "status",
+  "amount",
+  "due_date",
+  "batch",
+  "course",
+  "month"
+] as const;
 
 export function getPriorityBadgeClass(priority?: NotificationPriority): string {
   switch (priority) {
@@ -310,9 +322,13 @@ interface NotificationsModuleProps {
   notificationLogs?: NotificationLog[];
   settings?: InstituteSettings | null;
   onTriggerReminders: () => void;
+  isScanningOverdues?: boolean;
   reminderStatus: string;
+  currentTab?: string;
   onMarkRead?: (notification: Notification) => Promise<void>;
+  onMarkUnread?: (notification: Notification) => Promise<void>;
   onMarkAllRead?: () => Promise<void>;
+  onDeleteNotifications?: (notifications: Notification[]) => Promise<void>;
   onNavigateLink?: (link: NonNullable<Notification["link"]>) => void;
   onSavePreferences?: (prefs: NotificationPreference) => Promise<void>;
   onSaveRule?: (rule: NotificationRule) => Promise<void>;
@@ -372,9 +388,13 @@ export default function NotificationsModule({
   notificationLogs = [],
   settings,
   onTriggerReminders,
+  isScanningOverdues = false,
   reminderStatus,
+  currentTab = "notifications",
   onMarkRead,
+  onMarkUnread,
   onMarkAllRead,
+  onDeleteNotifications,
   onNavigateLink,
   onSavePreferences,
   onSaveRule,
@@ -400,8 +420,11 @@ export default function NotificationsModule({
   const isAdminViewer = currentUser ? isAdminOrSuperRole(currentUser.role) : true;
   const isSuperAdmin = canManageRules ?? (currentUser ? isSuperAdminRole(currentUser.role) : false);
 
-  const activeRules = rules && rules.length > 0 ? rules : DEFAULT_NOTIFICATION_RULES;
-  const activeTemplates = templates && templates.length > 0 ? templates : DEFAULT_NOTIFICATION_TEMPLATES;
+  const activeRules = useMemo(() => mergeNotificationRulesWithDefaults(rules), [rules]);
+  const activeTemplates = useMemo(
+    () => mergeNotificationTemplatesWithDefaults(templates),
+    [templates]
+  );
 
   const [subTab, setSubTab] = useState<NotificationsSubTab>("inbox");
   const [categoryFilter, setCategoryFilter] = useState<"All" | "Unread" | NotificationCategory>("All");
@@ -409,6 +432,8 @@ export default function NotificationsModule({
   const [notifSearch, setNotifSearch] = useState("");
   const [selectedNotifIds, setSelectedNotifIds] = useState<string[]>([]);
   const [markingId, setMarkingId] = useState<string | null>(null);
+  const [deletingIds, setDeletingIds] = useState<string[]>([]);
+  const [clearingSelected, setClearingSelected] = useState(false);
   const [markingAll, setMarkingAll] = useState(false);
 
   // Rule & template editor state
@@ -475,6 +500,11 @@ export default function NotificationsModule({
       setTemplateDraft({ ...match });
     }
   }, [selectedTemplateId, activeTemplates]);
+
+  useEffect(() => {
+    const idSet = new Set(notifications.map((n) => n.id));
+    setSelectedNotifIds((prev) => prev.filter((id) => idSet.has(id)));
+  }, [notifications]);
 
   const unreadCount = useMemo(() => notifications.filter((n) => !n.read).length, [notifications]);
 
@@ -627,6 +657,48 @@ export default function NotificationsModule({
     }
   };
 
+  const handleMarkSingleUnread = async (notif: Notification) => {
+    if (!onMarkUnread || !notif.read || markingId) return;
+    setMarkingId(notif.id);
+    try {
+      await onMarkUnread(notif);
+    } finally {
+      setMarkingId(null);
+    }
+  };
+
+  const handleDeleteSingle = async (notif: Notification) => {
+    if (!onDeleteNotifications || deletingIds.includes(notif.id)) return;
+    setDeletingIds((prev) => [...prev, notif.id]);
+    try {
+      await onDeleteNotifications([notif]);
+      setSelectedNotifIds((prev) => prev.filter((id) => id !== notif.id));
+    } finally {
+      setDeletingIds((prev) => prev.filter((id) => id !== notif.id));
+    }
+  };
+
+  const handleClearSelected = async () => {
+    if (selectedNotifIds.length === 0) return;
+    if (!onDeleteNotifications) {
+      setSelectedNotifIds([]);
+      return;
+    }
+    const targetSet = new Set(selectedNotifIds);
+    const items = notifications.filter((n) => targetSet.has(n.id));
+    if (items.length === 0) {
+      setSelectedNotifIds([]);
+      return;
+    }
+    setClearingSelected(true);
+    try {
+      await onDeleteNotifications(items);
+      setSelectedNotifIds([]);
+    } finally {
+      setClearingSelected(false);
+    }
+  };
+
   const handleMarkAll = async () => {
     if (!onMarkAllRead || markingAll || unreadCount === 0) return;
     setMarkingAll(true);
@@ -737,7 +809,13 @@ export default function NotificationsModule({
         }
         if (res.skipped.length > 0) {
           parts.push(
-            `Skipped (${res.skipped.map((s) => `${s.channel}: ${s.reason}`).join("; ")})`
+            res.skipped
+              .map((s) =>
+                s.reason.toLowerCase().includes("dry-run")
+                  ? `${s.channel}: skipped (dry-run)`
+                  : `${s.channel}: skipped (${s.reason})`
+              )
+              .join(" | ")
           );
         }
         setTestResultMsg(parts.join(" | ") || "Notification check finished.");
@@ -860,7 +938,7 @@ export default function NotificationsModule({
 
   const handleDownloadDeliveryLogsCsv = async () => {
     if (filteredLogs.length === 0) return;
-    const csvContent = buildDeliveryLogsCsv(filteredLogs);
+    const csvContent = buildDeliveryLogsCsv(filteredLogs, settings);
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -1074,7 +1152,7 @@ export default function NotificationsModule({
                 </select>
               </div>
 
-              {onOpenExport && filteredNotifs.length > 0 && (
+              {(onDeleteNotifications || onOpenExport) && filteredNotifs.length > 0 && (
                 <div className="flex items-center justify-between text-[11px] text-erp-muted">
                   <label className="inline-flex items-center gap-1.5 cursor-pointer">
                     <input
@@ -1090,10 +1168,12 @@ export default function NotificationsModule({
                   {selectedNotifIds.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => setSelectedNotifIds([])}
-                      className="text-erp-primary font-semibold hover:underline tabular-nums"
+                      disabled={clearingSelected}
+                      onClick={handleClearSelected}
+                      className="text-[var(--erp-danger-ink)] font-semibold hover:underline inline-flex items-center gap-1 tabular-nums cursor-pointer disabled:opacity-50"
                     >
-                      Clear ({selectedNotifIds.length})
+                      <Trash2 className="w-3 h-3" />
+                      <span>{clearingSelected ? "Deleting..." : `Clear (${selectedNotifIds.length})`}</span>
                     </button>
                   )}
                 </div>
@@ -1108,6 +1188,12 @@ export default function NotificationsModule({
                       notif.priority === "high";
                     const isSuccess = notif.type === "success";
                     const actorLabel = formatActorAttribution(notif.actorName, notif.actorRole);
+                    const isSharedBroadcast = Boolean(
+                      notif.recipientId?.startsWith("__BROADCAST_") && !isSuperAdmin
+                    );
+                    const showActionLink = Boolean(
+                      notif.link?.tab && onNavigateLink && notif.link.tab !== currentTab
+                    );
 
                     return (
                       <div
@@ -1120,7 +1206,7 @@ export default function NotificationsModule({
                             : "bg-[var(--erp-bg-subtle)] border-erp-border text-erp-ink opacity-90"
                         }`}
                       >
-                        {onOpenExport && (
+                        {(onDeleteNotifications || onOpenExport) && (
                           <input
                             type="checkbox"
                             aria-label={`Select notification ${notif.title}`}
@@ -1194,14 +1280,14 @@ export default function NotificationsModule({
                               )}
                             </div>
 
-                            <div className="flex items-center gap-2">
-                              {notif.link?.tab && onNavigateLink && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              {showActionLink && (
                                 <button
                                   type="button"
-                                  onClick={() => onNavigateLink(notif.link!)}
+                                  onClick={() => onNavigateLink!(notif.link!)}
                                   className="text-[11px] font-semibold text-erp-primary hover:underline inline-flex items-center gap-1 cursor-pointer"
                                 >
-                                  <span>Open {notif.link.label || notif.link.tab}</span>
+                                  <span>{formatNotificationLinkLabel(notif.link)}</span>
                                   <ExternalLink className="w-3 h-3" />
                                 </button>
                               )}
@@ -1213,6 +1299,33 @@ export default function NotificationsModule({
                                   className="erp-btn-secondary px-2 py-1 text-[10px] font-semibold cursor-pointer disabled:opacity-50"
                                 >
                                   {markingId === notif.id ? "Marking..." : "Mark Read"}
+                                </button>
+                              )}
+                              {notif.read && onMarkUnread && (
+                                <button
+                                  type="button"
+                                  disabled={markingId === notif.id}
+                                  onClick={() => handleMarkSingleUnread(notif)}
+                                  className="erp-btn-secondary px-2 py-1 text-[10px] font-semibold cursor-pointer disabled:opacity-50"
+                                >
+                                  {markingId === notif.id ? "Updating..." : "Mark Unread"}
+                                </button>
+                              )}
+                              {onDeleteNotifications && (
+                                <button
+                                  type="button"
+                                  disabled={deletingIds.includes(notif.id)}
+                                  onClick={() => handleDeleteSingle(notif)}
+                                  className="px-2 py-1 rounded-[8px] border border-[var(--erp-danger-border)] bg-[var(--erp-danger-soft)] text-[var(--erp-danger-ink)] text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer hover:opacity-90 disabled:opacity-50"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>
+                                    {deletingIds.includes(notif.id)
+                                      ? "Removing..."
+                                      : isSharedBroadcast
+                                      ? "Dismiss"
+                                      : "Delete"}
+                                  </span>
                                 </button>
                               )}
                             </div>
@@ -1248,10 +1361,14 @@ export default function NotificationsModule({
 
                 <button
                   type="button"
+                  disabled={isScanningOverdues}
                   onClick={onTriggerReminders}
-                  className="erp-btn-primary w-full py-2.5 text-xs font-semibold block text-center cursor-pointer"
+                  className="erp-btn-primary w-full py-2.5 text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
                 >
-                  Run Fee Due &amp; Overdue Reminder Scan
+                  {isScanningOverdues && <Clock className="w-3.5 h-3.5 animate-spin shrink-0" />}
+                  <span>
+                    {isScanningOverdues ? "Scanning Overdues..." : "Run Fee Due & Overdue Reminder Scan"}
+                  </span>
                 </button>
 
                 {reminderStatus && (
@@ -1439,7 +1556,9 @@ export default function NotificationsModule({
 
           <div className="erp-card p-6 space-y-4">
             <div className="border-b border-erp-border pb-3">
-              <h3 className="text-base font-bold text-erp-ink">Trigger Matrix ({activeRules.length} Rules)</h3>
+              <h3 className="text-base font-bold text-erp-ink">
+                Trigger Matrix ({activeRules.length === 1 ? "1 Rule" : `${activeRules.length} Rules`})
+              </h3>
               <p className="text-xs text-erp-muted">
                 Event-driven and scheduled notification rules with priority, deduplication window, and quiet hours.
               </p>
@@ -1666,6 +1785,8 @@ export default function NotificationsModule({
                   <div className="font-bold text-erp-ink">
                     {renderTemplateString(templateDraft.inAppTitle, {
                       name: "Riya Verma",
+                      role: "Trainer",
+                      status: "Approved",
                       amount: "₹12,500",
                       due_date: "2026-04-15",
                       batch: "SDET-Morning",
@@ -1676,6 +1797,8 @@ export default function NotificationsModule({
                   <div className="text-erp-muted">
                     {renderTemplateString(templateDraft.inAppBody, {
                       name: "Riya Verma",
+                      role: "Trainer",
+                      status: "Approved",
                       amount: "₹12,500",
                       due_date: "2026-04-15",
                       batch: "SDET-Morning",
@@ -2430,7 +2553,7 @@ export default function NotificationsModule({
                         </td>
                         <td className="p-3 font-mono text-[10px] text-erp-muted">
                           <div>
-                            {entry.provider || "in_app"} ({entry.attempts} try)
+                            {formatDeliveryLogProvider(entry, settings)} ({entry.attempts} try)
                           </div>
                           {entry.dedupeKey && <div className="truncate max-w-[160px]">{entry.dedupeKey}</div>}
                         </td>
