@@ -1186,24 +1186,18 @@ export default function App() {
 
   const handleAddExpense = async (payload: any) => {
     if (!currentUser || !canCreate) return;
-    try {
-      await createExpenseDoc(currentUser, payload);
-      await reloadData();
-    } catch (err) {
-      setAsyncError(err instanceof Error ? err : new Error(String(err)));
-    }
+    await createExpenseDoc(currentUser, payload);
+    await reloadData();
   };
 
   const handleUpdateExpense = async (id: string, payload: any) => {
     if (!currentUser) return;
     const target = expenses.find((e) => e.id === id);
-    if (!canEditRecord(currentUser, target)) return;
-    try {
-      await updateExpenseDoc(currentUser, id, payload, staffNotificationContext);
-      await reloadData();
-    } catch (err) {
-      setAsyncError(err instanceof Error ? err : new Error(String(err)));
+    if (!canEditRecord(currentUser, target)) {
+      throw new Error("You do not have permission to edit this expense.");
     }
+    await updateExpenseDoc(currentUser, id, payload, staffNotificationContext);
+    await reloadData();
   };
 
   const handleDeleteExpense = async (id: string) => {
@@ -3449,6 +3443,7 @@ export default function App() {
                   onAddExpense={handleAddExpense}
                   onUpdateExpense={handleUpdateExpense}
                   onDeleteExpense={handleDeleteExpense}
+                  onNotify={(msg, variant) => showToast(msg, undefined, variant)}
                   canWrite={canCreate}
                   draftUserEmail={currentUser.email}
                   onOpenExport={

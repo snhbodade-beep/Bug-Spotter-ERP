@@ -605,7 +605,7 @@ service cloud.firestore {
 
     function isValidExpense(data) {
       return data.keys().hasAll(['id', 'date', 'category', 'amount', 'vendor', 'paidTo', 'description', 'paymentMethod', 'status', 'addedBy', 'createdByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'date', 'category', 'amount', 'vendor', 'paidTo', 'description', 'paymentMethod', 'referenceNumber', 'status', 'uploadedBill', 'addedBy', 'linkedPayrollId', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'date', 'category', 'amount', 'vendor', 'paidTo', 'description', 'paymentMethod', 'referenceNumber', 'status', 'uploadedBill', 'billUrl', 'billFileName', 'billMimeType', 'addedBy', 'linkedPayrollId', 'createdByUid', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && data.date is string && data.date.size() <= 40
         && data.category in ['Rent', 'Office Rent', 'Salaries', 'Trainer Salaries', 'Marketing', 'Utilities', 'Electricity', 'Internet', 'Cloud & Software', 'Software Subscription', 'Office Supplies', 'Travel', 'Miscellaneous']
@@ -616,7 +616,10 @@ service cloud.firestore {
         && data.paymentMethod in ['UPI', 'Cash', 'Bank Transfer', 'Card', 'Cheque']
         && (!data.keys().hasAny(['referenceNumber']) || (data.referenceNumber is string && data.referenceNumber.size() <= 120))
         && data.status in ['Paid', 'Pending']
-        && (!data.keys().hasAny(['uploadedBill']) || (data.uploadedBill is string && data.uploadedBill.size() <= 200))
+        && (!data.keys().hasAny(['uploadedBill']) || (data.uploadedBill is string && data.uploadedBill.size() <= 240))
+        && (!data.keys().hasAny(['billUrl']) || (data.billUrl is string && data.billUrl.size() <= 2000))
+        && (!data.keys().hasAny(['billFileName']) || (data.billFileName is string && data.billFileName.size() <= 240))
+        && (!data.keys().hasAny(['billMimeType']) || (data.billMimeType is string && data.billMimeType.size() <= 120))
         && data.addedBy is string && data.addedBy.size() <= 160
         && (!data.keys().hasAny(['linkedPayrollId']) || isValidId(data.linkedPayrollId))
         && isValidId(data.createdByUid)
@@ -1842,7 +1845,7 @@ service cloud.firestore {
             && incoming().createdAt == existing().createdAt
             && incoming().updatedAt == request.time
             && (isAdmin() || (isContributor() && existing().createdByUid == request.auth.uid))
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'referenceNumber', 'paymentMethod', 'paidTo', 'description', 'amount', 'date', 'category', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'referenceNumber', 'paymentMethod', 'vendor', 'paidTo', 'description', 'amount', 'date', 'category', 'uploadedBill', 'billUrl', 'billFileName', 'billMimeType', 'updatedAt'])
           )
         );
       allow delete: if isValidId(expenseId)

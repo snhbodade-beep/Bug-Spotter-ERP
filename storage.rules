@@ -33,5 +33,15 @@ service firebase.storage {
           || request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
         );
     }
+
+    match /expenses/{expenseId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn()
+        && request.resource.size <= 5 * 1024 * 1024
+        && (
+          request.resource.contentType.matches('image/.*')
+          || request.resource.contentType == 'application/pdf'
+        );
+    }
   }
 }

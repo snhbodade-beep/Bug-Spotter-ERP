@@ -178,6 +178,9 @@ export interface Expense {
   referenceNumber?: string;
   status: "Paid" | "Pending";
   uploadedBill?: string;
+  billUrl?: string;
+  billFileName?: string;
+  billMimeType?: string;
   addedBy?: string;
   linkedPayrollId?: string;
   createdByUid?: string;

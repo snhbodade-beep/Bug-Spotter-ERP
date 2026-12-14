@@ -257,3 +257,87 @@ export async function uploadTeacherAsset(
   }
 }
 
+export const EXPENSE_RECEIPT_MAX_BYTES = 5 * 1024 * 1024;
+
+export function validateExpenseReceiptFile(file: File): {
+  isImage: boolean;
+  isPdf: boolean;
+  mimeType: string;
+  safeName: string;
+} {
+  if (!file) {
+    throw new Error("Please select a receipt file to upload.");
+  }
+  if (file.size > EXPENSE_RECEIPT_MAX_BYTES) {
+    throw new Error("Receipt file must be 5 MB or smaller.");
+  }
+
+  const lowerName = file.name.toLowerCase();
+  const isImage =
+    file.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp)$/i.test(lowerName);
+  const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(lowerName);
+
+  if (!isImage && !isPdf) {
+    throw new Error("Receipt must be a PDF or image file (PDF, PNG, JPG, WEBP, GIF).");
+  }
+
+  const safeName =
+    file.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120) ||
+    `receipt-${Date.now()}.${isPdf ? "pdf" : "png"}`;
+
+  const mimeType =
+    file.type ||
+    (isPdf
+      ? "application/pdf"
+      : lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg")
+      ? "image/jpeg"
+      : lowerName.endsWith(".webp")
+      ? "image/webp"
+      : lowerName.endsWith(".gif")
+      ? "image/gif"
+      : "image/png");
+
+  return { isImage, isPdf, mimeType, safeName };
+}
+
+export async function uploadExpenseReceipt(
+  expenseId: string,
+  file: File
+): Promise<{ url: string; fileName: string; mimeType: string }> {
+  const { mimeType, safeName } = validateExpenseReceiptFile(file);
+  const cleanId = isValidFirestoreId(expenseId) ? expenseId : `exp-${Date.now()}`;
+  const path = `expenses/${cleanId}/${Date.now()}_${safeName}`;
+  const storageRef = ref(storage, path);
+
+  try {
+    const uploadPromise = uploadBytes(storageRef, file, {
+      contentType: mimeType
+    }).then(() => getDownloadURL(storageRef));
+
+    const timeoutPromise = new Promise<string>((_, reject) =>
+      setTimeout(() => reject(new Error("Receipt upload timed out. Please check your connection and retry.")), 20000)
+    );
+
+    const downloadUrl = await Promise.race([uploadPromise, timeoutPromise]);
+    return {
+      url: downloadUrl.slice(0, 1990),
+      fileName: safeName,
+      mimeType
+    };
+  } catch (err: any) {
+    const code = String(err?.code || "");
+    if (code === "storage/unauthorized") {
+      throw new Error(
+        "Permission denied uploading receipt to Firebase Storage. Verify Storage rules are deployed for /expenses."
+      );
+    }
+    if (code === "storage/bucket-not-found" || code === "storage/project-not-found") {
+      throw new Error("Firebase Storage bucket is not initialized for this project.");
+    }
+    if (code === "storage/canceled") {
+      throw new Error("Receipt upload was canceled.");
+    }
+    throw new Error(err?.message || "Failed to upload receipt to Firebase Storage.");
+  }
+}
+

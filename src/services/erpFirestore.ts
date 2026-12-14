@@ -3303,8 +3303,9 @@ export async function collectFeePaymentDoc(
   );
 }
 
-export async function createExpenseDoc(user: User, payload: any): Promise<void> {
-  const id = makeDocId("exp");
+export async function createExpenseDoc(user: User, payload: any): Promise<string> {
+  const rawId = typeof payload.id === "string" ? payload.id.trim() : "";
+  const id = rawId && isValidFirestoreId(rawId) ? rawId : makeDocId("exp");
   const uid = user.uid || user.id;
   const amountPaise = safePaise(payload.amount);
   const vendor = sanitizeStr(payload.vendor || payload.paidTo || "Vendor", 160);
@@ -3321,7 +3322,10 @@ export async function createExpenseDoc(user: User, payload: any): Promise<void> 
     paymentMethod: payload.paymentMethod || "Bank Transfer",
     referenceNumber: payload.referenceNumber ? sanitizeStr(payload.referenceNumber, 120) : undefined,
     status: payload.status === "Pending" ? "Pending" : "Paid",
-    uploadedBill: payload.uploadedBill ? sanitizeStr(payload.uploadedBill, 200) : undefined,
+    uploadedBill: payload.uploadedBill ? sanitizeStr(payload.uploadedBill, 240) : undefined,
+    billUrl: payload.billUrl ? sanitizeStr(payload.billUrl, 2000) : undefined,
+    billFileName: payload.billFileName ? sanitizeStr(payload.billFileName, 240) : undefined,
+    billMimeType: payload.billMimeType ? sanitizeStr(payload.billMimeType, 120) : undefined,
     addedBy: sanitizeStr(user.email, 160),
     createdByUid: uid,
     createdAt: serverTimestamp(),
@@ -3340,6 +3344,7 @@ export async function createExpenseDoc(user: User, payload: any): Promise<void> 
     "Create",
     `Logged category expense ${formatINRFromPaise(amountPaise)} - ${vendor}.`
   );
+  return id;
 }
 
 export async function updateExpenseDoc(
@@ -3363,17 +3368,44 @@ export async function updateExpenseDoc(
     "status",
     "referenceNumber",
     "paymentMethod",
+    "vendor",
     "paidTo",
     "description",
     "amount",
     "date",
-    "category"
+    "category",
+    "uploadedBill",
+    "billUrl",
+    "billFileName",
+    "billMimeType"
   ] as const;
 
   const updates: Record<string, any> = { updatedAt: serverTimestamp() };
   for (const k of allowed) {
     if (payload[k] !== undefined) {
-      updates[k] = k === "amount" ? safePaise(payload.amount) : payload[k];
+      if (k === "amount") {
+        updates[k] = safePaise(payload.amount);
+      } else if (k === "vendor") {
+        updates[k] = sanitizeStr(payload.vendor || beforeExpense?.vendor || "Vendor", 160);
+      } else if (k === "paidTo") {
+        updates[k] = sanitizeStr(payload.paidTo || payload.vendor || beforeExpense?.paidTo || "Payee", 160);
+      } else if (k === "description") {
+        updates[k] = sanitizeStr(payload.description || beforeExpense?.description || "Operational expense", 500);
+      } else if (k === "referenceNumber") {
+        updates[k] = sanitizeStr(payload.referenceNumber, 120);
+      } else if (k === "date") {
+        updates[k] = sanitizeStr(payload.date, 40);
+      } else if (k === "uploadedBill") {
+        updates[k] = sanitizeStr(payload.uploadedBill, 240);
+      } else if (k === "billUrl") {
+        updates[k] = sanitizeStr(payload.billUrl, 2000);
+      } else if (k === "billFileName") {
+        updates[k] = sanitizeStr(payload.billFileName, 240);
+      } else if (k === "billMimeType") {
+        updates[k] = sanitizeStr(payload.billMimeType, 120);
+      } else {
+        updates[k] = payload[k];
+      }
     }
   }
 
